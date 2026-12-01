@@ -1,8 +1,12 @@
-// ── Server-only setup ─────────────────────────────────────────────────────────
-//
-// Loaded after `setup.ts` for the `src:server` test project, which runs under
-// Node. No node-only fixtures are needed yet — the Node scheduler backend's
-// tests (`NodeScheduler` / factories) drive real `setImmediate` / `setTimeout`
-// through `@orkestrel/test`'s `createRecorder` and `setup.ts`'s own
-// `instrumentSignal` alone. Add node-specific helpers here if/when a future
-// server-only fixture needs one.
+import type { Matrix } from '@orkestrel/test'
+import { readMatrix } from '@orkestrel/test/server'
+import { fileURLToPath } from 'node:url'
+
+const MATRICES_DIR = fileURLToPath(new URL('./fixtures/matrices', import.meta.url))
+
+/** Reads and parses one workflow Markdown decision matrix from `tests/fixtures/matrices/`. */
+export function readWorkflowMatrix(
+	scope: 'task-lifecycle' | 'workflow-derivation' | 'workflow-runner',
+): Matrix {
+	return readMatrix(MATRICES_DIR, scope)
+}

@@ -72,7 +72,7 @@ describe('NodeScheduler', () => {
 		// exactly what it promised as a failure. This clock is monotonic and
 		// sub-millisecond, so the assertion measures the delay rather than the
 		// rounding.
-		it('does not resolve before its requested interval', async () => {
+		it('waits until its requested interval before resolving', async () => {
 			const scheduler = new NodeScheduler()
 			const start = performance.now()
 

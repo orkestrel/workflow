@@ -2,6 +2,7 @@ import { createMemoryDriver } from '@orkestrel/database'
 import type { BudgetInterface, TokenUsage } from '@orkestrel/budget'
 import type { ContractInterface, JSONRecord } from '@orkestrel/contract'
 import type { RecorderInterface } from '@orkestrel/test'
+import type { MatrixCase, MatrixSubject, StateScenario } from '@orkestrel/test'
 import type {
 	LifecycleStatus,
 	PhaseDefinition,
@@ -34,7 +35,7 @@ import {
 	WorkflowError,
 } from '@src/core'
 import { createAbort } from '@orkestrel/abort'
-import { createRecorder, requireValue, waitForAbort } from '@orkestrel/test'
+import { createRecorder, filterMatrixDistinct, requireValue, waitForAbort } from '@orkestrel/test'
 import {
 	Collection,
 	createRunner,
@@ -43,7 +44,11 @@ import {
 	createScheduler,
 	createWorkflow,
 	createWorkflowRunner,
+	isCompletable,
+	isHalted,
+	isStoppable,
 	isWorkflowError,
+	LIFECYCLE_STATUSES,
 	MAX_TIMER_MS,
 	phaseDefinitionToSnapshot,
 	taskUpdateContract,
@@ -1895,7 +1900,7 @@ export const PERSISTENCE_TIER_CASES = ['workflow', 'phase']
 export const WORKFLOW_BAIL_CASES = [false, true]
 
 /** Lists commands that force a future phase to terminate. */
-export const WORKFLOW_TERMINAL_COMMANDS = ['skip', 'stop']
+export const WORKFLOW_TERMINAL_COMMANDS: ReadonlyArray<'skip' | 'stop'> = ['skip', 'stop']
 
 /** Lists values outside the lifecycle vocabulary. */
 export const INVALID_LIFECYCLE_VALUES: readonly unknown[] = [
@@ -1930,3 +1935,510 @@ export const FOREIGN_ACTIVITY_VALUES = [
 	{ constraints: [{ id: 'constraint', name: 'Constraint', started: 0, extra: true }] },
 	new WorkflowActivityFixture(),
 ]
+
+// ── Matrix catalogs, probes, and scenario runners ─────────────────────────────
+
+/** Lists the events driven against a live `Task`. */
+export type TaskLifecycleEvent = 'start' | 'complete' | 'fail' | 'skip' | 'stop'
+
+/** Lists all events accepted or refused by `Task` transitions. */
+export const TASK_LIFECYCLE_EVENTS: readonly TaskLifecycleEvent[] = Object.freeze([
+	'start',
+	'complete',
+	'fail',
+	'skip',
+	'stop',
+])
+
+/** Lists the retry-budget guards evaluated for `running` task restarts. */
+export const TASK_LIFECYCLE_GUARDS: ReadonlyArray<{ readonly retryable: 'yes' | 'no' }> =
+	Object.freeze([{ retryable: 'yes' }, { retryable: 'no' }])
+
+/** Drives a live `Task` instance through one matrix transition scenario. */
+export class TaskLifecycleProbe {
+	readonly task: TaskInterface
+	readonly #workflow: WorkflowInterface
+	lastError: unknown
+
+	constructor(retries = 0) {
+		this.#workflow = createWorkflow({
+			id: 'task-probe',
+			name: 'Task probe',
+			phases: [
+				{
+					id: 'phase',
+					name: 'Phase',
+					tasks: [{ id: 'task', name: 'Task', retries }],
+				},
+			],
+		})
+		const task = this.#workflow.phase('phase')?.task('task')
+		if (task === undefined) throw new Error('expected probe task')
+		this.task = task
+		this.lastError = undefined
+	}
+
+	/** Places the live leaf into `state` before an event runs. */
+	arrange(state: LifecycleStatus): void {
+		if (state === 'pending') return
+		if (state === 'skipped') {
+			this.task.skip()
+			return
+		}
+		if (state === 'stopped') {
+			this.task.stop()
+			return
+		}
+		this.task.start()
+		if (state === 'completed') {
+			this.task.complete('ok')
+			return
+		}
+		if (state === 'failed') {
+			this.task.fail({ origin: 'handler', message: 'boom' })
+		}
+	}
+
+	/** Invokes one lifecycle command and records any thrown transition refusal. */
+	apply(event: TaskLifecycleEvent): void {
+		this.lastError = undefined
+		try {
+			if (event === 'start') {
+				this.task.start()
+				return
+			}
+			if (event === 'complete') {
+				this.task.complete('ok')
+				return
+			}
+			if (event === 'fail') {
+				this.task.fail({ origin: 'handler', message: 'boom' })
+				return
+			}
+			if (event === 'skip') {
+				this.task.skip()
+				return
+			}
+			this.task.stop()
+		} catch (error) {
+			this.lastError = error
+		}
+	}
+
+	/** Releases listeners held by the probe workflow. */
+	destroy(): void {
+		this.#workflow.destroy()
+	}
+}
+
+interface TaskScenarioRow {
+	readonly from: LifecycleStatus
+	readonly event: TaskLifecycleEvent
+	readonly to: LifecycleStatus
+	readonly accepted: boolean
+	readonly retries: number
+}
+
+const TASK_SCENARIO_ROWS: readonly TaskScenarioRow[] = Object.freeze([
+	{ from: 'pending', event: 'start', to: 'running', accepted: true, retries: 0 },
+	{ from: 'pending', event: 'complete', to: 'pending', accepted: false, retries: 0 },
+	{ from: 'pending', event: 'fail', to: 'pending', accepted: false, retries: 0 },
+	{ from: 'pending', event: 'skip', to: 'skipped', accepted: true, retries: 0 },
+	{ from: 'pending', event: 'stop', to: 'stopped', accepted: true, retries: 0 },
+	{ from: 'running', event: 'start', to: 'running', accepted: true, retries: 1 },
+	{ from: 'running', event: 'start', to: 'running', accepted: false, retries: 0 },
+	{ from: 'running', event: 'complete', to: 'completed', accepted: true, retries: 0 },
+	{ from: 'running', event: 'fail', to: 'failed', accepted: true, retries: 0 },
+	{ from: 'running', event: 'skip', to: 'skipped', accepted: true, retries: 0 },
+	{ from: 'running', event: 'stop', to: 'stopped', accepted: true, retries: 0 },
+	{ from: 'completed', event: 'start', to: 'completed', accepted: false, retries: 0 },
+	{ from: 'completed', event: 'complete', to: 'completed', accepted: false, retries: 0 },
+	{ from: 'completed', event: 'fail', to: 'completed', accepted: false, retries: 0 },
+	{ from: 'completed', event: 'skip', to: 'completed', accepted: false, retries: 0 },
+	{ from: 'completed', event: 'stop', to: 'completed', accepted: false, retries: 0 },
+	{ from: 'failed', event: 'start', to: 'failed', accepted: false, retries: 0 },
+	{ from: 'failed', event: 'complete', to: 'failed', accepted: false, retries: 0 },
+	{ from: 'failed', event: 'fail', to: 'failed', accepted: false, retries: 0 },
+	{ from: 'failed', event: 'skip', to: 'failed', accepted: false, retries: 0 },
+	{ from: 'failed', event: 'stop', to: 'failed', accepted: false, retries: 0 },
+	{ from: 'skipped', event: 'start', to: 'skipped', accepted: false, retries: 0 },
+	{ from: 'skipped', event: 'complete', to: 'skipped', accepted: false, retries: 0 },
+	{ from: 'skipped', event: 'fail', to: 'skipped', accepted: false, retries: 0 },
+	{ from: 'skipped', event: 'skip', to: 'skipped', accepted: false, retries: 0 },
+	{ from: 'skipped', event: 'stop', to: 'skipped', accepted: false, retries: 0 },
+	{ from: 'stopped', event: 'start', to: 'stopped', accepted: false, retries: 0 },
+	{ from: 'stopped', event: 'complete', to: 'stopped', accepted: false, retries: 0 },
+	{ from: 'stopped', event: 'fail', to: 'stopped', accepted: false, retries: 0 },
+	{ from: 'stopped', event: 'skip', to: 'stopped', accepted: false, retries: 0 },
+	{ from: 'stopped', event: 'stop', to: 'stopped', accepted: false, retries: 0 },
+])
+
+/** Builds live `StateScenario` records covering all 31 rows of `task-lifecycle.md`. */
+export function createTaskLifecycleScenarios(): ReadonlyArray<
+	StateScenario<LifecycleStatus, TaskLifecycleEvent, TaskLifecycleProbe>
+> {
+	return TASK_SCENARIO_ROWS.map((row) => ({
+		transition: {
+			name: `${row.from} + ${row.event} (retries=${row.retries}) -> ${row.to}`,
+			from: row.from,
+			event: row.event,
+			to: row.to,
+		},
+		arrange: (probe, state) => {
+			probe.arrange(state)
+		},
+		act: (probe, event) => {
+			probe.apply(event)
+		},
+		assert: (probe) => {
+			try {
+				if (probe.task.status !== row.to) {
+					throw new Error(`expected task status ${row.to}, received ${probe.task.status}`)
+				}
+				if (row.accepted && probe.lastError !== undefined) {
+					throw new Error(`expected accepted transition, received ${String(probe.lastError)}`)
+				}
+				if (
+					!row.accepted &&
+					(!isWorkflowError(probe.lastError) || probe.lastError.code !== 'TRANSITION')
+				) {
+					throw new Error(`expected TRANSITION refusal, received ${String(probe.lastError)}`)
+				}
+			} finally {
+				probe.destroy()
+			}
+		},
+	}))
+}
+
+/** Builds a fresh `TaskLifecycleProbe` sized for the given scenario retry budget. */
+export function createTaskLifecycleProbe(
+	scenario: StateScenario<LifecycleStatus, TaskLifecycleEvent, TaskLifecycleProbe>,
+): TaskLifecycleProbe {
+	return new TaskLifecycleProbe(scenario.transition.name.includes('retries=1') ? 1 : 0)
+}
+
+/** Lists representative `task-lifecycle.md` subjects across states, events, and retry budgets. */
+export function buildTaskLifecycleSubjects(): readonly MatrixSubject[] {
+	return LIFECYCLE_STATUSES.flatMap((from) =>
+		TASK_LIFECYCLE_EVENTS.flatMap((event) =>
+			TASK_LIFECYCLE_GUARDS.map((guard) => ({
+				from,
+				event,
+				retryable: guard.retryable,
+			})),
+		),
+	)
+}
+
+/** Names equivalence classes of live phase status + bail combinations. */
+export type WorkflowDerivationShape =
+	| 'empty'
+	| 'all-pending'
+	| 'has-running'
+	| 'has-strict-failed'
+	| 'graceful-failed-only'
+	| 'all-skipped'
+	| 'has-completed'
+	| 'has-stopped'
+
+/** Names root workflow override states. */
+export type WorkflowDerivationOverride = 'unset' | 'completed' | 'skipped' | 'stopped'
+
+/** Lists all workflow phase-graph equivalence shapes. */
+export const WORKFLOW_DERIVATION_SHAPES: readonly WorkflowDerivationShape[] = Object.freeze([
+	'empty',
+	'all-pending',
+	'has-running',
+	'has-strict-failed',
+	'graceful-failed-only',
+	'all-skipped',
+	'has-completed',
+	'has-stopped',
+])
+
+/** Lists all root workflow override values. */
+export const WORKFLOW_DERIVATION_OVERRIDES: readonly WorkflowDerivationOverride[] = Object.freeze([
+	'unset',
+	'completed',
+	'skipped',
+	'stopped',
+])
+
+/** Builds a live `Workflow` configured and transitioned into `(shape, override)`. */
+export function createDerivationWorkflow(
+	shape: WorkflowDerivationShape,
+	override: WorkflowDerivationOverride,
+): WorkflowInterface {
+	const definition: WorkflowDefinition =
+		shape === 'empty'
+			? { id: 'derivation', name: 'Derivation', phases: [] }
+			: {
+					id: 'derivation',
+					name: 'Derivation',
+					bail: shape === 'has-strict-failed',
+					phases: [
+						{
+							id: 'first',
+							name: 'First',
+							bail: shape === 'has-strict-failed',
+							tasks: [{ id: 't1', name: 'T1' }],
+						},
+						{
+							id: 'second',
+							name: 'Second',
+							bail: false,
+							tasks: [{ id: 't2', name: 'T2' }],
+						},
+					],
+				}
+	const workflow = createWorkflow(definition)
+	const first = workflow.phase('first')?.task('t1')
+	const second = workflow.phase('second')?.task('t2')
+	if (shape === 'has-running') {
+		first?.start()
+	} else if (shape === 'has-strict-failed') {
+		first?.start()
+		first?.fail({ origin: 'handler', message: 'strict' })
+		second?.start()
+	} else if (shape === 'graceful-failed-only') {
+		first?.start()
+		first?.fail({ origin: 'handler', message: 'graceful' })
+		second?.skip()
+	} else if (shape === 'all-skipped') {
+		first?.skip()
+		second?.skip()
+	} else if (shape === 'has-completed') {
+		first?.start()
+		first?.complete('ok')
+		second?.skip()
+	} else if (shape === 'has-stopped') {
+		first?.stop()
+		second?.start()
+		second?.complete('ok')
+	}
+	if (override === 'completed') workflow.complete()
+	else if (override === 'skipped') workflow.skip()
+	else if (override === 'stopped') workflow.stop()
+	return workflow
+}
+
+const WORKFLOW_DERIVATION_COMBINATIONS: ReadonlyArray<
+	readonly [WorkflowDerivationShape, WorkflowDerivationOverride]
+> = Object.freeze([
+	['empty', 'unset'],
+	['all-pending', 'unset'],
+	['has-running', 'unset'],
+	['has-strict-failed', 'unset'],
+	['graceful-failed-only', 'unset'],
+	['all-skipped', 'unset'],
+	['has-completed', 'unset'],
+	['has-stopped', 'unset'],
+	['empty', 'completed'],
+	['all-pending', 'skipped'],
+	['all-pending', 'stopped'],
+])
+
+/** Evaluates live `Workflow` derivation and control gates across all matrix shapes. */
+export function evaluateWorkflowDerivationCases(): readonly MatrixCase[] {
+	const cases: MatrixCase[] = WORKFLOW_DERIVATION_COMBINATIONS.map(([shape, override]) => {
+		const workflow = createDerivationWorkflow(shape, override)
+		try {
+			return {
+				label: `${shape} + override=${override}`,
+				subject: { shape, override },
+				observed: {
+					derived: workflow.status,
+					halted: isHalted(workflow) ? 'yes' : 'no',
+					stoppable: isStoppable(workflow) ? 'yes' : 'no',
+					completable: isCompletable(workflow) ? 'yes' : 'no',
+				},
+			}
+		} finally {
+			workflow.destroy()
+		}
+	})
+	return filterMatrixDistinct(cases)
+}
+
+/** Names pre-run tree states evaluated by `workflow-runner.md`. */
+export type RunnerMatrixTree =
+	| 'ready'
+	| 'empty'
+	| 'unresolved'
+	| 'running-task'
+	| 'terminal'
+	| 'destroyed'
+
+/** Lists all tree states covered by `workflow-runner.md`. */
+export const WORKFLOW_RUNNER_TREES: readonly RunnerMatrixTree[] = Object.freeze([
+	'ready',
+	'empty',
+	'unresolved',
+	'running-task',
+	'terminal',
+	'destroyed',
+])
+
+/** Lists all timer bound validities covered by `workflow-runner.md`. */
+export const WORKFLOW_RUNNER_BOUNDS: ReadonlyArray<'valid' | 'invalid'> = Object.freeze([
+	'valid',
+	'invalid',
+])
+
+/** Lists all checkpoint outcomes covered by `workflow-runner.md`. */
+export const WORKFLOW_RUNNER_CHECKPOINTS: ReadonlyArray<'ok' | 'failed'> = Object.freeze([
+	'ok',
+	'failed',
+])
+
+/** Lists all cancellation sources covered by `workflow-runner.md`. */
+export const WORKFLOW_RUNNER_CANCELS: ReadonlyArray<'clear' | 'abort' | 'timeout'> = Object.freeze([
+	'clear',
+	'abort',
+	'timeout',
+])
+
+/** Lists all bail/outcome modes covered by `workflow-runner.md`. */
+export const WORKFLOW_RUNNER_BAILS: ReadonlyArray<'strict' | 'graceful' | 'succeeding'> =
+	Object.freeze(['strict', 'graceful', 'succeeding'])
+
+/** Describes one live `WorkflowRunner.execute` scenario row. */
+export interface WorkflowRunnerCaseSpec {
+	readonly tree: RunnerMatrixTree
+	readonly bound: 'valid' | 'invalid'
+	readonly checkpoint: 'ok' | 'failed'
+	readonly cancel: 'clear' | 'abort' | 'timeout'
+	readonly bail: 'strict' | 'graceful' | 'succeeding'
+}
+
+const WORKFLOW_RUNNER_SPECS: readonly WorkflowRunnerCaseSpec[] = Object.freeze([
+	{ tree: 'unresolved', bound: 'valid', checkpoint: 'ok', cancel: 'clear', bail: 'succeeding' },
+	{ tree: 'running-task', bound: 'valid', checkpoint: 'ok', cancel: 'clear', bail: 'succeeding' },
+	{ tree: 'terminal', bound: 'valid', checkpoint: 'ok', cancel: 'clear', bail: 'succeeding' },
+	{ tree: 'destroyed', bound: 'valid', checkpoint: 'ok', cancel: 'clear', bail: 'succeeding' },
+	{ tree: 'empty', bound: 'valid', checkpoint: 'ok', cancel: 'clear', bail: 'succeeding' },
+	{ tree: 'ready', bound: 'invalid', checkpoint: 'ok', cancel: 'clear', bail: 'succeeding' },
+	{ tree: 'ready', bound: 'valid', checkpoint: 'failed', cancel: 'clear', bail: 'succeeding' },
+	{ tree: 'ready', bound: 'valid', checkpoint: 'ok', cancel: 'abort', bail: 'succeeding' },
+	{ tree: 'ready', bound: 'valid', checkpoint: 'ok', cancel: 'timeout', bail: 'succeeding' },
+	{ tree: 'ready', bound: 'valid', checkpoint: 'ok', cancel: 'clear', bail: 'strict' },
+	{ tree: 'ready', bound: 'valid', checkpoint: 'ok', cancel: 'clear', bail: 'graceful' },
+	{ tree: 'ready', bound: 'valid', checkpoint: 'ok', cancel: 'clear', bail: 'succeeding' },
+])
+
+const WORKFLOW_RUNNER_MATRIX_FUNCTIONS: Readonly<Record<string, WorkflowFunction>> = Object.freeze({
+	succeed: () => 'ok',
+	fail: () => {
+		throw new Error('runner matrix fault')
+	},
+	hang: (controller) => waitForAbort(controller.signal).then(returnWorkflowNull),
+})
+
+/** Executes one live `WorkflowRunner` scenario and observes admission and outcome. */
+export async function evaluateWorkflowRunnerCase(
+	spec: WorkflowRunnerCaseSpec,
+): Promise<MatrixCase> {
+	const bail = spec.bail === 'strict'
+	const functions = WORKFLOW_RUNNER_MATRIX_FUNCTIONS
+	const behavior =
+		spec.tree === 'unresolved'
+			? 'missing-fn'
+			: spec.cancel === 'timeout'
+				? 'hang'
+				: spec.bail === 'succeeding'
+					? 'succeed'
+					: 'fail'
+	const workflow =
+		spec.tree === 'empty'
+			? createWorkflow({ id: 'runner-case', name: 'Runner case', phases: [] }, { functions })
+			: createWorkflow(
+					{
+						id: 'runner-case',
+						name: 'Runner case',
+						bail,
+						phases: [
+							{
+								id: 'phase',
+								name: 'Phase',
+								tasks: [{ id: 'task', name: 'Task', behavior }],
+							},
+						],
+					},
+					{ functions },
+				)
+	if (spec.tree === 'running-task') workflow.phase('phase')?.task('task')?.start()
+	if (spec.tree === 'terminal') workflow.skip()
+	if (spec.tree === 'destroyed') workflow.destroy()
+
+	const runner = createWorkflowRunner({ scheduler: createScheduler() })
+	const controller = createAbort()
+	if (spec.cancel === 'abort') controller.abort('matrix-abort')
+	const store =
+		spec.checkpoint === 'failed'
+			? buildWorkflowStore({ set: () => Promise.reject(new Error('disk full')) })
+			: createMemoryWorkflowStore()
+	const timeout = spec.bound === 'invalid' ? 0 : spec.cancel === 'timeout' ? 15 : undefined
+
+	try {
+		const settled = await runner.execute(workflow, {
+			signal: controller.signal,
+			store,
+			...(timeout === undefined ? {} : { timeout }),
+		})
+		return {
+			label: `${spec.tree}/${spec.bound}/${spec.checkpoint}/${spec.cancel}/${spec.bail}`,
+			subject: { ...spec },
+			observed: {
+				admitted: 'yes',
+				outcome: settled.status,
+				error: 'clear',
+			},
+		}
+	} catch (error) {
+		return {
+			label: `${spec.tree}/${spec.bound}/${spec.checkpoint}/${spec.cancel}/${spec.bail}`,
+			subject: { ...spec },
+			observed: {
+				admitted: 'no',
+				outcome: 'rejected',
+				error: isWorkflowError(error) ? error.code : 'unknown',
+			},
+		}
+	} finally {
+		workflow.destroy()
+	}
+}
+
+/** Executes all representative `WorkflowRunner` cases against real trees and stores. */
+export async function evaluateWorkflowRunnerCases(): Promise<readonly MatrixCase[]> {
+	const results = await Promise.all(WORKFLOW_RUNNER_SPECS.map(evaluateWorkflowRunnerCase))
+	return filterMatrixDistinct(results)
+}
+
+/** Lists prose-grounding checks for `task-lifecycle.md`. */
+export const TASK_MATRIX_SPOKEN_RULES: ReadonlyArray<readonly [RegExp, readonly string[]]> =
+	Object.freeze([
+		[/\bpending\b/iu, ['from']],
+		[/\brunning\b/iu, ['from']],
+		[/\bcompleted\b|\bfailed\b|\bskipped\b|\bstopped\b/iu, ['from']],
+		[/\bretries\b|\bretry\b/iu, ['retryable']],
+	])
+
+/** Lists prose-grounding checks for `workflow-derivation.md`. */
+export const DERIVATION_MATRIX_SPOKEN_RULES: ReadonlyArray<readonly [RegExp, readonly string[]]> =
+	Object.freeze([
+		[/\bempty\b|\ball-pending\b|\bhas-running\b|\bhas-strict-failed\b/iu, ['shape']],
+		[/\bgraceful-failed-only\b|\ball-skipped\b|\bhas-completed\b|\bhas-stopped\b/iu, ['shape']],
+		[/\boverride\b/iu, ['override']],
+	])
+
+/** Lists prose-grounding checks for `workflow-runner.md`. */
+export const RUNNER_MATRIX_SPOKEN_RULES: ReadonlyArray<readonly [RegExp, readonly string[]]> =
+	Object.freeze([
+		[/\bunresolved\b|\brunning-task\b|\bterminal\b|\bdestroyed\b|\bempty\b/iu, ['tree']],
+		[/\binvalid\b/iu, ['bound']],
+		[/\bcheckpoint\b/iu, ['checkpoint']],
+		[/\babort\b|\btimeout\b/iu, ['cancel']],
+		[/\bstrict\b|\bgraceful\b|\bsucceeding\b/iu, ['bail']],
+	])

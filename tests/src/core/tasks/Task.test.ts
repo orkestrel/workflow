@@ -316,8 +316,9 @@ describe('Task — activity, liveness, and cooperative control', () => {
 		expect(events.silence.count).toBe(3)
 	})
 
-	for (const silence of INVALID_TIMER_BOUNDS) {
-		it(`refuses a silence of ${silence} at both tiers instead of running unsupervised`, () => {
+	it.for(INVALID_TIMER_BOUNDS)(
+		'refuses a silence of %s at both tiers instead of running unsupervised',
+		(silence) => {
 			const inherited = captureError(() =>
 				createWorkflow({ id: 'wf', name: 'WF', phases: [] }, { silence }),
 			)
@@ -331,8 +332,8 @@ describe('Task — activity, liveness, and cooperative control', () => {
 			expect(isWorkflowError(inherited) && inherited.code).toBe('SCHEDULE')
 			expect(isWorkflowError(inherited) && inherited.context?.option).toBe('silence')
 			expect(isWorkflowError(override) && override.code).toBe('SCHEDULE')
-		})
-	}
+		},
+	)
 
 	it('refuses a null silence at both tiers, because only undefined means no bound', () => {
 		const inherited = captureError(() =>
@@ -388,14 +389,14 @@ describe('Task — activity, liveness, and cooperative control', () => {
 })
 
 describe('Task — legal transitions', () => {
-	it('start moves pending → running', () => {
+	it('transitions pending to running on start', () => {
 		const task = requireWorkflowTask(createWorkflow(buildSingleTaskWorkflow()))
 		task.start()
 		expect(task.status).toBe('running')
 		expect(task.result).toBeUndefined()
 	})
 
-	it('complete records a Success result with full lineage', () => {
+	it('records a Success result with full lineage on complete', () => {
 		const task = requireWorkflowTask(createWorkflow(buildSingleTaskWorkflow()))
 		task.start()
 		task.complete({ artifact: 42 })
@@ -414,7 +415,7 @@ describe('Task — legal transitions', () => {
 		expect(typeof result.timestamp).toBe('number')
 	})
 
-	it('fail records a normalized JSON failure', () => {
+	it('records a normalized JSON failure on fail', () => {
 		const task = requireWorkflowTask(createWorkflow(buildSingleTaskWorkflow()))
 		task.start()
 		const boom = new Error('boom')
@@ -428,7 +429,7 @@ describe('Task — legal transitions', () => {
 		expect(result.result.error).toEqual({ origin: 'handler', message: 'boom' })
 	})
 
-	it('fail preserves a normalized failure reason', () => {
+	it('preserves a normalized failure reason on fail', () => {
 		const task = requireWorkflowTask(createWorkflow(buildSingleTaskWorkflow()))
 		task.start()
 		task.fail({ origin: 'recovery', message: 'plain string reason' })
@@ -442,7 +443,7 @@ describe('Task — legal transitions', () => {
 		})
 	})
 
-	it('fail replaces invalid or empty boundary messages with the literal fallback', () => {
+	it('replaces invalid or empty boundary messages with the literal fallback on fail', () => {
 		for (const failure of INVALID_TASK_FAILURES) {
 			const task = requireWorkflowTask(createWorkflow(buildSingleTaskWorkflow()))
 			task.start()
@@ -476,21 +477,21 @@ describe('Task — legal transitions', () => {
 		}
 	})
 
-	it('skip moves pending → skipped, no boxed outcome', () => {
+	it('transitions pending to skipped without boxed outcome on skip', () => {
 		const task = requireWorkflowTask(createWorkflow(buildSingleTaskWorkflow()))
 		task.skip()
 		expect(task.status).toBe('skipped')
 		expect(task.result).toBeUndefined()
 	})
 
-	it('stop moves pending → stopped, no boxed outcome', () => {
+	it('transitions pending to stopped without boxed outcome on stop', () => {
 		const task = requireWorkflowTask(createWorkflow(buildSingleTaskWorkflow()))
 		task.stop()
 		expect(task.status).toBe('stopped')
 		expect(task.result).toBeUndefined()
 	})
 
-	it('a running task may be skipped or stopped', () => {
+	it('skips or stops a running task directly', () => {
 		const skipped = requireWorkflowTask(createWorkflow(buildSingleTaskWorkflow()))
 		skipped.start()
 		skipped.skip()
@@ -506,7 +507,7 @@ describe('Task — legal transitions', () => {
 /** The machine-readable code of a captured {@link isWorkflowError}, else `undefined` — asserted unconditionally. */
 
 describe('Task — illegal transitions are rejected (guarded)', () => {
-	it('completing a non-running (pending) task throws TRANSITION', () => {
+	it('throws TRANSITION when completing a pending task', () => {
 		const task = requireWorkflowTask(createWorkflow(buildSingleTaskWorkflow()))
 		const error = captureError(() => task.complete('x'))
 		expect(readWorkflowCode(error)).toBe('TRANSITION')
@@ -519,7 +520,7 @@ describe('Task — illegal transitions are rejected (guarded)', () => {
 		expect(task.status).toBe('pending')
 	})
 
-	it('failing a pending task throws TRANSITION', () => {
+	it('throws TRANSITION when failing a pending task', () => {
 		const task = requireWorkflowTask(createWorkflow(buildSingleTaskWorkflow()))
 		expect(
 			readWorkflowCode(captureError(() => task.fail({ origin: 'handler', message: 'x' }))),
@@ -527,14 +528,14 @@ describe('Task — illegal transitions are rejected (guarded)', () => {
 		expect(task.status).toBe('pending')
 	})
 
-	it('starting an already-running task throws TRANSITION', () => {
+	it('throws TRANSITION when starting an already-running task', () => {
 		const task = requireWorkflowTask(createWorkflow(buildSingleTaskWorkflow()))
 		task.start()
 		expect(readWorkflowCode(captureError(() => task.start()))).toBe('TRANSITION')
 		expect(task.status).toBe('running')
 	})
 
-	it('a settled task rejects every further transition', () => {
+	it('rejects every further transition on a settled task', () => {
 		const task = requireWorkflowTask(createWorkflow(buildSingleTaskWorkflow()))
 		task.start()
 		task.complete('done')
@@ -568,7 +569,7 @@ describe('Task — emits after each transition', () => {
 		expect(task.snapshot()).not.toHaveProperty('paused')
 	})
 
-	it('does not emit resume when terminal cleanup releases a paused task', () => {
+	it('suppresses resume emission when terminal cleanup releases a paused task', () => {
 		const task = requireWorkflowTask(createWorkflow(buildSingleTaskWorkflow()))
 		const events = createRecorders<TaskEventMap, TaskEvent>(task.emitter, TASK_EVENTS)
 		task.pause()
@@ -639,7 +640,7 @@ describe('Task — own event precedes the cascade (cause before effect)', () => 
 		expect(order).toEqual(['task', 'phase', 'workflow'])
 	})
 
-	it('the workflow’s cascade event has NOT yet fired when the task’s own event fires', () => {
+	it('fires the task event before the workflow cascade event fires', () => {
 		// The defining symptom the fix corrects: when the task’s own `complete` fires, the cascade
 		// has NOT yet propagated, so the workflow’s OWN `complete` event has not fired yet (it fires
 		// strictly AFTER). Before the fix the cascade ran first, so a task-`complete` listener
@@ -780,7 +781,7 @@ describe('Task — metadata round-trips through the snapshot', () => {
 })
 
 describe('Task — the leaf snapshot: status IS the forced-terminal marker (no override field)', () => {
-	it('a skipped / stopped leaf encodes its forced terminal in status alone (no override key)', () => {
+	it('encodes forced terminal status in status alone without an override key', () => {
 		// A DERIVED phase / workflow persists an explicit `override` field, but a leaf does NOT — its
 		// terminal status (`skipped` / `stopped`) already IS the forced marker, so the snapshot carries
 		// no `override` key. Restore reinstates the leaf from `status` directly.
@@ -795,7 +796,7 @@ describe('Task — the leaf snapshot: status IS the forced-terminal marker (no o
 		}
 	})
 
-	it('a completed leaf snapshots its recorded result, a pending leaf snapshots none', () => {
+	it('snapshots recorded result on a completed leaf and omits it on a pending leaf', () => {
 		const pending = requireWorkflowTask(createWorkflow(buildSingleTaskWorkflow()))
 		expect('result' in pending.snapshot()).toBe(false)
 		const completed = requireWorkflowTask(createWorkflow(buildSingleTaskWorkflow()))
@@ -841,7 +842,7 @@ describe('Task — declarative behavior/retries/timeout PERSIST, handler is runt
 		expect(task.timeout).toBeUndefined()
 	})
 
-	it('behavior/retries/timeout SURVIVE the restore path — they are declarative config, persisted like bail/concurrency', () => {
+	it('preserves behavior, retries, and timeout across restore', () => {
 		// Unlike the old execution-only fields, behavior/retries/timeout are PERSISTED on the
 		// TaskSnapshot (like a phase's bail/concurrency), so a restore reinstates them verbatim.
 		const original = createWorkflow({
@@ -862,7 +863,7 @@ describe('Task — declarative behavior/retries/timeout PERSIST, handler is runt
 		expect(task.timeout).toBe(100)
 	})
 
-	it('behavior/retries/timeout DO appear in the leaf snapshot when the definition declares them', () => {
+	it('includes behavior, retries, and timeout in leaf snapshot when declared', () => {
 		const task = requireWorkflowTask(
 			createWorkflow({
 				id: 'wf',
@@ -882,14 +883,14 @@ describe('Task — declarative behavior/retries/timeout PERSIST, handler is runt
 		expect(snapshot.timeout).toBe(10)
 	})
 
-	it('behavior/retries/timeout are OMITTED from the snapshot when the definition declares none', () => {
+	it('omits behavior, retries, and timeout from leaf snapshot when undeclared', () => {
 		const task = requireWorkflowTask(createWorkflow(buildSingleTaskWorkflow()))
 		const snapshot = task.snapshot()
 		expect('retries' in snapshot).toBe(false)
 		expect('timeout' in snapshot).toBe(false)
 	})
 
-	it('handler is the RUNTIME-ONLY resolution of run against WorkflowOptions.functions — never persisted', () => {
+	it('keeps runtime handler resolved against options.functions out of snapshots', () => {
 		const workflow = createWorkflow(buildSingleTaskWorkflow(), {
 			functions: { f: returnWorkflowValue },
 		})
@@ -898,7 +899,7 @@ describe('Task — declarative behavior/retries/timeout PERSIST, handler is runt
 		expect(JSON.stringify(task.snapshot())).not.toContain('handler')
 	})
 
-	it('handler is undefined when run is unregistered or omitted', () => {
+	it('leaves handler undefined when behavior is unregistered or omitted', () => {
 		const noRegistry = requireWorkflowTask(createWorkflow(buildSingleTaskWorkflow()))
 		expect(noRegistry.handler).toBeUndefined()
 		const unregistered = requireWorkflowTask(
@@ -907,7 +908,7 @@ describe('Task — declarative behavior/retries/timeout PERSIST, handler is runt
 		expect(unregistered.handler).toBeUndefined()
 	})
 
-	it('restore keeps unresolved behavior inspectable while a supplied registry re-resolves it', () => {
+	it('preserves unresolved behavior inspectably on restore and resolves with supplied registry', () => {
 		const original = createWorkflow(buildSingleTaskWorkflow(), {
 			functions: { f: returnWorkflowValue },
 		})
@@ -953,7 +954,7 @@ describe('Task — patch (pending-only)', () => {
 		expect(task.snapshot().description).toBe('new desc')
 	})
 
-	it('an omitted field is left unchanged', () => {
+	it('leaves an omitted field unchanged on update', () => {
 		const task = requireWorkflowTask(createWorkflow(buildSingleTaskWorkflow()))
 		const before = task.name
 		task.patch({ description: 'only desc' })

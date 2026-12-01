@@ -159,13 +159,13 @@ describe('Phase — derived status (the cascade)', () => {
 })
 
 describe('Phase — degenerate sizes (zero-task + single-task)', () => {
-	it('a zero-task phase derives pending (an empty set of children)', () => {
+	it('derives pending for a zero-task phase', () => {
 		const phase = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(0)))
 		expect(phase.tasks.count).toBe(0)
 		expect(phase.status).toBe('pending')
 	})
 
-	it('a single-task phase tracks its one task through the lifecycle', () => {
+	it('tracks a single task through its lifecycle', () => {
 		const phase = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(1)))
 		expect(phase.status).toBe('pending')
 		phase.task('t0')?.start()
@@ -174,7 +174,7 @@ describe('Phase — degenerate sizes (zero-task + single-task)', () => {
 		expect(phase.status).toBe('completed')
 	})
 
-	it('a zero-task phase can still be force-skipped / force-stopped through the override', () => {
+	it('forces skipped or stopped on a zero-task phase through the override', () => {
 		const skipped = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(0)))
 		skipped.skip()
 		expect(skipped.status).toBe('skipped')
@@ -212,7 +212,7 @@ describe('Phase — emits on a derived-status change', () => {
 })
 
 describe('Phase — the #override (skip / stop a whole phase)', () => {
-	it('skip forces skipped, overriding the derived value', () => {
+	it('forces skipped status, overriding the derived value', () => {
 		const phase = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(2)))
 		const events = createRecorders<PhaseEventMap, PhaseEvent>(phase.emitter, PHASE_EVENTS)
 		// A task is mid-flight, so the DERIVED status would be running…
@@ -225,7 +225,7 @@ describe('Phase — the #override (skip / stop a whole phase)', () => {
 		expect(events.skip.calls).toEqual([[]])
 	})
 
-	it('stop forces stopped and emits', () => {
+	it('forces stopped status and emits stop', () => {
 		const phase = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(2)))
 		const events = createRecorders<PhaseEventMap, PhaseEvent>(phase.emitter, PHASE_EVENTS)
 		phase.stop()
@@ -233,7 +233,7 @@ describe('Phase — the #override (skip / stop a whole phase)', () => {
 		expect(events.stop.count).toBe(1)
 	})
 
-	it('the override pins the status against further child churn', () => {
+	it('pins override status against further child churn', () => {
 		const phase = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(2)))
 		phase.stop()
 		// A child still transitions, but the forced status is unmoved.
@@ -244,7 +244,7 @@ describe('Phase — the #override (skip / stop a whole phase)', () => {
 })
 
 describe('Phase — terminal no-op guards on skip / stop (F1)', () => {
-	it('stop() on an already-completed phase is a no-op — no re-force, no stop event', () => {
+	it('ignores stop on an already-completed phase without emitting stop', () => {
 		const phase = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(1)))
 		phase.task('t0')?.start()
 		phase.task('t0')?.complete('ok')
@@ -255,7 +255,7 @@ describe('Phase — terminal no-op guards on skip / stop (F1)', () => {
 		expect(events.stop.count).toBe(0)
 	})
 
-	it('skip() on an already-stopped phase leaves it unchanged', () => {
+	it('leaves an already-stopped phase unchanged on skip', () => {
 		const phase = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(2)))
 		phase.stop()
 		expect(phase.status).toBe('stopped')
@@ -265,7 +265,7 @@ describe('Phase — terminal no-op guards on skip / stop (F1)', () => {
 		expect(events.skip.count).toBe(0)
 	})
 
-	it('double-stop is idempotent — the second call is a guarded no-op', () => {
+	it('treats a second stop call as an idempotent guarded no-op', () => {
 		const phase = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(2)))
 		const events = createRecorders<PhaseEventMap, PhaseEvent>(phase.emitter, PHASE_EVENTS)
 		phase.stop()
@@ -274,7 +274,7 @@ describe('Phase — terminal no-op guards on skip / stop (F1)', () => {
 		expect(events.stop.count).toBe(1)
 	})
 
-	it('silently releases its gate before observers see a derived terminal phase', async () => {
+	it('releases its pause gate silently before observers see a derived terminal phase', async () => {
 		const phase = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(1)))
 		const events = createRecorders<PhaseEventMap, PhaseEvent>(phase.emitter, PHASE_EVENTS)
 		const paused: boolean[] = []
@@ -362,7 +362,7 @@ describe('Phase — the effective bail (per-phase override) round-trips', () => 
 })
 
 describe('Phase — pause/resume/paused', () => {
-	it('pause sets paused true; resume clears it — both idempotent', () => {
+	it('sets paused true on pause and clears it on resume idempotently', () => {
 		const phase = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(1)))
 		const states: boolean[] = []
 		const events = createRecorders<PhaseEventMap, PhaseEvent>(phase.emitter, PHASE_EVENTS)
@@ -383,7 +383,7 @@ describe('Phase — pause/resume/paused', () => {
 		expect(phase.snapshot()).not.toHaveProperty('paused')
 	})
 
-	it('pause is a no-op after the phase is terminal', () => {
+	it('ignores pause after the phase is terminal', () => {
 		const phase = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(1)))
 		const events = createRecorders<PhaseEventMap, PhaseEvent>(phase.emitter, PHASE_EVENTS)
 		phase.pause()
@@ -447,7 +447,7 @@ describe('Phase — wait()', () => {
 })
 
 describe('Phase — structural API: add() mints a live task', () => {
-	it('add returns the created task in the Result and it is live + navigable in the tree', () => {
+	it('returns the created task on add in the Result and links it in the tree', () => {
 		const phase = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(1)))
 		const result = phase.add({ id: 't1', name: 'T1', behavior: 'f' })
 		expect(result.success).toBe(true)
@@ -458,7 +458,7 @@ describe('Phase — structural API: add() mints a live task', () => {
 		expect(phase.tasks.count).toBe(2)
 	})
 
-	it('a minted task cascades status recomputes through start()/complete()', () => {
+	it('cascades status recomputes when a minted task starts and completes', () => {
 		const phase = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(0)))
 		expect(phase.status).toBe('pending')
 		const result = phase.add({ id: 't0', name: 'T0', behavior: 'f' })
@@ -469,7 +469,7 @@ describe('Phase — structural API: add() mints a live task', () => {
 		expect(phase.status).toBe('completed')
 	})
 
-	it('duplicate task id fails with MUTATION', () => {
+	it('fails with MUTATION on a duplicate task id', () => {
 		const phase = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(1)))
 		const result = phase.add({ id: 't0', name: 'Dup', behavior: 'f' })
 		expect(result.success).toBe(false)
@@ -477,7 +477,7 @@ describe('Phase — structural API: add() mints a live task', () => {
 		expect(result.error.code).toBe('MUTATION')
 	})
 
-	it('an out-of-bounds index fails with MUTATION', () => {
+	it('fails with MUTATION on an out-of-bounds index', () => {
 		const phase = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(1)))
 		const result = phase.add({ id: 't9', name: 'T9', behavior: 'f' }, 99)
 		expect(result.success).toBe(false)
@@ -485,7 +485,7 @@ describe('Phase — structural API: add() mints a live task', () => {
 		expect(result.error.code).toBe('MUTATION')
 	})
 
-	it('a terminal phase refuses add', () => {
+	it('refuses add on a terminal phase', () => {
 		const phase = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(1)))
 		phase.stop()
 		const result = phase.add({ id: 't9', name: 'T9', behavior: 'f' })
@@ -494,7 +494,7 @@ describe('Phase — structural API: add() mints a live task', () => {
 		expect(result.error.code).toBe('MUTATION')
 	})
 
-	it('a running phase only accepts a pure append — a positioned add fails, a plain add succeeds', () => {
+	it('accepts only a plain append on a running phase and refuses positioned adds', () => {
 		const phase = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(2)))
 		phase.task('t0')?.start() // phase is running
 		expect(phase.status).toBe('running')
@@ -520,7 +520,7 @@ describe('Phase — structural API: add() mints a live task', () => {
 })
 
 describe('Phase — add() resolves a minted task’s handler against the workflow functions registry', () => {
-	it('a known run name resolves to its handler on mint; an unknown/absent one resolves to none', () => {
+	it('resolves known behavior names to handlers on mint and leaves unknown names unset', () => {
 		const workflow = createWorkflow(buildPhaseWorkflow(0), {
 			functions: { known: returnWorkflowValue },
 		})
@@ -538,7 +538,7 @@ describe('Phase — add() resolves a minted task’s handler against the workflo
 })
 
 describe('Phase — remove/move/update only while pending', () => {
-	it('remove/move/update succeed while pending, refuse after running starts', () => {
+	it('permits remove, move, and update while pending and refuses them once running', () => {
 		const phase = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(2)))
 		expect(phase.remove('t1').success).toBe(true)
 		const rebuilt = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(2)))
@@ -553,7 +553,7 @@ describe('Phase — remove/move/update only while pending', () => {
 		expect(running.update('t1', { name: 'x' }).success).toBe(false)
 	})
 
-	it('remove/move/update refuse after the phase becomes terminal', () => {
+	it('refuses remove, move, and update after the phase becomes terminal', () => {
 		const phase = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(1)))
 		phase.stop()
 		expect(phase.remove('t0').success).toBe(false)
@@ -655,17 +655,15 @@ describe('Phase — add() runs the task definition door', () => {
 		expect(added.count).toBe(0)
 	})
 
-	for (const timeout of INVALID_TIMER_BOUNDS) {
-		it(`fails MUTATION on a task timeout of ${timeout}`, () => {
-			const phase = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(1)))
+	it.for(INVALID_TIMER_BOUNDS)('fails MUTATION on a task timeout of %s', (timeout) => {
+		const phase = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(1)))
 
-			const result = phase.add({ id: 'late', name: 'Late', timeout })
+		const result = phase.add({ id: 'late', name: 'Late', timeout })
 
-			expect(result.success).toBe(false)
-			expect(!result.success && result.error.code).toBe('MUTATION')
-			expect(phase.task('late')).toBeUndefined()
-		})
-	}
+		expect(result.success).toBe(false)
+		expect(!result.success && result.error.code).toBe('MUTATION')
+		expect(phase.task('late')).toBeUndefined()
+	})
 
 	it('fails MUTATION on a definition whose read changes, a Result and never a throw', () => {
 		const phase = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(1)))
@@ -698,8 +696,9 @@ describe('Phase — patch() gating (pending only)', () => {
 		expect(phase.concurrency).toBe(3)
 	})
 
-	for (const concurrency of INVALID_CONCURRENCIES) {
-		it(`throws MUTATION for a direct concurrency of ${concurrency} and keeps the old throttle`, () => {
+	it.for(INVALID_CONCURRENCIES)(
+		'throws MUTATION for a direct concurrency of %s and keeps the old throttle',
+		(concurrency) => {
 			const phase = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(1)))
 			phase.patch({ concurrency: 2 })
 
@@ -710,8 +709,8 @@ describe('Phase — patch() gating (pending only)', () => {
 			expect(isWorkflowError(error) && error.message).toContain('Max tasks in flight at once')
 			expect(phase.concurrency).toBe(2)
 			expect(phase.name).toBe('P')
-		})
-	}
+		},
+	)
 
 	it('throws MUTATION on a misspelt key, naming the keys to send and changing nothing', () => {
 		const phase = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(1)))
@@ -767,7 +766,7 @@ describe('Phase — patch() gating (pending only)', () => {
 })
 
 describe('Phase — skip/stop release parked waiters (symmetric with Workflow)', () => {
-	it('skip releases a parked wait() waiter', async () => {
+	it('releases a parked wait() waiter on skip', async () => {
 		const phase = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(1)))
 		phase.pause()
 		const settled = new WorkflowObservation(false)
@@ -781,7 +780,7 @@ describe('Phase — skip/stop release parked waiters (symmetric with Workflow)',
 		expect(settled.value).toBe(true)
 	})
 
-	it('stop releases a parked wait() waiter', async () => {
+	it('releases a parked wait() waiter on stop', async () => {
 		const phase = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(1)))
 		phase.pause()
 		const settled = new WorkflowObservation(false)
@@ -797,7 +796,7 @@ describe('Phase — skip/stop release parked waiters (symmetric with Workflow)',
 })
 
 describe('Phase — leak checks (repeated pause/resume churn stays sound)', () => {
-	it('repeated pause/resume churn never leaves paused stuck true or wait() unresolved', async () => {
+	it('clears paused state and resolves wait() across repeated pause and resume churn', async () => {
 		const phase = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(1)))
 		for (const i of Array.from({ length: 25 }).keys()) {
 			void i

@@ -50,7 +50,7 @@ describe('WorkflowManager — add / accessors / count', () => {
 		expect(manager.workflows()).toEqual([])
 	})
 
-	it('add(definition) mints a Workflow, stores it, and returns it', () => {
+	it('mints a Workflow from a definition, stores it, and returns it', () => {
 		const manager = createWorkflowManager()
 
 		const workflow = manager.add(buildReleaseDefinition())
@@ -61,7 +61,7 @@ describe('WorkflowManager — add / accessors / count', () => {
 		expect(manager.workflows()).toEqual([workflow])
 	})
 
-	it("the minted workflow's id is the definition's id", () => {
+	it('assigns the definition id to the minted workflow', () => {
 		const manager = createWorkflowManager()
 
 		const workflow = manager.add(buildReleaseDefinition('fixed'))
@@ -70,13 +70,13 @@ describe('WorkflowManager — add / accessors / count', () => {
 		expect(manager.workflow('fixed')).toBe(workflow)
 	})
 
-	it('workflow(id) returns undefined for an unknown id', () => {
+	it('returns undefined from workflow(id) for an unknown id', () => {
 		const manager = createWorkflowManager()
 
 		expect(manager.workflow('nope')).toBeUndefined()
 	})
 
-	it('workflows() lists in insertion order', () => {
+	it('lists workflows in insertion order', () => {
 		const manager = createWorkflowManager()
 		const a = manager.add(buildReleaseDefinition('a'))
 		const b = manager.add(buildReleaseDefinition('b'))
@@ -85,7 +85,7 @@ describe('WorkflowManager — add / accessors / count', () => {
 		expect(manager.workflows()).toEqual([a, b, c])
 	})
 
-	it('a re-add of the same id OVERWRITES (last write wins)', () => {
+	it('overwrites an existing entry on re-add of the same id', () => {
 		const manager = createWorkflowManager()
 		const first = manager.add(buildReleaseDefinition('dup'))
 		const second = manager.add(buildReleaseDefinition('dup'))
@@ -97,7 +97,7 @@ describe('WorkflowManager — add / accessors / count', () => {
 })
 
 describe('WorkflowManager — remove / clear', () => {
-	it('remove(id) drops one and reports whether any was removed', () => {
+	it('removes a single workflow by id and reports whether any was removed', () => {
 		const manager = createWorkflowManager()
 		manager.add(buildReleaseDefinition('a'))
 		manager.add(buildReleaseDefinition('b'))
@@ -108,7 +108,7 @@ describe('WorkflowManager — remove / clear', () => {
 		expect(manager.workflow('a')).toBeUndefined()
 	})
 
-	it('remove(ids[]) drops a batch and reports true only when every id was removed', () => {
+	it('removes a batch of ids and reports true only when every id was removed', () => {
 		const manager = createWorkflowManager()
 		manager.add(buildReleaseDefinition('a'))
 		manager.add(buildReleaseDefinition('b'))
@@ -123,7 +123,7 @@ describe('WorkflowManager — remove / clear', () => {
 		expect(manager.remove(['missing', 'also-missing'])).toBe(false)
 	})
 
-	it('remove([]) reports true vacuously — no id failed to be removed', () => {
+	it('returns true vacuously when removing an empty id array', () => {
 		const manager = createWorkflowManager()
 		manager.add(buildReleaseDefinition('a'))
 
@@ -131,7 +131,7 @@ describe('WorkflowManager — remove / clear', () => {
 		expect(manager.count).toBe(1)
 	})
 
-	it('clear() empties the registry', () => {
+	it('empties the registry on clear', () => {
 		const manager = createWorkflowManager()
 		manager.add(buildReleaseDefinition('a'))
 		manager.add(buildReleaseDefinition('b'))
@@ -144,7 +144,7 @@ describe('WorkflowManager — remove / clear', () => {
 })
 
 describe('WorkflowManager — functions flow (RUNNABLE workflows)', () => {
-	it('a manager with `functions` mints workflows whose tasks carry a resolved handler and can run to completion', async () => {
+	it('mints runnable workflows whose tasks resolve handlers from manager functions', async () => {
 		const manager = createWorkflowManager({ functions: RELEASE_FUNCTIONS })
 
 		const workflow = manager.add(buildReleaseDefinition())
@@ -155,7 +155,7 @@ describe('WorkflowManager — functions flow (RUNNABLE workflows)', () => {
 		expect(workflow.phase('ship')?.task('publish')?.status).toBe('completed')
 	})
 
-	it('a manager with no functions mints an inert tree that execution rejects', () => {
+	it('mints an inert workflow rejected by execution when manager has no functions', () => {
 		const manager = createWorkflowManager()
 
 		const workflow = manager.add(buildReleaseDefinition())
@@ -298,7 +298,7 @@ describe('WorkflowManager — coordinated durable access', () => {
 		expect(manager.workflow('restore-add')).toBe(added.value)
 	})
 
-	it('does not register a restoration whose function entry reenters remove', async () => {
+	it('skips registering a restoration whose function entry reenters remove', async () => {
 		const read = Promise.withResolvers<WorkflowSnapshot | undefined>()
 		const store = new WorkflowStoreBoundary([read])
 		const managers = new WorkflowObservation<WorkflowManagerInterface | undefined>(undefined)
@@ -352,7 +352,7 @@ describe('WorkflowManager — coordinated durable access', () => {
 		expect(manager.workflow('restore-failure')).toBeUndefined()
 	})
 
-	it('remove invalidates an earlier hydration even when the id was absent', async () => {
+	it('invalidates an earlier hydration on remove even when the id was absent', async () => {
 		const staleRead = Promise.withResolvers<WorkflowSnapshot | undefined>()
 		const freshRead = Promise.withResolvers<WorkflowSnapshot | undefined>()
 		const store = new WorkflowStoreBoundary([staleRead, freshRead])
@@ -389,7 +389,7 @@ describe('WorkflowManager — coordinated durable access', () => {
 		expect(manager.workflow('leased')).toBeUndefined()
 	})
 
-	it('does not resurrect any stale hydration after repeated add-remove churn', async () => {
+	it('prevents resurrecting any stale hydration after repeated add-remove churn', async () => {
 		const staleReads = Array.from({ length: 32 }, () =>
 			Promise.withResolvers<WorkflowSnapshot | undefined>(),
 		)
@@ -413,7 +413,7 @@ describe('WorkflowManager — coordinated durable access', () => {
 		expect(await fresh).toBe(manager.workflow('churn'))
 	})
 
-	it('clear invalidates every earlier hydration', async () => {
+	it('invalidates every earlier hydration on clear', async () => {
 		const alphaRead = Promise.withResolvers<WorkflowSnapshot | undefined>()
 		const betaRead = Promise.withResolvers<WorkflowSnapshot | undefined>()
 		const freshRead = Promise.withResolvers<WorkflowSnapshot | undefined>()
@@ -552,9 +552,10 @@ describe('WorkflowManager — coordinated durable access', () => {
 // The open/save store seam, parametrized over BOTH the Memory and the Database twins (AGENTS
 // one shared assertion suite driven over each real backend, no mocks).
 
-for (const [label, makeStore] of WORKFLOW_STORE_CASES) {
-	describe(`WorkflowManager — durable open / save over ${label}`, () => {
-		it('open(id) resolves an ALREADY-registered workflow directly, WITHOUT a store hit', async () => {
+describe.for(WORKFLOW_STORE_CASES)(
+	'WorkflowManager — durable open / save over %s',
+	([, makeStore]) => {
+		it('resolves an already-registered workflow directly from open without a store hit', async () => {
 			const store = makeStore()
 			const manager = createWorkflowManager({ store })
 			const workflow = manager.add(buildReleaseDefinition())
@@ -564,7 +565,7 @@ for (const [label, makeStore] of WORKFLOW_STORE_CASES) {
 			expect(opened).toBe(workflow)
 		})
 
-		it('open(id) HYDRATES from the store on a registry miss (an identical snapshot)', async () => {
+		it('hydrates an identical snapshot from the store on open registry miss', async () => {
 			const store = makeStore()
 			const writer = createWorkflowManager({ store, functions: RELEASE_FUNCTIONS })
 			const workflow = writer.add(buildReleaseDefinition('persisted'))
@@ -580,7 +581,7 @@ for (const [label, makeStore] of WORKFLOW_STORE_CASES) {
 			expect(reader.workflow('persisted')).toBe(opened)
 		})
 
-		it('open(id) HYDRATES a RUNNABLE workflow — the rehydrated task carries a resolved handler and can run', async () => {
+		it('hydrates a runnable workflow whose tasks resolve handlers from functions', async () => {
 			const store = makeStore()
 			const writer = createWorkflowManager({ store })
 			const workflow = writer.add(buildReleaseDefinition('runnable'))
@@ -595,20 +596,20 @@ for (const [label, makeStore] of WORKFLOW_STORE_CASES) {
 			expect(result.status).toBe('completed')
 		})
 
-		it('open(unknownId) with a store MISS returns undefined (lenient)', async () => {
+		it('returns undefined when opening an unknown id on store miss', async () => {
 			const store = makeStore()
 			const manager = createWorkflowManager({ store })
 
 			expect(await manager.open('never-stored')).toBeUndefined()
 		})
 
-		it('open(unknownId) with NO store returns undefined (lenient)', async () => {
+		it('returns undefined when opening an unknown id with no store', async () => {
 			const manager = createWorkflowManager()
 
 			expect(await manager.open('ghost')).toBeUndefined()
 		})
 
-		it('save(id) persists a registered workflow, and a FRESH manager opens it back', async () => {
+		it('persists a registered workflow on save so a fresh manager opens it back', async () => {
 			const store = makeStore()
 			const manager = createWorkflowManager({ store })
 			const workflow = manager.add(buildReleaseDefinition('doc'))
@@ -621,7 +622,7 @@ for (const [label, makeStore] of WORKFLOW_STORE_CASES) {
 			expect(opened?.snapshot()).toEqual(workflow.snapshot())
 		})
 
-		it('save(id) re-save UPSERTS the most recent snapshot', async () => {
+		it('upserts the most recent snapshot on repeated save', async () => {
 			const store = makeStore()
 			const manager = createWorkflowManager({ store, functions: RELEASE_FUNCTIONS })
 			const workflow = manager.add(buildReleaseDefinition('evolving'))
@@ -636,21 +637,21 @@ for (const [label, makeStore] of WORKFLOW_STORE_CASES) {
 			expect(opened?.phase('build')?.task('compile')?.status).toBe('completed')
 		})
 
-		it('save(id) with NO store returns false (no-op)', async () => {
+		it('returns false on save when no store is configured', async () => {
 			const manager = createWorkflowManager()
 			manager.add(buildReleaseDefinition('a'))
 
 			expect(await manager.save('a')).toBe(false)
 		})
 
-		it('save(unknownId) returns false (no-op)', async () => {
+		it('returns false on save for an unknown id', async () => {
 			const store = makeStore()
 			const manager = createWorkflowManager({ store })
 
 			expect(await manager.save('missing')).toBe(false)
 		})
-	})
-}
+	},
+)
 
 // Not covered: an `active` / `switch` suite — dropped by design. Unlike its
 // ConversationManager / WorkspaceManager twins, nothing in the workflow domain renders "the

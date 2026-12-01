@@ -11,7 +11,7 @@ import {
 } from '../../setup.js'
 
 describe('Runner', () => {
-	it('execute runs every input and returns results in declared order', async () => {
+	it('runs every input in execute and returns results in declared order', async () => {
 		const runner = createRunner<number, number>({
 			concurrency: 4,
 			handler: (controller) => controller.input * 10,
@@ -28,12 +28,12 @@ describe('Runner', () => {
 		expect(await slow.execute([1, 2, 3])).toEqual([10, 20, 30])
 	})
 
-	it('empty execute resolves to []', async () => {
+	it('resolves empty execute to an empty array', async () => {
 		const runner = createRunner<number, number>({ handler: (controller) => controller.input })
 		expect(await runner.execute([])).toEqual([])
 	})
 
-	it('spawned siblings actually run and are ordered after declared units (B2)', async () => {
+	it('executes spawned siblings and orders them after declared units', async () => {
 		const ran: number[] = []
 		const runner = createRunner<number, number>({
 			concurrency: 4,
@@ -51,7 +51,7 @@ describe('Runner', () => {
 		expect(results).toEqual([1, 2, 3, 101, 102, 103])
 	})
 
-	it('nested spawns (a spawn that spawns) all drain and order', async () => {
+	it('drains and orders nested spawns cleanly', async () => {
 		const runner = createRunner<number, number>({
 			concurrency: 4,
 			handler: (controller) => {
@@ -65,7 +65,7 @@ describe('Runner', () => {
 		expect(results).toEqual([1, 2, 3])
 	})
 
-	it('bounded concurrency limits handlers in flight', async () => {
+	it('bounds in-flight handlers under concurrency limits', async () => {
 		const gate = Promise.withResolvers<void>()
 		const inFlight = new WorkflowObservation(0)
 		const peak = new WorkflowObservation(0)
@@ -130,7 +130,7 @@ describe('Runner', () => {
 		expect(attempts.get('once')).toBe(1)
 	})
 
-	it('fail-fast: a unit failure rejects execute and aborts the siblings', async () => {
+	it('rejects execute and aborts siblings on unit failure under fail-fast', async () => {
 		const release = Promise.withResolvers<void>()
 		const observed: boolean[] = []
 		const runner = createRunner<string, string>({
@@ -153,7 +153,7 @@ describe('Runner', () => {
 		expect(runner.stopped).toBe(true)
 	})
 
-	it('abort() mid-run rejects execute and fires every unit signal', async () => {
+	it('rejects execute and fires every unit signal on mid-run abort', async () => {
 		const aborted: boolean[] = []
 		const runner = createRunner<number, number>({
 			concurrency: 4,
@@ -180,7 +180,7 @@ describe('Runner', () => {
 		await expect(runner.execute([2])).rejects.toThrow('already executed')
 	})
 
-	it('spawn outside an active run throws', async () => {
+	it('throws when calling spawn outside an active run', async () => {
 		const escaped = new WorkflowObservation<((input: number) => Promise<number>) | undefined>(
 			undefined,
 		)
@@ -196,7 +196,7 @@ describe('Runner', () => {
 		expect(() => escaped.value?.(2)).toThrow('spawn is unavailable outside an active run')
 	})
 
-	it('active reports the outstanding unit count, stopped flips after abort', async () => {
+	it('reports outstanding count via active and marks stopped after abort', async () => {
 		const gate = Promise.withResolvers<void>()
 		const runner = createRunner<number, number>({
 			concurrency: 4,
@@ -215,7 +215,7 @@ describe('Runner', () => {
 		expect(runner.active).toBe(0)
 	})
 
-	it('destroy is idempotent and stops the runner', async () => {
+	it('stops the runner idempotently on destroy', async () => {
 		const runner = createRunner<number, number>({ handler: (controller) => controller.input })
 		const destroying = runner.destroy()
 		expect(runner.destroy()).toBe(destroying)
@@ -243,7 +243,7 @@ describe('Runner', () => {
 		expect(results[2]).toBeUndefined()
 	})
 
-	it('concurrency:1 fan-out drains without self-starvation (parent frees the slot, then the spawn)', async () => {
+	it('drains a concurrency 1 fan-out without self-starvation', async () => {
 		// The headline fire-and-track behavior at the tightest setting: one slot. The
 		// parent must return (freeing the only slot) for the spawned child to run FIFO; if
 		// the runner ever awaited the spawn inside the parent's slot, this would deadlock.
@@ -263,7 +263,7 @@ describe('Runner', () => {
 		expect(results).toEqual(['parent', 'child'])
 	})
 
-	it('timeout fail-fast: a stalled unit times out, rejecting execute and aborting siblings', async () => {
+	it('rejects execute and aborts siblings when a stalled unit times out', async () => {
 		const observed: boolean[] = []
 		const runner = createRunner<string, string>({
 			concurrency: 4,
@@ -290,7 +290,7 @@ describe('Runner', () => {
 		expect(runner.stopped).toBe(true)
 	})
 
-	it('abort(reason) preserves a non-Error reason on both the rejection and the unit signals', async () => {
+	it('preserves a non-Error abort reason on rejection and unit signals', async () => {
 		const reasons: unknown[] = []
 		const runner = createRunner<number, number>({
 			concurrency: 4,
@@ -312,7 +312,7 @@ describe('Runner', () => {
 		expect(reasons.every((reason) => reason === 'shutdown')).toBe(true)
 	})
 
-	it('a handler that spawns then synchronously throws aborts the child, balances the drain, and rejects', async () => {
+	it('aborts the child, balances the drain, and rejects when a handler spawns then throws', async () => {
 		const ran: number[] = []
 		const error = new Error('sync boom')
 		// concurrency:1 — the single worker is occupied by the parent through its synchronous
@@ -339,7 +339,7 @@ describe('Runner', () => {
 		expect(runner.stopped).toBe(true)
 	})
 
-	it('active returns to 0 after an aborted run drains (active is settle-based)', async () => {
+	it('returns active count to 0 after an aborted run drains', async () => {
 		const runner = createRunner<number, number>({
 			concurrency: 4,
 			handler: async (controller) => {
@@ -359,7 +359,7 @@ describe('Runner', () => {
 		expect(runner.active).toBe(0)
 	})
 
-	it('destroy() mid-run rejects the in-flight execute', async () => {
+	it('rejects the in-flight execute when destroy is called mid-run', async () => {
 		const runner = createRunner<number, number>({
 			concurrency: 4,
 			handler: async (controller) => {
@@ -377,7 +377,7 @@ describe('Runner', () => {
 		expect(runner.stopped).toBe(true)
 	})
 
-	it('abort fans out to a deeply-spawned grandchild (nested-spawn propagation)', async () => {
+	it('propagates abort to a deeply spawned grandchild', async () => {
 		const release = Promise.withResolvers<void>()
 		const grandchildAborted = new WorkflowObservation<boolean | undefined>(undefined)
 		const runner = createRunner<number, number>({
@@ -413,7 +413,7 @@ describe('Runner', () => {
 		expect(grandchildAborted.value).toBe(true)
 	})
 
-	it('abort() is idempotent at the runner level', async () => {
+	it('treats repeated abort calls as idempotent at the runner level', async () => {
 		const runner = createRunner<number, number>({
 			concurrency: 4,
 			handler: async (controller) => {
@@ -440,7 +440,7 @@ describe('Runner', () => {
 	// drain when many units settle out-of-order, no hang when the closure is large),
 	// and that declaration→spawn ordering holds across the whole transitive closure.
 
-	it('large declared fan-out at bounded concurrency: every unit runs once, ordered, count→0', async () => {
+	it('runs every unit once in declared order for a large bounded fan-out', async () => {
 		// 100 declared units, only 4 slots — the Queue's backpressure must run each
 		// exactly once and the Runner must return them in declared order regardless of
 		// completion order. A premature drain (count hitting 0 before all settle) would
@@ -469,7 +469,7 @@ describe('Runner', () => {
 		expect(runner.stopped).toBe(false)
 	})
 
-	it('wide + deep spawn tree drains the full transitive closure in declaration→spawn order', async () => {
+	it('drains the full transitive closure in spawn order for a wide and deep tree', async () => {
 		// A root that fans out a wide tree several levels deep: 3 declared roots, each
 		// spawns 3 children, each child spawns 3 grandchildren (depth 3). `execute` must
 		// await the ENTIRE closure (3 + 9 + 27 = 39 units) through the count gate — not a
@@ -505,7 +505,7 @@ describe('Runner', () => {
 		expect(runner.active).toBe(0)
 	})
 
-	it('deep linear spawn chain (depth 50) drains without premature drain or hang', async () => {
+	it('drains a depth 50 linear spawn chain without premature completion or hang', async () => {
 		// One declared unit that spawns a single successor 50 times — a long transitive
 		// chain where the count returns to exactly 1 between each parent-settle and the
 		// next launch (the parent holds the count up until it returns, having already
@@ -562,7 +562,7 @@ describe('Runner', () => {
 		expect(runner.active).toBe(0)
 	})
 
-	it('mixed falsy results survive across the declared + spawned boundary', async () => {
+	it('preserves mixed falsy results across declared and spawned units', async () => {
 		// The boxed-outcome contract must hold for spawned units too: a declared unit
 		// returns a falsy value AND spawns a sibling that also returns a (different) falsy
 		// value. Both must land — declared first, then the spawn — neither dropped.
@@ -582,7 +582,7 @@ describe('Runner', () => {
 
 	// ── Failure cascade under large fan-out ──────────────────────────────────────
 
-	it('one failure with a large pending backlog: first error wins, in-flight abort, all pending drain', async () => {
+	it('settles on the first error and drains a large pending backlog under failure', async () => {
 		// A realistic cascade: one unit fails while a few siblings are in flight and a LARGE
 		// backlog is still pending behind the bounded slots. Fail-fast must (a) reject
 		// `execute` with the FIRST error, (b) fire every IN-FLIGHT sibling's signal so it
@@ -619,7 +619,7 @@ describe('Runner', () => {
 		expect(runner.stopped).toBe(true)
 	})
 
-	it('multiple near-simultaneous failures: the first wins, no double-settle, no hang', async () => {
+	it('settles with the first error without double-settle across simultaneous failures', async () => {
 		// Several units throw within the same macrotask. Only the FIRST recorded failure
 		// may surface (the `#failure === undefined` guard); the rest — and the abort-induced
 		// rejections — are ignored. The count must still balance to 0 exactly (the `=== 0`
@@ -646,7 +646,7 @@ describe('Runner', () => {
 		expect(runner.stopped).toBe(true)
 	})
 
-	it('a failure deep in a spawn tree aborts units spawned both before and after it', async () => {
+	it('aborts earlier and later sibling branches on a deep spawn failure', async () => {
 		// Cascade across the spawn boundary at scale: a root spawns a wide set of children;
 		// one child fails while its siblings (spawned before AND after it) are parked. The
 		// fail-fast abort must reach every tracked unit — earlier spawns, later spawns, and
@@ -684,7 +684,7 @@ describe('Runner', () => {
 
 	// ── Handler shapes + wait / lifecycle under load ─────────────────────────────
 
-	it('mixed handler shapes in one run (sync value / async value / undefined / object) all settle ordered', async () => {
+	it('settles mixed sync, async, undefined, and object handler outputs in order', async () => {
 		// Production handlers are heterogeneous. A single run mixes: a synchronous value,
 		// an async-resolved value, a void return, and an object — each at a known index.
 		// All four shapes must flow through the same launch/settle path and land ordered.
@@ -708,7 +708,7 @@ describe('Runner', () => {
 		expect(runner.active).toBe(0)
 	})
 
-	it('many parked wait() handlers are all woken by a single runner.abort() (no hang)', async () => {
+	it('wakes all parked wait handlers on runner.abort without hanging', async () => {
 		// A large set of handlers all park on `controller.wait()` (promise-parked, zero
 		// CPU). A single `runner.abort()` must wake EVERY one — each one-shot 'abort'
 		// listener fires — so the run drains and `execute` rejects. A wait that failed to
@@ -736,7 +736,7 @@ describe('Runner', () => {
 		expect(runner.stopped).toBe(true)
 	})
 
-	it('many parked wait() handlers are all woken by destroy() mid-run', async () => {
+	it('wakes all parked wait handlers on destroy mid-run', async () => {
 		// Same drain contract through the teardown verb: `destroy()` aborts + stops the queue,
 		// so every parked handler wakes and `execute` rejects with the synthesized abort.
 		const total = 40
@@ -761,7 +761,7 @@ describe('Runner', () => {
 		expect(runner.stopped).toBe(true)
 	})
 
-	it('a never-aborted parked handler keeps the run open until abort wakes it (no spurious drain)', async () => {
+	it('keeps the run open while a parked handler waits until abort wakes it', async () => {
 		// By design `wait()` parks forever until the signal fires. Confirm a run with a
 		// permanently-parked unit does NOT drain on its own — the count gate stays armed —
 		// and only an explicit `abort` releases it. (A timer-polled `wait` regression, or a
@@ -791,7 +791,7 @@ describe('Runner', () => {
 		expect(runner.active).toBe(0)
 	})
 
-	it('fire-and-track at scale: a large fan-out of un-awaited spawns all run and order', async () => {
+	it('runs and orders a large fan-out of un-awaited spawns', async () => {
 		// The headline `spawn` contract under load: a handler fans out many siblings WITHOUT
 		// awaiting their promises, and every one must still run (routed through the queue)
 		// and join the ordered output after the declared units. A stale-snapshot regression
@@ -818,7 +818,7 @@ describe('Runner', () => {
 
 	// ── Map / count balance + determinism ────────────────────────────────────────
 
-	it('count returns to exactly 0 after a large successful run (no leak, balanced gate)', async () => {
+	it('returns active count to 0 after a large successful run', async () => {
 		// `active` reads `#count`, incremented once per launch and decremented once per
 		// settle. After a large run it must read EXACTLY 0 — proof the per-unit bookkeeping
 		// (the `#aborts` map, `#order` list, `#values` map, and `#count`) balanced and
@@ -834,7 +834,7 @@ describe('Runner', () => {
 		expect(runner.active).toBe(0) // balanced back to zero
 	})
 
-	it('active climbs to the outstanding count mid-run, then returns to 0 after an aborted large run', async () => {
+	it('tracks active count mid-run and returns to 0 after an aborted large run', async () => {
 		// Verify the gate is genuinely tracking outstanding units at scale: with every unit
 		// gated open, `active` equals the full input count mid-run; after an abort releases
 		// them all and the run drains, it returns to exactly 0 (settle-based, not a snapshot).
@@ -860,7 +860,7 @@ describe('Runner', () => {
 		expect(runner.active).toBe(0)
 	})
 
-	it('one-shot enforcement holds after a large run — a second execute throws', async () => {
+	it('rejects a second execute after a large run completes', async () => {
 		// The one-shot guard is independent of run size: after draining a big closure (with
 		// spawns), a second `execute` must still throw rather than re-running on dirty state.
 		const runner = createRunner<number, number>({
@@ -874,7 +874,7 @@ describe('Runner', () => {
 		await expect(runner.execute([999])).rejects.toThrow('already executed')
 	})
 
-	it('a spawn captured during a large run throws after that run has settled', async () => {
+	it('throws from a captured spawn function after the run settles', async () => {
 		// `spawn` is valid only during an active run. A handler in a big fan-out leaks its
 		// `controller.spawn`; after the whole closure settles, invoking it must throw — a
 		// captured controller cannot inject work into a finished run.
@@ -893,7 +893,7 @@ describe('Runner', () => {
 		expect(() => escaped.value?.(5)).toThrow('spawn is unavailable outside an active run')
 	})
 
-	it('deterministic spawn ordering: results are spawn-order, not completion-order (gate-driven)', async () => {
+	it('orders results by spawn order rather than completion order', async () => {
 		// Determinism under out-of-order completion at the spawn level. A root spawns three
 		// children whose completion is gated in REVERSE order (the last-spawned finishes
 		// first). The output must still be declared-root then spawns in SPAWN order — the
@@ -968,7 +968,7 @@ describe('Runner', () => {
 		expect(runner.active).toBe(0)
 	})
 
-	it('per-attempt timeout under concurrency: stalled units fail-fast while a fast batch was in flight', async () => {
+	it('fails fast on per-attempt timeout while a fast batch runs concurrently', async () => {
 		// The per-attempt deadline is the Queue's, composed by the Runner. With a bounded set
 		// of fast units plus one that never resolves, the stalled unit's attempt times out
 		// (retries: 0 → terminal), failing the run and aborting the in-flight siblings — the
@@ -1015,7 +1015,7 @@ describe('Runner', () => {
 // error), yet the `error` handler fires.
 
 describe('Runner — emitter (push observation surface)', () => {
-	it('a simple run fires start → unit (per unit) → settle (per unit) → finish', async () => {
+	it('emits start, unit, settle, and finish events in order for a run', async () => {
 		const runner = createRunner<number, number>({
 			concurrency: 4,
 			handler: (controller) => controller.input * 10,
@@ -1038,7 +1038,7 @@ describe('Runner — emitter (push observation surface)', () => {
 		expect(events.abort.count).toBe(0)
 	})
 
-	it('an empty run fires start then finish([]) (no units)', async () => {
+	it('emits start then empty finish for an empty run', async () => {
 		const runner = createRunner<number, number>({ handler: (controller) => controller.input })
 		const events = createRecorders<RunnerEventMap<number>, RunnerEvent>(
 			runner.emitter,
@@ -1105,7 +1105,7 @@ describe('Runner — emitter (push observation surface)', () => {
 		expect(events.finish.count).toBe(0)
 	})
 
-	it('a user abort() mid-run fires abort (and no per-unit fail)', async () => {
+	it('emits abort without per-unit fail events on a mid-run user abort', async () => {
 		const runner = createRunner<number, number>({
 			concurrency: 4,
 			handler: async (controller) => {
@@ -1140,7 +1140,7 @@ describe('Runner — emitter (push observation surface)', () => {
 		expect(finish.calls).toEqual([[[1, 2]]])
 	})
 
-	it('EMIT SAFETY: a throwing settle listener cannot unbalance the count gate, and routes EVERY throw to the error handler', async () => {
+	it('preserves count-gate balance and routes throws to error handler when settle listener throws', async () => {
 		const thrown = new Error('settle observer blew up')
 		const errors = createErrorRecorder()
 		const runner = createRunner<number, number>({
@@ -1166,7 +1166,7 @@ describe('Runner — emitter (push observation surface)', () => {
 		expect(errors.calls.every(([, event]) => event === 'settle')).toBe(true)
 	})
 
-	it('EMIT SAFETY: a throwing fail listener cannot break fail-fast, and routes to the error handler', async () => {
+	it('preserves fail-fast and routes throws to error handler when fail listener throws', async () => {
 		const boom = new Error('kaboom')
 		const release = Promise.withResolvers<void>()
 		const observed: boolean[] = []
@@ -1199,7 +1199,7 @@ describe('Runner — emitter (push observation surface)', () => {
 		expect(errors.calls).toEqual([[expect.any(Error), 'fail']])
 	})
 
-	it('EMIT SAFETY: a throwing error handler neither escapes nor recurses', async () => {
+	it('swallows a throwing error handler without escaping or recursing', async () => {
 		const errors = createErrorRecorder()
 		const runner = createRunner<number, number>({
 			handler: (controller) => controller.input,
@@ -1225,7 +1225,7 @@ describe('Runner — emitter (push observation surface)', () => {
 // exactly this behavior over a live tree). Real timers/gates only, no mocks.
 
 describe('Runner — spawn() (live, external — a Runner-level counterpart to controller.spawn)', () => {
-	it('spawn mid-execute returns a promise that settles with the unit result, and execute() awaits it (count gate)', async () => {
+	it('returns a promise from mid-execute spawn that execute awaits before settling', async () => {
 		const gate = Promise.withResolvers<void>()
 		const runner = createRunner<number, number>({
 			concurrency: 4,
@@ -1248,18 +1248,18 @@ describe('Runner — spawn() (live, external — a Runner-level counterpart to c
 		expect(results).toEqual([10, 20])
 	})
 
-	it('spawn before start returns undefined (never started)', () => {
+	it('returns undefined when calling spawn before execute starts', () => {
 		const runner = createRunner<number, number>({ handler: (controller) => controller.input })
 		expect(runner.spawn(1)).toBeUndefined()
 	})
 
-	it('spawn after natural drain returns undefined', async () => {
+	it('returns undefined when calling spawn after natural drain', async () => {
 		const runner = createRunner<number, number>({ handler: (controller) => controller.input })
 		await runner.execute([1])
 		expect(runner.spawn(2)).toBeUndefined()
 	})
 
-	it('spawn after abort() returns undefined', async () => {
+	it('returns undefined when calling spawn after abort', async () => {
 		const runner = createRunner<number, number>({
 			concurrency: 4,
 			handler: async (controller) => {
@@ -1275,7 +1275,7 @@ describe('Runner — spawn() (live, external — a Runner-level counterpart to c
 		expect(runner.spawn(2)).toBeUndefined()
 	})
 
-	it('spawn after stop() returns undefined', async () => {
+	it('returns undefined when calling spawn after stop', async () => {
 		// stop() is a synchronous, unconditional gate on `spawn` (`#stopped`) — no run needs to
 		// have started or drained for it to apply.
 		const runner = createRunner<number, number>({ handler: (controller) => controller.input })
@@ -1284,7 +1284,7 @@ describe('Runner — spawn() (live, external — a Runner-level counterpart to c
 		await stopping
 	})
 
-	it('spawn after destroy() returns undefined', async () => {
+	it('returns undefined when calling spawn after destroy', async () => {
 		const runner = createRunner<number, number>({ handler: (controller) => controller.input })
 		const destroying = runner.destroy()
 		expect(runner.spawn(1)).toBeUndefined()
@@ -1293,7 +1293,7 @@ describe('Runner — spawn() (live, external — a Runner-level counterpart to c
 })
 
 describe('Runner — pause() / resume() (queue-native: in-flight finishes, next dispatch parks)', () => {
-	it('concurrency:1, several units: pause() after the first dispatch lets it finish but withholds the next; resume() continues in order', async () => {
+	it('withholds queued units on pause after dispatch and resumes in order', async () => {
 		const dispatched: number[] = []
 		const gate = Promise.withResolvers<void>()
 		const runner = createRunner<number, number>({
@@ -1322,7 +1322,7 @@ describe('Runner — pause() / resume() (queue-native: in-flight finishes, next 
 		expect(results).toEqual([1, 2, 3])
 	})
 
-	it('pause()/resume() are no-ops after the runner is stopped — stop() is the terminal gate', async () => {
+	it('ignores pause and resume after the runner is stopped', async () => {
 		const runner = createRunner<number, number>({ handler: (controller) => controller.input })
 		const stopping = runner.stop()
 		runner.pause()
@@ -1334,7 +1334,7 @@ describe('Runner — pause() / resume() (queue-native: in-flight finishes, next 
 })
 
 describe('Runner — stop() (graceful, permanent: never-dispatched pending settle WITHOUT failing)', () => {
-	it('stop() with a never-dispatched pending backlog resolves execute() (no throw, no fail-fast trip)', async () => {
+	it('resolves execute on stop with an undispatched pending backlog', async () => {
 		const dispatched: number[] = []
 		const gate = Promise.withResolvers<void>()
 		const runner = createRunner<number, number>({
@@ -1361,7 +1361,7 @@ describe('Runner — stop() (graceful, permanent: never-dispatched pending settl
 		expect(runner.stopped).toBe(true)
 	})
 
-	it('stop() is idempotent', async () => {
+	it('treats repeated stop calls as idempotent', async () => {
 		const runner = createRunner<number, number>({ handler: (controller) => controller.input })
 		const stopping = runner.stop()
 		expect(runner.stop()).toBe(stopping)
@@ -1369,7 +1369,7 @@ describe('Runner — stop() (graceful, permanent: never-dispatched pending settl
 		await stopping
 	})
 
-	it('spawn() after stop() returns undefined, even mid-run with an in-flight unit still settling', async () => {
+	it('returns undefined from spawn after stop even while an in-flight unit settles', async () => {
 		const gate = Promise.withResolvers<void>()
 		const runner = createRunner<number, number>({
 			concurrency: 1,
@@ -1388,7 +1388,7 @@ describe('Runner — stop() (graceful, permanent: never-dispatched pending settl
 		await stopping
 	})
 
-	it('a graceful stop() does not trip fail-fast even when pending units would have failed', async () => {
+	it('avoids fail-fast on graceful stop even when pending units would have failed', async () => {
 		// A never-dispatched unit whose handler WOULD have thrown never gets the chance to — the
 		// queue rejects it with its own "stopped" error, classified as a stop artifact (not a
 		// failure), so `execute` still resolves rather than rejecting.

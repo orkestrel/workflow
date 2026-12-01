@@ -67,7 +67,7 @@ describe('BrowserScheduler', () => {
 			await expect(pending).rejects.toBe(reason)
 		})
 
-		it('a bare abort() rejects with the platform AbortError DOMException', async () => {
+		it('rejects with the platform AbortError DOMException on a bare abort', async () => {
 			const scheduler = new BrowserScheduler()
 			const controller = new AbortController()
 			controller.abort()
@@ -77,7 +77,7 @@ describe('BrowserScheduler', () => {
 			)
 		})
 
-		it('a completed yield leaves caller-owned listener methods untouched', async () => {
+		it('leaves caller-owned listener methods untouched after a completed yield', async () => {
 			const scheduler = new BrowserScheduler()
 			const controller = new AbortController()
 			const { added, removed } = instrumentSignal(controller.signal)
@@ -87,7 +87,7 @@ describe('BrowserScheduler', () => {
 			expect(removed.count).toBe(0)
 		})
 
-		it('aborting a pending yield cancels the task and is inert thereafter', async () => {
+		it('cancels the task when aborting a pending yield and stays inert thereafter', async () => {
 			const scheduler = new BrowserScheduler()
 			const controller = new AbortController()
 			const settled = new WorkflowObservation(0)
@@ -114,7 +114,7 @@ describe('BrowserScheduler', () => {
 			expect(performance.now() - start).toBeGreaterThanOrEqual(15)
 		})
 
-		it('an already-aborted signal rejects immediately with the reason', async () => {
+		it('rejects immediately with the reason when the signal is already aborted', async () => {
 			const scheduler = new BrowserScheduler()
 			const controller = new AbortController()
 			const reason = new Error('pre-aborted delay')
@@ -123,7 +123,7 @@ describe('BrowserScheduler', () => {
 			await expect(scheduler.delay(50, { signal: controller.signal })).rejects.toBe(reason)
 		})
 
-		it('aborting before the deadline rejects with the reason and the timer never fires', async () => {
+		it('rejects with the reason and skips the timer when aborted before the deadline', async () => {
 			const scheduler = new BrowserScheduler()
 			const controller = new AbortController()
 			const reason = new Error('aborted before deadline')
@@ -142,7 +142,7 @@ describe('BrowserScheduler', () => {
 			expect(resolved.value).toBe(false)
 		})
 
-		it('a completed delay leaves caller-owned listener methods untouched', async () => {
+		it('leaves caller-owned listener methods untouched after a completed delay', async () => {
 			const scheduler = new BrowserScheduler()
 			const controller = new AbortController()
 			const { added, removed } = instrumentSignal(controller.signal)

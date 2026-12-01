@@ -49,7 +49,7 @@ describe('IdleScheduler', () => {
 			await expect(scheduler.yield({ signal: controller.signal })).rejects.toBe(reason)
 		})
 
-		it('aborting while pending cancels the idle callback and rejects with the reason (verbatim)', async () => {
+		it('cancels the idle callback and rejects with the reason verbatim when aborted while pending', async () => {
 			const scheduler = new IdleScheduler()
 			const controller = new AbortController()
 			const reason = { code: 'CANCELLED' }
@@ -67,7 +67,7 @@ describe('IdleScheduler', () => {
 			expect(resolved.value).toBe(false)
 		})
 
-		it('a bare abort() rejects with the platform AbortError DOMException', async () => {
+		it('rejects with the platform AbortError DOMException on a bare abort', async () => {
 			const scheduler = new IdleScheduler()
 			const controller = new AbortController()
 			controller.abort()
@@ -77,7 +77,7 @@ describe('IdleScheduler', () => {
 			)
 		})
 
-		it('a completed yield leaves caller-owned listener methods untouched', async () => {
+		it('leaves caller-owned listener methods untouched after a completed yield', async () => {
 			const scheduler = new IdleScheduler()
 			const controller = new AbortController()
 			const { added, removed } = instrumentSignal(controller.signal)
@@ -96,7 +96,7 @@ describe('IdleScheduler', () => {
 			expect(performance.now() - start).toBeGreaterThanOrEqual(15)
 		})
 
-		it('aborting before the deadline rejects with the reason and the timer never fires', async () => {
+		it('rejects with the reason and skips the timer when aborted before the deadline', async () => {
 			const scheduler = new IdleScheduler()
 			const controller = new AbortController()
 			const reason = new Error('aborted before deadline')
@@ -114,7 +114,7 @@ describe('IdleScheduler', () => {
 			expect(resolved.value).toBe(false)
 		})
 
-		it('a completed delay leaves caller-owned listener methods untouched', async () => {
+		it('leaves caller-owned listener methods untouched after a completed delay', async () => {
 			const scheduler = new IdleScheduler()
 			const controller = new AbortController()
 			const { added, removed } = instrumentSignal(controller.signal)

@@ -16,7 +16,7 @@ import {
 // here is the store's own rather than an owning entity's.
 
 describe('Collection — append (the build-time wiring path)', () => {
-	it.each(COLLECTION_REFUSAL_IDS)('$title', (fixture) => {
+	it.each(COLLECTION_REFUSAL_IDS)('refuses invalid mutation target for $title', (fixture) => {
 		const id = fixture.id
 		const phase = createWorkflow({
 			id: 'w',
@@ -127,7 +127,7 @@ describe('Collection — add (the graceful insert)', () => {
 })
 
 describe('Collection — remove / move / update share the pending gate', () => {
-	it('remove drops a pending entry and refuses an absent id', () => {
+	it('removes a pending entry and refuses an absent id', () => {
 		const [first, second] = buildTasks()
 		const store = buildCollection()
 		store.append(first)
@@ -141,7 +141,7 @@ describe('Collection — remove / move / update share the pending gate', () => {
 		expect(!missing.success && missing.error.message).toBe(`task "absent" is not a pending task`)
 	})
 
-	it('remove refuses a target that is no longer pending', () => {
+	it('refuses remove for a target that is no longer pending', () => {
 		const [first] = buildTasks()
 		const store = buildCollection()
 		store.append(first)
@@ -157,7 +157,7 @@ describe('Collection — remove / move / update share the pending gate', () => {
 		expect(store.entry(first.id)).toBe(first)
 	})
 
-	it('move repositions a pending entry and refuses an absent or settled one', () => {
+	it('moves a pending entry and refuses an absent or settled one', () => {
 		const [first, second, third] = buildTasks()
 		const store = buildCollection()
 		store.append(first)
@@ -179,7 +179,7 @@ describe('Collection — remove / move / update share the pending gate', () => {
 		)
 	})
 
-	it('move refuses an index below 0 or at count — the last valid index is count minus one', () => {
+	it('refuses move for an index below 0 or at count', () => {
 		const [first, second] = buildTasks()
 		const store = buildCollection()
 		store.append(first)
@@ -197,7 +197,7 @@ describe('Collection — remove / move / update share the pending gate', () => {
 		expect(store.entries()).toEqual([second, first])
 	})
 
-	it('update applies a patch the compiled guard accepts and refuses one it rejects', () => {
+	it('applies a valid update patch and refuses one rejected by the compiled guard', () => {
 		const [first] = buildTasks()
 		const store = buildCollection()
 		store.append(first)
@@ -217,7 +217,7 @@ describe('Collection — remove / move / update share the pending gate', () => {
 		expect(first.name).toBe('Renamed task')
 	})
 
-	it('update refuses an undeclared patch key with its extra fault', () => {
+	it('refuses an undeclared patch key with its extra fault', () => {
 		const [first] = buildTasks()
 		const store = buildCollection()
 		store.append(first)
@@ -233,7 +233,7 @@ describe('Collection — remove / move / update share the pending gate', () => {
 		expect(first.description).not.toBe('Renamed task')
 	})
 
-	it('update fails gracefully on a patch it cannot read, with no report to carry', () => {
+	it('fails update gracefully on an unreadable patch without a report', () => {
 		const [first] = buildTasks()
 		const store = buildCollection()
 		store.append(first)
@@ -250,7 +250,7 @@ describe('Collection — remove / move / update share the pending gate', () => {
 		expect(!rejected.success && rejected.error.context?.faults).toEqual([])
 	})
 
-	it('update fails gracefully on a patch whose read changes, a Result and never a throw', () => {
+	it('fails update with a Result when reading the patch throws on re-read', () => {
 		const [first] = buildTasks()
 		const store = buildCollection()
 		store.append(first)
@@ -271,7 +271,7 @@ describe('Collection — remove / move / update share the pending gate', () => {
 		expect(first.name).toBe(name)
 	})
 
-	it('update hands the entity the owned patch, so it never reads the caller object again', () => {
+	it('hands the owned patch to the entity without re-reading the caller object', () => {
 		const [first] = buildTasks()
 		const store = buildCollection()
 		store.append(first)
@@ -289,7 +289,7 @@ describe('Collection — remove / move / update share the pending gate', () => {
 		expect(first.name).toBe('Renamed task')
 	})
 
-	it('update names what omitting a key does on a patch, from the patch schema', () => {
+	it('names the omitted key requirement from the patch schema on failure', () => {
 		const store = new Collection<PhaseInterface, PhaseUpdate>('phase', phaseUpdateContract)
 		const phase = createWorkflow(buildPhaseWorkflow(1)).phase('p')
 		if (phase === undefined) throw new Error('expected one phase')
@@ -300,7 +300,7 @@ describe('Collection — remove / move / update share the pending gate', () => {
 		expect(!rejected.success && rejected.error.message).toContain('Max tasks in flight at once')
 	})
 
-	it('update refuses an empty patch, which changes nothing, and names the keys it can set', () => {
+	it('refuses an empty patch and names the allowed keys', () => {
 		const [first] = buildTasks()
 		const store = buildCollection()
 		store.append(first)
@@ -315,7 +315,7 @@ describe('Collection — remove / move / update share the pending gate', () => {
 		expect(first.name).toBe(name)
 	})
 
-	it('update refuses an absent id and a settled target', () => {
+	it('refuses an absent id and a settled target on update', () => {
 		const [first] = buildTasks()
 		const store = buildCollection()
 		store.append(first)

@@ -46,35 +46,33 @@ describe('MemoryWorkflowStore — round-trip → identical live tree', () => {
 	// (driven through the runner), proving the store persists each faithfully and a restore from
 	// the retrieved snapshot rebuilds an IDENTICAL live tree.
 
-	for (const [label, make] of STORE_SNAPSHOT_CASES) {
-		it(
-			`set → get returns the same snapshot and restores an identical tree (${label})`,
-			async () => {
-				const store = createMemoryWorkflowStore()
-				const snapshot = await make()
+	it.for(STORE_SNAPSHOT_CASES)(
+		'persists and restores identical snapshot for %s',
+		{ timeout: ROUND_TRIP_TIMEOUT_MS },
+		async ([, make]) => {
+			const store = createMemoryWorkflowStore()
+			const snapshot = await make()
 
-				await store.set(snapshot)
-				const got = await store.get(snapshot.id)
+			await store.set(snapshot)
+			const got = await store.get(snapshot.id)
 
-				// The retrieved snapshot deep-equals what was stored (the durable payload survives).
-				expect(got).toEqual(snapshot)
-				// Narrow `got` to a concrete snapshot through an early-return guard (no `!`), so the restore
-				// assertion below is UNCONDITIONAL — the `toEqual` above already proved it is present.
-				expect(got).toBeDefined()
-				if (got === undefined) return
-				// Restoring from the RETRIEVED snapshot yields an IDENTICAL live tree — its own
-				// re-serialization deep-equals the original snapshot (proves structure + every node's
-				// status + recorded results + positional order + bail/override round-tripped).
-				expect(
-					createRestoredWorkflow(got, { functions: STORE_RESTORE_FUNCTIONS }).snapshot(),
-				).toEqual(snapshot)
-			},
-			ROUND_TRIP_TIMEOUT_MS,
-		)
-	}
+			// The retrieved snapshot deep-equals what was stored (the durable payload survives).
+			expect(got).toEqual(snapshot)
+			// Narrow `got` to a concrete snapshot through an early-return guard (no `!`), so the restore
+			// assertion below is UNCONDITIONAL — the `toEqual` above already proved it is present.
+			expect(got).toBeDefined()
+			if (got === undefined) throw new Error('expected stored snapshot')
+			// Restoring from the RETRIEVED snapshot yields an IDENTICAL live tree — its own
+			// re-serialization deep-equals the original snapshot (proves structure + every node's
+			// status + recorded results + positional order + bail/override round-tripped).
+			expect(
+				createRestoredWorkflow(got, { functions: STORE_RESTORE_FUNCTIONS }).snapshot(),
+			).toEqual(snapshot)
+		},
+	)
 
 	it(
-		'the settled snapshot carries real completed statuses + recorded results',
+		'carries real completed statuses and recorded results on the settled snapshot',
 		async () => {
 			// Guards the "settled" case is non-vacuous: the run genuinely settled with results, so the
 			// round-trip above is exercising recorded outcomes (not an all-pending tree in disguise).
@@ -93,7 +91,7 @@ describe('MemoryWorkflowStore — driver-swap parity (JSON portability)', () => 
 	// from the JSON-revived form — proving it persists unchanged across ANY JSON / SQLite / IndexedDB
 	// backend (the real driver-swap contract). Run it for the settled snapshot (the richer payload).
 	it(
-		'the retrieved snapshot survives JSON.stringify/parse and restores identically',
+		'survives JSON.stringify and JSON.parse and restores identically',
 		async () => {
 			const store = createMemoryWorkflowStore()
 			const snapshot = await settleSnapshot(buildReleaseDefinition())
@@ -101,7 +99,7 @@ describe('MemoryWorkflowStore — driver-swap parity (JSON portability)', () => 
 			await store.set(snapshot)
 			const got = await store.get(snapshot.id)
 			expect(got).toBeDefined()
-			if (got === undefined) return
+			if (got === undefined) throw new Error('expected stored snapshot')
 
 			// The payload is pure JSON — a stringify/parse round-trip is identity.
 			const revived = roundTripJSON(got)
@@ -116,7 +114,7 @@ describe('MemoryWorkflowStore — driver-swap parity (JSON portability)', () => 
 })
 
 describe('MemoryWorkflowStore — mid-manual-drive + paused round-trips (paused/destroyed never persist)', () => {
-	it('a snapshot taken MID a manual drive round-trips node statuses + phase concurrency', async () => {
+	it('round-trips node statuses and phase concurrency for a snapshot taken mid-run', async () => {
 		const store = createMemoryWorkflowStore()
 		const workflow = createWorkflow(buildReleaseDefinition())
 		// Drive the build phase's first task to completion by hand — mid-run, not yet settled.
@@ -132,7 +130,7 @@ describe('MemoryWorkflowStore — mid-manual-drive + paused round-trips (paused/
 		const got = await store.get(snapshot.id)
 		expect(got).toEqual(snapshot)
 		expect(got).toBeDefined()
-		if (got === undefined) return
+		if (got === undefined) throw new Error('expected stored snapshot')
 		// The restored tree reproduces the exact mixed node statuses.
 		const restored = createRestoredWorkflow(got, { functions: STORE_RESTORE_FUNCTIONS })
 		expect(restored.phase('build')?.task('compile')?.status).toBe('completed')
@@ -140,7 +138,7 @@ describe('MemoryWorkflowStore — mid-manual-drive + paused round-trips (paused/
 		expect(restored.status).toBe('running')
 	})
 
-	it('a snapshot taken WHILE the workflow is paused round-trips, and neither paused nor destroyed persist', async () => {
+	it('round-trips a paused workflow snapshot while excluding paused and destroyed flags', async () => {
 		const store = createMemoryWorkflowStore()
 		const definition = buildWorkflowDefinition({
 			phases: [
@@ -169,7 +167,7 @@ describe('MemoryWorkflowStore — mid-manual-drive + paused round-trips (paused/
 		const got = await store.get(snapshot.id)
 		expect(got).toEqual(snapshot)
 		expect(got).toBeDefined()
-		if (got === undefined) return
+		if (got === undefined) throw new Error('expected stored snapshot')
 		const restored = createRestoredWorkflow(got, { functions: STORE_RESTORE_FUNCTIONS })
 		// A restored workflow always comes back NOT paused / NOT destroyed (runtime-only, so a
 		// restore starts fresh on those axes) while its node statuses + concurrency round-trip.
@@ -200,7 +198,7 @@ describe('MemoryWorkflowStore — the declarative task trio (behavior/retries/ti
 		await store.set(snapshot)
 		const got = await store.get(snapshot.id)
 		expect(got).toBeDefined()
-		if (got === undefined) return
+		if (got === undefined) throw new Error('expected stored snapshot')
 		// The stored payload is what a consumer's disk, database, or prompt companion holds, so the
 		// registry key it serializes is a contract of its own: the persisted field is `behavior`,
 		// and a snapshot written by an earlier release under `run` no longer round-trips.
@@ -216,7 +214,7 @@ describe('MemoryWorkflowStore — the declarative task trio (behavior/retries/ti
 })
 
 describe('MemoryWorkflowStore — delete & absent', () => {
-	it('set → delete → get returns undefined', async () => {
+	it('deletes a stored snapshot so subsequent get returns undefined', async () => {
 		const store = createMemoryWorkflowStore()
 		const snapshot = createWorkflow(buildReleaseDefinition()).snapshot()
 
@@ -227,18 +225,18 @@ describe('MemoryWorkflowStore — delete & absent', () => {
 		expect(await store.get(snapshot.id)).toBeUndefined()
 	})
 
-	it('deleting an absent id does not throw (a no-op)', async () => {
+	it('ignores delete for an absent id without throwing', async () => {
 		const store = createMemoryWorkflowStore()
 		await expect(store.delete('never-stored')).resolves.toBeUndefined()
 	})
 
-	it('get of an absent id returns undefined', async () => {
+	it('returns undefined when getting an absent id', async () => {
 		const store = createMemoryWorkflowStore()
 		expect(await store.get('never-stored')).toBeUndefined()
 	})
 
 	it(
-		'set replaces an existing snapshot under the same id',
+		'replaces an existing snapshot when set is called with the same id',
 		async () => {
 			// `set` keys off the snapshot's OWN id (no separate id param), so re-setting the same id
 			// REPLACES — proving the insert-or-replace semantics, not an append.

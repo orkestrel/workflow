@@ -73,11 +73,11 @@ describe('createWorkflowContract — surface', () => {
 describe('createWorkflowContract — accepts valid definitions', () => {
 	const contract = createWorkflowContract()
 
-	it('is() accepts a full valid definition', () => {
+	it('accepts a full valid definition via is()', () => {
 		expect(contract.is(buildFactoryDefinition())).toBe(true)
 	})
 
-	it('is() accepts a minimal definition (optionals omitted)', () => {
+	it('accepts a minimal definition with optionals omitted via is()', () => {
 		const minimal: WorkflowDefinition = {
 			id: 'wf-min',
 			name: 'Minimal',
@@ -86,21 +86,21 @@ describe('createWorkflowContract — accepts valid definitions', () => {
 		expect(contract.is(minimal)).toBe(true)
 	})
 
-	it('is() accepts an empty-phase and empty-task workflow', () => {
+	it('accepts an empty-phase and empty-task workflow via is()', () => {
 		expect(contract.is(buildFactoryDefinition({ phases: [] }))).toBe(true)
 		expect(
 			contract.is(buildFactoryDefinition({ phases: [{ id: 'p', name: 'P', tasks: [] }] })),
 		).toBe(true)
 	})
 
-	it('is() accepts a task with an omitted `behavior` (no behavior reference)', () => {
+	it('accepts a task with omitted behavior via is()', () => {
 		const definition = buildFactoryDefinition({
 			phases: [{ id: 'p', name: 'P', tasks: [{ id: 't', name: 'T' }] }],
 		})
 		expect(contract.is(definition)).toBe(true)
 	})
 
-	it('parse() returns the value unchanged for a valid definition', () => {
+	it('returns a valid definition unchanged from parse()', () => {
 		const definition = buildFactoryDefinition()
 		expect(contract.parse(definition)).toEqual(definition)
 	})
@@ -157,14 +157,13 @@ describe('createWorkflowContract — rejects malformed input', () => {
 		],
 	]
 
-	for (const [label, value] of malformed) {
-		it(`is() rejects ${label}`, () => {
-			expect(contract.is(value)).toBe(false)
-		})
-		it(`parse() returns undefined for ${label}`, () => {
-			expect(contract.parse(value)).toBeUndefined()
-		})
-	}
+	it.for(malformed)('rejects %s via is()', ([, value]) => {
+		expect(contract.is(value)).toBe(false)
+	})
+
+	it.for(malformed)('returns undefined for %s via parse()', ([, value]) => {
+		expect(contract.parse(value)).toBeUndefined()
+	})
 })
 
 describe('createWorkflow — the definition door', () => {
@@ -180,7 +179,7 @@ describe('createWorkflow — the definition door', () => {
 		)
 	})
 
-	it('createWorkflowTree refuses the same definition, the shared path every mint takes', () => {
+	it('refuses the same invalid definition in createWorkflowTree', () => {
 		const error = captureError(() =>
 			createWorkflowTree(buildMisspeltDefinition(), captureWorkflowOptions()),
 		)
@@ -318,54 +317,50 @@ describe('createWorkflow — the definition door', () => {
 		).toBe('pending')
 	})
 
-	for (const concurrency of INVALID_CONCURRENCIES) {
-		it(`refuses a phase concurrency of ${concurrency}`, () => {
-			const error = captureError(() =>
-				createWorkflow({
-					id: 'w',
-					name: 'W',
-					phases: [{ id: 'p', name: 'P', tasks: [], concurrency }],
-				}),
-			)
+	it.for(INVALID_CONCURRENCIES)('refuses a phase concurrency of %s', (concurrency) => {
+		const error = captureError(() =>
+			createWorkflow({
+				id: 'w',
+				name: 'W',
+				phases: [{ id: 'p', name: 'P', tasks: [], concurrency }],
+			}),
+		)
 
-			expect(isWorkflowError(error) && error.code).toBe('SCHEDULE')
-		})
-	}
+		expect(isWorkflowError(error) && error.code).toBe('SCHEDULE')
+	})
 
-	for (const timeout of INVALID_TIMER_BOUNDS) {
-		it(`refuses a task timeout of ${timeout}`, () => {
-			const error = captureError(() =>
-				createWorkflow({
-					id: 'w',
-					name: 'W',
-					phases: [{ id: 'p', name: 'P', tasks: [{ id: 't', name: 'T', timeout }] }],
-				}),
-			)
+	it.for(INVALID_TIMER_BOUNDS)('refuses a task timeout of %s', (timeout) => {
+		const error = captureError(() =>
+			createWorkflow({
+				id: 'w',
+				name: 'W',
+				phases: [{ id: 'p', name: 'P', tasks: [{ id: 't', name: 'T', timeout }] }],
+			}),
+		)
 
-			expect(isWorkflowError(error) && error.code).toBe('SCHEDULE')
-		})
-	}
+		expect(isWorkflowError(error) && error.code).toBe('SCHEDULE')
+	})
 })
 
 describe('createWorkflowContract — generate / round-trip parity', () => {
 	const contract = createWorkflowContract()
 
-	it('generate() produces a value its own guard accepts', () => {
+	it('produces a generated value accepted by its own guard', () => {
 		const generated = contract.generate()
 		expect(contract.is(generated)).toBe(true)
 	})
 
-	it('generate() output round-trips through parse unchanged', () => {
+	it('round-trips generated output through parse unchanged', () => {
 		const generated = contract.generate()
 		expect(contract.parse(generated)).toEqual(generated)
 	})
 
-	it('generate() is deterministic for a fixed seed', () => {
+	it('generates deterministic output for a fixed seed', () => {
 		const seed = returnWorkflowSeed
 		expect(contract.generate(seed)).toEqual(contract.generate(seed))
 	})
 
-	it('a guard-valid input is never rejected by the parser (soundness)', () => {
+	it('accepts every guard-valid input in the parser for soundness', () => {
 		const definition = buildFactoryDefinition()
 		expect(contract.is(definition)).toBe(true)
 		expect(contract.parse(definition)).toEqual(definition)
@@ -505,7 +500,7 @@ describe('createWorkflow — builds the live tree (the W-b factory)', () => {
 	})
 
 	it(
-		'PROGRAMMATIC-FIRST: a task whose `behavior` resolves against `options.functions` runs the real handler at construction time (through a live runner)',
+		'resolves task behavior against options.functions and runs the real handler at execution time',
 		async () => {
 			const seen = createRecorder<readonly [string]>()
 
@@ -530,7 +525,7 @@ describe('createWorkflow — builds the live tree (the W-b factory)', () => {
 		ROUND_TRIP_TIMEOUT_MS,
 	)
 
-	it('an absent or unresolved `behavior` has no handler, with execution distinguishing the two', () => {
+	it('leaves absent or unresolved behavior without a handler until execution', () => {
 		const workflow = createWorkflow(buildFactoryDefinition(), { functions: {} })
 		expect(workflow.phase('phase-build')?.task('task-compile')?.handler).toBeUndefined()
 	})
@@ -564,7 +559,7 @@ describe('createRestoredWorkflow / cloneWorkflowSnapshot — the round-trip inve
 		)
 	})
 
-	it('createRestoredWorkflow rebuilds an equivalent tree from a snapshot', () => {
+	it('rebuilds an equivalent tree from a snapshot via createRestoredWorkflow', () => {
 		const workflow = createWorkflow(buildFactoryDefinition({ bail: true }))
 		const compile = workflow.phase('phase-build')?.task('task-compile')
 		compile?.start()
@@ -578,7 +573,7 @@ describe('createRestoredWorkflow / cloneWorkflowSnapshot — the round-trip inve
 	})
 
 	it(
-		'RESTORE-THEN-RESUME runs REAL WORK: a restored snapshot + functions actually executes the handler and completes (the headline)',
+		'executes real work and completes after restoring a snapshot with functions',
 		async () => {
 			const ran = createRecorder<readonly [string]>()
 			const workflow = createWorkflow(
@@ -609,7 +604,7 @@ describe('createRestoredWorkflow / cloneWorkflowSnapshot — the round-trip inve
 		ROUND_TRIP_TIMEOUT_MS,
 	)
 
-	it('createRestoredWorkflow preserves an unresolved behavior reference for inspection', () => {
+	it('preserves an unresolved behavior reference on restore for inspection', () => {
 		const snapshot = createWorkflow(buildFactoryDefinition()).snapshot()
 		const restored = createRestoredWorkflow(snapshot)
 		expect(restored.phase('phase-build')?.task('task-compile')?.behavior).toBe('compile')
@@ -617,7 +612,7 @@ describe('createRestoredWorkflow / cloneWorkflowSnapshot — the round-trip inve
 		expect(() => createDurabilityRunner().execute(restored)).toThrow(/not drivable/)
 	})
 
-	it("SNAPSHOT TRIO round-trip: a definition's behavior/retries/timeout survive definitionToSnapshot → live tree → snapshot() → restore", () => {
+	it('round-trips task behavior, retries, and timeout across snapshot and restore', () => {
 		const definition = buildFactoryDefinition()
 		const snapshot = definitionToSnapshot(definition, false)
 		const compileSnap = snapshot.phases[0]?.tasks[0]
@@ -639,7 +634,7 @@ describe('createRestoredWorkflow / cloneWorkflowSnapshot — the round-trip inve
 		expect(restoredCompile?.timeout).toBe(500)
 	})
 
-	it('cloneWorkflowSnapshot passes a valid snapshot and rejects an invalid status', () => {
+	it('clones a valid snapshot and rejects an invalid status', () => {
 		const snapshot = createWorkflow(buildFactoryDefinition()).snapshot()
 		expect(captureError(() => cloneWorkflowSnapshot(snapshot))).toBeUndefined()
 		const broken = { ...snapshot, status: 'bogus' }
@@ -846,7 +841,7 @@ describe('createRestoredWorkflow / cloneWorkflowSnapshot — the round-trip inve
 		)
 	})
 
-	it('cloneWorkflowSnapshot rejects a PhaseSnapshot with a non-boolean bail (naming the phase)', () => {
+	it('rejects a PhaseSnapshot with a non-boolean bail and names the phase', () => {
 		const snapshot = createWorkflow(buildFactoryDefinition()).snapshot()
 		const firstPhase = snapshot.phases[0]
 		if (firstPhase === undefined) throw new Error('expected at least one phase')
@@ -859,7 +854,7 @@ describe('createRestoredWorkflow / cloneWorkflowSnapshot — the round-trip inve
 		expect(isWorkflowError(error) ? error.context?.phase : undefined).toBe(firstPhase.id)
 	})
 
-	it('cloneWorkflowSnapshot rejects a TaskSnapshot with an empty `behavior`, a negative `retries`, or a fractional `timeout` (naming the task)', () => {
+	it('rejects a TaskSnapshot with invalid behavior, retries, or timeout and names the task', () => {
 		const snapshot = createWorkflow(buildFactoryDefinition()).snapshot()
 		const firstPhase = snapshot.phases[0]
 		if (firstPhase === undefined) throw new Error('expected at least one phase')
@@ -936,13 +931,13 @@ describe('createScheduler', () => {
 		const scheduler = createScheduler()
 		const attempts: number[] = []
 		const delays: number[] = []
-		for (const attempt of new Array(5).keys()) {
+		for (const attempt of [0, 1]) {
 			attempts.push(attempt)
-			if (attempt === 2) break
 			const delay = 2 ** attempt * 100
 			await scheduler.delay(delay)
 			delays.push(delay)
 		}
+		attempts.push(2)
 		expect(attempts).toEqual([0, 1, 2])
 		expect(delays).toEqual([100, 200])
 	})
@@ -955,7 +950,7 @@ describe('createScheduler', () => {
 		expect(performance.now() - start).toBeGreaterThanOrEqual(15)
 	})
 
-	it('its delay is abort-aware — a pre-aborted signal rejects with the reason', async () => {
+	it('rejects a pre-aborted signal delay with the abort reason', async () => {
 		const scheduler = createScheduler()
 		const controller = new AbortController()
 		const reason = new Error('cancelled')

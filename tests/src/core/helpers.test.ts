@@ -252,11 +252,12 @@ describe('derivePhaseStatus — exhaustive truth table (tasks concurrent)', () =
 	//   empty → pending · all-pending → pending · not-all-terminal → running ·
 	//   then most-severe terminal wins: failed > stopped > completed > skipped.
 
-	for (const [tasks, expected, label] of PHASE_STATUS_CASES) {
-		it(`[${tasks.join(', ') || '∅'}] → ${expected} (${label})`, () => {
+	it.for(PHASE_STATUS_CASES.map(([tasks, expected, label]) => ({ tasks, expected, label })))(
+		'derives $expected for $label',
+		({ tasks, expected }) => {
 			expect(derivePhaseStatus(tasks)).toBe(expected)
-		})
-	}
+		},
+	)
 
 	it('is order-insensitive — every permutation of a mixed input derives the same status', () => {
 		// Tasks are concurrent, so the reduction must not depend on order. Assert it over EVERY
@@ -284,24 +285,25 @@ describe('deriveWorkflowStatus — exhaustive truth table under BOTH bail modes'
 	// bail-agnostic classes are asserted under BOTH modes (below) to prove `bail` touches ONLY
 	// failure. A trailing MIXED-bail block proves the policy is resolved per phase, not globally.
 
-	for (const { input, bail, expected, label } of WORKFLOW_STATUS_CASES) {
-		it(`[${input.join(', ') || '∅'}] @ bail:${bail} → ${expected} (${label})`, () => {
+	it.for(WORKFLOW_STATUS_CASES)(
+		'derives $expected for $label under bail $bail',
+		({ input, bail, expected }) => {
 			expect(deriveWorkflowStatus(buildPhaseDerivations(input, bail))).toBe(expected)
-		})
-	}
+		},
+	)
 
 	// The bail-AGNOSTIC classes — every branch that does NOT involve a failed phase. Asserted
 	// under BOTH modes with the SAME expected value, proving `bail` changes only the failed path.
 
-	for (const [input, expected, label] of WORKFLOW_AGNOSTIC_CASES) {
-		for (const bail of WORKFLOW_BAIL_CASES) {
-			it(`[${input.join(', ') || '∅'}] @ bail:${bail} → ${expected} (bail-agnostic: ${label})`, () => {
-				expect(deriveWorkflowStatus(buildPhaseDerivations(input, bail))).toBe(expected)
-			})
-		}
-	}
+	it.for(
+		WORKFLOW_AGNOSTIC_CASES.flatMap(([input, expected, label]) =>
+			WORKFLOW_BAIL_CASES.map((bail) => ({ input, expected, label, bail })),
+		),
+	)('derives bail-agnostic $expected for $label with bail $bail', ({ input, expected, bail }) => {
+		expect(deriveWorkflowStatus(buildPhaseDerivations(input, bail))).toBe(expected)
+	})
 
-	it('bail is the ONLY axis that changes an outcome — same graph, failed differs', () => {
+	it('changes workflow failure propagation based only on bail for identical graphs', () => {
 		// A phase graph with exactly one failed phase among terminals: graceful folds it into
 		// `completed`, halt propagates `failed`. The two modes diverge ONLY because of the failure.
 		const phases: readonly LifecycleStatus[] = ['completed', 'failed', 'completed']
@@ -309,7 +311,7 @@ describe('deriveWorkflowStatus — exhaustive truth table under BOTH bail modes'
 		expect(deriveWorkflowStatus(buildPhaseDerivations(phases, true))).toBe('failed')
 	})
 
-	it('a failed-free graph is identical under both modes (no divergence without a failure)', () => {
+	it('derives identical status under both bail modes for a failure-free graph', () => {
 		const graphs: ReadonlyArray<readonly LifecycleStatus[]> = [
 			[],
 			['running', 'pending'],
@@ -365,11 +367,12 @@ describe('deriveWorkflowStatus — exhaustive truth table under BOTH bail modes'
 				'ANY strict-bail failed phase halts, even beside a graceful-bail failed one',
 			],
 		]
-		for (const [input, expected, label] of mixedCases) {
-			it(`${label} → ${expected}`, () => {
+		it.for(mixedCases.map(([input, expected, label]) => ({ input, expected, label })))(
+			'derives $expected when $label',
+			({ input, expected }) => {
 				expect(deriveWorkflowStatus(input)).toBe(expected)
-			})
-		}
+			},
+		)
 
 		it('is order-insensitive across a mixed-bail permutation (a strict-bail failed phase always halts)', () => {
 			// One graceful failed phase, one strict failed phase, one completed — the strict-bail failure
@@ -409,7 +412,7 @@ describe('canTransitionTask — the legal transition graph', () => {
 		expect(canTransitionTask('completed', 'pending')).toBe(false)
 	})
 
-	it('every terminal status is a dead end', () => {
+	it('treats every terminal status as a dead end', () => {
 		const terminal: readonly LifecycleStatus[] = ['completed', 'failed', 'skipped', 'stopped']
 		for (const from of terminal) {
 			for (const to of EVERY_STATUS) expect(canTransitionTask(from, to)).toBe(false)
@@ -505,7 +508,7 @@ describe('definitionToSnapshot — the initial, all-pending construction input',
 		expect(snapshot.phases[0]?.tasks[0]?.description).toBe('leaf')
 	})
 
-	it('the per-node converters mirror the whole-tree one', () => {
+	it('matches whole-tree output with per-node snapshot converters', () => {
 		// phaseDefinitionToSnapshot takes the inherited workflow bail — it persists the effective
 		// per-phase bail (`phase.bail ?? workflowBail`), so the phase declaring none inherits `true` here.
 		const phase = phaseDefinitionToSnapshot(
@@ -657,7 +660,7 @@ describe('scheduleHost — centralized host settlement lifecycle', () => {
 		).resolves.toBeUndefined()
 	})
 
-	it('cannot hang when the caller removeEventListener method changes after scheduling', async () => {
+	it('avoids hanging when the caller removeEventListener method changes after scheduling', async () => {
 		const controller = new AbortController()
 		const complete = new WorkflowObservation<(() => void) | undefined>(undefined)
 		const pending = createHostSchedule((settle) => {
@@ -965,7 +968,7 @@ describe('findFailure — the first Failure in a positional result list', () => 
 		expect(findFailure([...results].reverse())?.task.id).toBe('c')
 	})
 
-	it('a result with no boxed outcome at all is not treated as a failure', () => {
+	it('ignores a result with no boxed outcome without treating it as a failure', () => {
 		const pending: TaskResult = {
 			task: { id: 'p', name: 'p', phase: { id: 'p', name: 'P', workflow: { id: 'w', name: 'W' } } },
 			phase: { id: 'p', name: 'P', workflow: { id: 'w', name: 'W' } },
@@ -996,7 +999,7 @@ describe('insertEntry — pure splice-in of one positional entry', () => {
 		])
 	})
 
-	it('index 0 prepends', () => {
+	it('prepends at index 0', () => {
 		const entries: ReadonlyArray<readonly [string, number]> = [['a', 1]]
 		expect(insertEntry(entries, 0, 'z', 9)).toEqual([
 			['z', 9],
@@ -1004,7 +1007,7 @@ describe('insertEntry — pure splice-in of one positional entry', () => {
 		])
 	})
 
-	it('index === entries.length appends', () => {
+	it('appends at index equal to entries.length', () => {
 		const entries: ReadonlyArray<readonly [string, number]> = [['a', 1]]
 		expect(insertEntry(entries, entries.length, 'z', 9)).toEqual([
 			['a', 1],
@@ -1012,7 +1015,7 @@ describe('insertEntry — pure splice-in of one positional entry', () => {
 		])
 	})
 
-	it('inserting into an empty array yields the single entry', () => {
+	it('returns a single-entry array when inserting into an empty array', () => {
 		expect(insertEntry([], 0, 'a', 1)).toEqual([['a', 1]])
 	})
 
@@ -1073,7 +1076,7 @@ describe('moveEntry — pure remove-then-reinsert of one keyed entry', () => {
 		])
 	})
 
-	it('an absent key is a no-op — returns an equal (but new) copy of entries', () => {
+	it('returns an equal copy when reordering an absent key', () => {
 		const entries: ReadonlyArray<readonly [string, number]> = [
 			['a', 1],
 			['b', 2],
@@ -1143,15 +1146,16 @@ describe('resolveTaskSilence — runtime inheritance', () => {
 		expect(isWorkflowError(inherited) && inherited.code).toBe('SCHEDULE')
 	})
 
-	for (const value of INVALID_TIMER_BOUNDS) {
-		it(`refuses a present task value or inherited default of ${value} with SCHEDULE`, () => {
+	it.for(INVALID_TIMER_BOUNDS)(
+		'refuses a present task value or inherited default of %s with SCHEDULE',
+		(value) => {
 			const task = captureError(() => resolveTaskSilence(value, 10))
 			const inherited = captureError(() => resolveTaskSilence(undefined, value))
 
 			expect(isWorkflowError(task) && task.code).toBe('SCHEDULE')
 			expect(isWorkflowError(inherited) && inherited.code).toBe('SCHEDULE')
-		})
-	}
+		},
+	)
 })
 
 describe('requireTimerBound — the one refusal of a timer outside its bound', () => {
@@ -1160,8 +1164,9 @@ describe('requireTimerBound — the one refusal of a timer outside its bound', (
 		expect(requireTimerBound(MAX_TIMER_MS, 'timeout')).toBe(MAX_TIMER_MS)
 	})
 
-	for (const value of INVALID_TIMER_BOUNDS) {
-		it(`refuses ${value} with SCHEDULE, naming the option and the remedy`, () => {
+	it.for(INVALID_TIMER_BOUNDS)(
+		'refuses %s with SCHEDULE, naming the option and the remedy',
+		(value) => {
 			const error = captureError(() => requireTimerBound(value, 'silence'))
 
 			expect(isWorkflowError(error) && error.code).toBe('SCHEDULE')
@@ -1169,8 +1174,8 @@ describe('requireTimerBound — the one refusal of a timer outside its bound', (
 			expect(isWorkflowError(error) && error.message).toContain('silence')
 			expect(isWorkflowError(error) && error.message).toContain(String(MAX_TIMER_MS))
 			expect(isWorkflowError(error) && error.message).toContain('omit it')
-		})
-	}
+		},
+	)
 })
 
 describe('requireConcurrency — the one refusal of a throttle no queue can take', () => {
@@ -1179,15 +1184,16 @@ describe('requireConcurrency — the one refusal of a throttle no queue can take
 		expect(requireConcurrency(Number.MAX_SAFE_INTEGER, 'build')).toBe(Number.MAX_SAFE_INTEGER)
 	})
 
-	for (const value of INVALID_CONCURRENCIES) {
-		it(`refuses ${value} with SCHEDULE, naming the phase and the remedy`, () => {
+	it.for(INVALID_CONCURRENCIES)(
+		'refuses %s with SCHEDULE, naming the phase and the remedy',
+		(value) => {
 			const error = captureError(() => requireConcurrency(value, 'build'))
 
 			expect(isWorkflowError(error) && error.code).toBe('SCHEDULE')
 			expect(isWorkflowError(error) && error.context?.phase).toBe('build')
 			expect(isWorkflowError(error) && error.message).toContain('drop the key')
-		})
-	}
+		},
+	)
 })
 
 describe('requireRunnable — what refuses a run before it claims the tree', () => {
@@ -1227,8 +1233,9 @@ describe('requireRunnable — what refuses a run before it claims the tree', () 
 		expect(isWorkflowError(error) && error.context?.option).toBe('timeout')
 	})
 
-	for (const concurrency of INVALID_CONCURRENCIES) {
-		it(`refuses a pending phase carrying a concurrency of ${concurrency}, naming it`, () => {
+	it.for(INVALID_CONCURRENCIES)(
+		'refuses a pending phase carrying a concurrency of %s, naming it',
+		(concurrency) => {
 			const workflow = buildAppendedWorkflow([
 				{ id: 'p', name: 'P', concurrency, tasks: [{ id: 't', name: 'T' }] },
 			])
@@ -1236,11 +1243,12 @@ describe('requireRunnable — what refuses a run before it claims the tree', () 
 
 			expect(isWorkflowError(error) && error.code).toBe('SCHEDULE')
 			expect(isWorkflowError(error) && error.context?.phase).toBe('p')
-		})
-	}
+		},
+	)
 
-	for (const timeout of INVALID_TIMER_BOUNDS) {
-		it(`refuses a pending task carrying a timeout of ${timeout}, naming it and the remedy`, () => {
+	it.for(INVALID_TIMER_BOUNDS)(
+		'refuses a pending task carrying a timeout of %s, naming it and the remedy',
+		(timeout) => {
 			const workflow = buildAppendedWorkflow([
 				{ id: 'p', name: 'P', tasks: [{ id: 't', name: 'T', timeout }] },
 			])
@@ -1249,8 +1257,8 @@ describe('requireRunnable — what refuses a run before it claims the tree', () 
 			expect(isWorkflowError(error) && error.code).toBe('SCHEDULE')
 			expect(isWorkflowError(error) && error.context?.task).toBe('t')
 			expect(isWorkflowError(error) && error.message).toContain('drop the key')
-		})
-	}
+		},
+	)
 
 	it('ignores a settled node, which never runs again', () => {
 		const workflow = buildAppendedWorkflow([

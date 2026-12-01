@@ -772,12 +772,6 @@ function buildStage(): Stage {
 
 const SCRATCH = mkdtempSync(join(tmpdir(), 'distribution-'))
 const CACHE = join(SCRATCH, 'cache')
-mkdirSync(CACHE, { recursive: true })
-// The scratch tree holds the npm cache, the packed archive, and the installed
-// consumer, so its removal is registered before the first thing that can throw.
-afterAll(() => {
-	rmSync(SCRATCH, { force: true, recursive: true })
-})
 
 // Installing the packed archive resolves its own runtime dependencies, so an
 // unreachable registry leaves nothing to measure. Under release that is the gate
@@ -787,6 +781,7 @@ afterAll(() => {
 // so every throw here removes the scratch tree on its way out.
 function openStage(): Stage | undefined {
 	try {
+		mkdirSync(CACHE, { recursive: true })
 		if (runNpm(PING, ROOT).status !== 0) {
 			if (!RELEASE) return undefined
 			throw new Error(
@@ -803,74 +798,6 @@ function openStage(): Stage | undefined {
 const STAGE = openStage()
 const STAGED = STAGE !== undefined
 
-describe('distribution classifiers', () => {
-	it('classifies synthetic export mappings without a registry stage', () => {
-		const root = join(SCRATCH, 'classifiers')
-		writeFile(
-			join(root, 'package.json'),
-			JSON.stringify({
-				type: 'commonjs',
-				exports: {
-					condition: { browser: './b.js', default: './n.js' },
-					convention: { default: './dist/src/browser/index.js' },
-					universal: { default: './shared.js' },
-					'import-shared': {
-						browser: './shared.mjs',
-						import: './shared.mjs',
-						default: './node.js',
-					},
-					'require-shared': {
-						browser: './shared.cjs',
-						require: './shared.cjs',
-						default: './node.js',
-					},
-					node: { node: './node.js', default: './node.js' },
-					silent: { 'module-sync': './x.cjs', import: './x.mjs' },
-					module: { require: './x.mjs' },
-					'nested-module': { require: './module/x.js' },
-					'nested-commonjs': { require: './commonjs/x.js' },
-					esm: { import: './x.mjs' },
-				},
-			}),
-		)
-		writeFile(join(root, 'module/package.json'), '{ "type": "module" }\n')
-		writeFile(join(root, 'commonjs/package.json'), '{ "type": "commonjs" }\n')
-		const manifest = readJson(join(root, 'package.json'))
-		if (!isRecord(manifest) || !isRecord(manifest.exports)) {
-			throw new Error('The classifier fixture declares no exports map')
-		}
-		const mappings = manifest.exports
-		expect({
-			condition: resolvesBrowser(mappings.condition),
-			convention: resolvesBrowser(mappings.convention),
-			universal: resolvesBrowser(mappings.universal),
-			import: resolvesBrowser(mappings['import-shared']),
-			require: resolvesBrowser(mappings['require-shared']),
-			node: resolvesBrowser(mappings.node),
-		}).toStrictEqual({
-			condition: true,
-			convention: true,
-			universal: false,
-			import: false,
-			require: false,
-			node: false,
-		})
-		expect({
-			silent: resolvesCommonJS(mappings.silent, root),
-			module: resolvesCommonJS(mappings.module, root),
-			nestedModule: resolvesCommonJS(mappings['nested-module'], root),
-			nestedCommonJS: resolvesCommonJS(mappings['nested-commonjs'], root),
-			esm: resolvesCommonJS(mappings.esm, root),
-		}).toStrictEqual({
-			silent: true,
-			module: false,
-			nestedModule: false,
-			nestedCommonJS: true,
-			esm: false,
-		})
-	})
-})
-
 // The staged consumer, or a skip naming what the run could not reach. `it.skipIf`
 // carries no reason, so the gate sits here where the test context can state one.
 function requireStage(context: TestContext): Stage {
@@ -880,15 +807,90 @@ function requireStage(context: TestContext): Stage {
 	return STAGE
 }
 
-describe('installed package consumer', () => {
-	it('recognizes branded errors across distinct installed module copies', (context) => {
-		const stage = requireStage(context)
-		const copied = `${stage.installed}-copy`
-		cpSync(stage.installed, copied, { recursive: true })
-		const driver = join(stage.consumer, 'errors.mjs')
-		writeFile(
-			driver,
-			`import assert from 'node:assert/strict'
+describe('distribution', () => {
+	// The scratch tree holds the npm cache, the packed archive, and the installed
+	// consumer, so its removal is registered inside the root suite.
+	afterAll(() => {
+		rmSync(SCRATCH, { force: true, recursive: true })
+	})
+
+	describe('distribution classifiers', () => {
+		it('classifies synthetic export mappings without a registry stage', () => {
+			const root = join(SCRATCH, 'classifiers')
+			writeFile(
+				join(root, 'package.json'),
+				JSON.stringify({
+					type: 'commonjs',
+					exports: {
+						condition: { browser: './b.js', default: './n.js' },
+						convention: { default: './dist/src/browser/index.js' },
+						universal: { default: './shared.js' },
+						'import-shared': {
+							browser: './shared.mjs',
+							import: './shared.mjs',
+							default: './node.js',
+						},
+						'require-shared': {
+							browser: './shared.cjs',
+							require: './shared.cjs',
+							default: './node.js',
+						},
+						node: { node: './node.js', default: './node.js' },
+						silent: { 'module-sync': './x.cjs', import: './x.mjs' },
+						module: { require: './x.mjs' },
+						'nested-module': { require: './module/x.js' },
+						'nested-commonjs': { require: './commonjs/x.js' },
+						esm: { import: './x.mjs' },
+					},
+				}),
+			)
+			writeFile(join(root, 'module/package.json'), '{ "type": "module" }\n')
+			writeFile(join(root, 'commonjs/package.json'), '{ "type": "commonjs" }\n')
+			const manifest = readJson(join(root, 'package.json'))
+			if (!isRecord(manifest) || !isRecord(manifest.exports)) {
+				throw new Error('The classifier fixture declares no exports map')
+			}
+			const mappings = manifest.exports
+			expect({
+				condition: resolvesBrowser(mappings.condition),
+				convention: resolvesBrowser(mappings.convention),
+				universal: resolvesBrowser(mappings.universal),
+				import: resolvesBrowser(mappings['import-shared']),
+				require: resolvesBrowser(mappings['require-shared']),
+				node: resolvesBrowser(mappings.node),
+			}).toStrictEqual({
+				condition: true,
+				convention: true,
+				universal: false,
+				import: false,
+				require: false,
+				node: false,
+			})
+			expect({
+				silent: resolvesCommonJS(mappings.silent, root),
+				module: resolvesCommonJS(mappings.module, root),
+				nestedModule: resolvesCommonJS(mappings['nested-module'], root),
+				nestedCommonJS: resolvesCommonJS(mappings['nested-commonjs'], root),
+				esm: resolvesCommonJS(mappings.esm, root),
+			}).toStrictEqual({
+				silent: true,
+				module: false,
+				nestedModule: false,
+				nestedCommonJS: true,
+				esm: false,
+			})
+		})
+	})
+
+	describe('installed package consumer', () => {
+		it('recognizes branded errors across distinct installed module copies', (context) => {
+			const stage = requireStage(context)
+			const copied = `${stage.installed}-copy`
+			cpSync(stage.installed, copied, { recursive: true })
+			const driver = join(stage.consumer, 'errors.mjs')
+			writeFile(
+				driver,
+				`import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { join } from 'node:path'
@@ -924,95 +926,101 @@ for (const source of copies) {
 	}
 }
 `,
-		)
-		const result = runNode([driver, stage.installed, copied], stage.consumer)
-		expect({ status: result.status, output: readOutput(result) }).toEqual({ status: 0, output: '' })
-	})
+			)
+			const result = runNode([driver, stage.installed, copied], stage.consumer)
+			expect({ status: result.status, output: readOutput(result) }).toEqual({
+				status: 0,
+				output: '',
+			})
+		})
 
-	it('packs one archive and installs it in isolation [requires the registry]', (context) => {
-		const stage = requireStage(context)
-		expect(stage.archives).toHaveLength(1)
-		expect(existsSync(join(stage.installed, 'package.json'))).toBe(true)
-		expect(stage.entries.length).toBeGreaterThan(0)
-	})
+		it('packs one archive and installs it in isolation [requires the registry]', (context) => {
+			const stage = requireStage(context)
+			expect(stage.archives).toHaveLength(1)
+			expect(existsSync(join(stage.installed, 'package.json'))).toBe(true)
+			expect(stage.entries.length).toBeGreaterThan(0)
+		})
 
-	it('ships every relative target its exports map names [requires the registry]', (context) => {
-		const stage = requireStage(context)
-		const relative = stage.targets.filter((target) => target.startsWith('./'))
-		expect(relative).not.toStrictEqual([])
-		expect(relative.filter((target) => !existsSync(join(stage.installed, target)))).toStrictEqual(
-			[],
-		)
-	})
+		it('ships every relative target its exports map names [requires the registry]', (context) => {
+			const stage = requireStage(context)
+			const relative = stage.targets.filter((target) => target.startsWith('./'))
+			expect(relative).not.toStrictEqual([])
+			expect(relative.filter((target) => !existsSync(join(stage.installed, target)))).toStrictEqual(
+				[],
+			)
+		})
 
-	// Every published subpath is driven, excluded by name, or reported here. A dropped
-	// one leaves no trace: no runtime test, no declaration comparison, and no place in
-	// the resolution compile, so the run reports success for a subpath it never
-	// measured.
-	it('declares types for every module it publishes [requires the registry]', (context) => {
-		const stage = requireStage(context)
-		const partitioned = [
-			...stage.entries.map((entry) => entry.subpath),
-			...stage.undeclared,
-			...stage.excluded,
-		]
-		expect(stage.undeclared).toStrictEqual([])
-		expect(partitioned.sort()).toStrictEqual([...stage.subpaths].sort())
-		// A driven subpath answers a runtime condition. One resolving a declaration and
-		// no Node or browser target compiles for a consumer and throws when that consumer
-		// loads it. Each later drive retires itself for that entry, so this assertion names
-		// the subpath rather than counting it as driven.
-		const unreachable = stage.entries.filter(
-			(entry) => !entry.module && !entry.required && !entry.browser,
-		)
-		expect(unreachable.map((entry) => entry.subpath)).toStrictEqual([])
-		const untypable = selectUntypable(stage.entries, stage.installed)
-		expect(untypable.map((entry) => entry.subpath)).toStrictEqual([])
-	})
+		// Every published subpath is driven, excluded by name, or reported here. A dropped
+		// one leaves no trace: no runtime test, no declaration comparison, and no place in
+		// the resolution compile, so the run reports success for a subpath it never
+		// measured.
+		it('declares types for every module it publishes [requires the registry]', (context) => {
+			const stage = requireStage(context)
+			const partitioned = [
+				...stage.entries.map((entry) => entry.subpath),
+				...stage.undeclared,
+				...stage.excluded,
+			]
+			expect(stage.undeclared).toStrictEqual([])
+			expect(partitioned.sort()).toStrictEqual([...stage.subpaths].sort())
+			// A driven subpath answers a runtime condition. One resolving a declaration and
+			// no Node or browser target compiles for a consumer and throws when that consumer
+			// loads it. Each later drive retires itself for that entry, so this assertion names
+			// the subpath rather than counting it as driven.
+			const unreachable = stage.entries.filter(
+				(entry) => !entry.module && !entry.required && !entry.browser,
+			)
+			expect(unreachable.map((entry) => entry.subpath)).toStrictEqual([])
+			const untypable = selectUntypable(stage.entries, stage.installed)
+			expect(untypable.map((entry) => entry.subpath)).toStrictEqual([])
+		})
 
-	it('refuses a subpath its exports map does not name [requires the registry]', (context) => {
-		const stage = requireStage(context)
-		const name = readManifestName(join(stage.installed, 'package.json'))
-		const driver = join(stage.consumer, ESM_DRIVER)
-		const result = runNode([driver, `${name}${ABSENT_SUBPATH}`], stage.consumer)
-		expect(result.status).not.toBe(0)
-		expect(readOutput(result)).toContain('ERR_PACKAGE_PATH_NOT_EXPORTED')
-	})
+		it('refuses a subpath its exports map does not name [requires the registry]', (context) => {
+			const stage = requireStage(context)
+			const name = readManifestName(join(stage.installed, 'package.json'))
+			const driver = join(stage.consumer, ESM_DRIVER)
+			const result = runNode([driver, `${name}${ABSENT_SUBPATH}`], stage.consumer)
+			expect(result.status).not.toBe(0)
+			expect(readOutput(result)).toContain('ERR_PACKAGE_PATH_NOT_EXPORTED')
+		})
 
-	// The absent subpath is the firing control: a resolution that reports nothing
-	// for every published entry has not been shown to resolve anything at all. Each
-	// module format carries its own control, because a format that resolves nothing
-	// is silent for the same reason a resolution that resolves nothing is.
-	it('compiles a consumer under every module resolution [requires the registry]', (context) => {
-		const stage = requireStage(context)
-		const name = readManifestName(join(stage.installed, 'package.json'))
-		const reported: string[] = []
-		const silent: string[] = []
-		for (const driver of RESOLUTIONS) {
-			for (const [extension, format] of FORMATS) {
-				const written = selectEntries(stage.entries, driver.conditions[format])
-				if (written.length === 0) continue
+		// The absent subpath is the firing control: a resolution that reports nothing
+		// for every published entry has not been shown to resolve anything at all. Each
+		// module format carries its own control, because a format that resolves nothing
+		// is silent for the same reason a resolution that resolves nothing is.
+		it('compiles a consumer under every module resolution [requires the registry]', (context) => {
+			const stage = requireStage(context)
+			const name = readManifestName(join(stage.installed, 'package.json'))
+			const targets = RESOLUTIONS.flatMap((driver) =>
+				FORMATS.flatMap(([extension, format]) => {
+					const written = selectEntries(stage.entries, driver.conditions[format])
+					return written.length === 0 ? [] : [{ driver, extension, written }]
+				}),
+			)
+			const reported = targets.flatMap(({ driver, extension, written }) => {
 				const label = `${driver.label}.${extension}`
 				const probe = `probe.${label}`
-				const specifiers = written.map((entry) => entry.specifier)
-				writeConsumerProbe(stage, probe, specifiers)
+				writeConsumerProbe(
+					stage,
+					probe,
+					written.map((entry) => entry.specifier),
+				)
 				const project = writeProject(stage, probe, driver, [`./${probe}`])
-				for (const message of checkProject(stage, project)) {
-					reported.push(`${label}: ${message}`)
-				}
+				return checkProject(stage, project).map((message) => `${label}: ${message}`)
+			})
+			const silent = targets.flatMap(({ driver, extension }) => {
+				const label = `${driver.label}.${extension}`
 				const control = `control.${label}`
 				writeConsumerProbe(stage, control, [`${name}${ABSENT_SUBPATH}`])
 				const refused = writeProject(stage, control, driver, [`./${control}`])
-				if (checkProject(stage, refused).length === 0) silent.push(label)
-			}
-		}
-		expect(reported).toStrictEqual([])
-		expect(silent).toStrictEqual([])
+				return checkProject(stage, refused).length === 0 ? [label] : []
+			})
+			expect(reported).toStrictEqual([])
+			expect(silent).toStrictEqual([])
+		})
 	})
-})
 
-for (const entry of STAGE?.entries ?? []) {
-	describe(`installed entry ${entry.subpath}`, () => {
+	describe.for(STAGE?.entries ?? [])('installed entry $subpath', (entry) => {
 		it.runIf(entry.module)(
 			'publishes what it declares to a Node import, and no more',
 			(context) => {
@@ -1085,4 +1093,4 @@ for (const entry of STAGE?.entries ?? []) {
 			},
 		)
 	})
-}
+})

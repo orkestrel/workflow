@@ -51,35 +51,33 @@ describe('DatabaseWorkflowStore — set → get round-trip (one opaque JSON colu
 	// faithfully through the JSON column and a restore from the retrieved snapshot rebuilds an
 	// IDENTICAL live tree. A genuine driver round-trip (through `databases`), not a Map shortcut.
 
-	for (const [label, make] of STORE_SNAPSHOT_CASES) {
-		it(
-			`set → get returns the same snapshot and restores an identical tree (${label})`,
-			async () => {
-				const store = createDatabaseWorkflowStore(createMemoryDriver())
-				const snapshot = await make()
+	it.for(STORE_SNAPSHOT_CASES)(
+		'persists and restores identical snapshot for %s',
+		{ timeout: ROUND_TRIP_TIMEOUT_MS },
+		async ([, make]) => {
+			const store = createDatabaseWorkflowStore(createMemoryDriver())
+			const snapshot = await make()
 
-				await store.set(snapshot)
-				const got = await store.get(snapshot.id)
+			await store.set(snapshot)
+			const got = await store.get(snapshot.id)
 
-				// The retrieved snapshot deep-equals what was stored — the opaque column round-trips it
-				// losslessly (it is pure JSON DATA by construction).
-				expect(got).toEqual(snapshot)
-				// Narrow `got` through an early-return guard (no `!`); the `toEqual` above already proved it.
-				expect(got).toBeDefined()
-				if (got === undefined) return
-				// Restoring from the RETRIEVED snapshot yields an IDENTICAL live tree — its own
-				// re-serialization deep-equals the original (structure + every node's status + recorded
-				// results + positional order + bail/override survived the column round-trip).
-				expect(
-					createRestoredWorkflow(got, { functions: STORE_RESTORE_FUNCTIONS }).snapshot(),
-				).toEqual(snapshot)
-			},
-			ROUND_TRIP_TIMEOUT_MS,
-		)
-	}
+			// The retrieved snapshot deep-equals what was stored — the opaque column round-trips it
+			// losslessly (it is pure JSON DATA by construction).
+			expect(got).toEqual(snapshot)
+			// Narrow `got` through an early-return guard (no `!`); the `toEqual` above already proved it.
+			expect(got).toBeDefined()
+			if (got === undefined) throw new Error('expected stored snapshot')
+			// Restoring from the RETRIEVED snapshot yields an IDENTICAL live tree — its own
+			// re-serialization deep-equals the original (structure + every node's status + recorded
+			// results + positional order + bail/override survived the column round-trip).
+			expect(
+				createRestoredWorkflow(got, { functions: STORE_RESTORE_FUNCTIONS }).snapshot(),
+			).toEqual(snapshot)
+		},
+	)
 
 	it(
-		'the settled snapshot carries real completed statuses + recorded results',
+		'carries real completed statuses and recorded results on the settled snapshot',
 		async () => {
 			// Guards the "settled" case is non-vacuous: the run genuinely settled with results, so the
 			// round-trip above exercises recorded outcomes (not an all-pending tree in disguise).
@@ -95,7 +93,7 @@ describe('DatabaseWorkflowStore — set → get round-trip (one opaque JSON colu
 
 describe('DatabaseWorkflowStore — mid-manual-drive + paused round-trips (paused/destroyed never persist)', () => {
 	it(
-		'a snapshot taken MID a manual drive round-trips node statuses + phase concurrency',
+		'round-trips node statuses and phase concurrency for a snapshot taken mid-run',
 		async () => {
 			const store = createDatabaseWorkflowStore(createMemoryDriver())
 			const workflow = createWorkflow(buildReleaseDefinition())
@@ -110,7 +108,7 @@ describe('DatabaseWorkflowStore — mid-manual-drive + paused round-trips (pause
 			const got = await store.get(snapshot.id)
 			expect(got).toEqual(snapshot)
 			expect(got).toBeDefined()
-			if (got === undefined) return
+			if (got === undefined) throw new Error('expected stored snapshot')
 			const restored = createRestoredWorkflow(got, { functions: STORE_RESTORE_FUNCTIONS })
 			expect(restored.phase('build')?.task('compile')?.status).toBe('completed')
 			expect(restored.phase('build')?.task('lint')?.status).toBe('pending')
@@ -120,7 +118,7 @@ describe('DatabaseWorkflowStore — mid-manual-drive + paused round-trips (pause
 	)
 
 	it(
-		'a snapshot taken WHILE the workflow is paused round-trips, and neither paused nor destroyed persist',
+		'round-trips a paused workflow snapshot while excluding paused and destroyed flags',
 		async () => {
 			const store = createDatabaseWorkflowStore(createMemoryDriver())
 			const definition = buildWorkflowDefinition({
@@ -148,7 +146,7 @@ describe('DatabaseWorkflowStore — mid-manual-drive + paused round-trips (pause
 			const got = await store.get(snapshot.id)
 			expect(got).toEqual(snapshot)
 			expect(got).toBeDefined()
-			if (got === undefined) return
+			if (got === undefined) throw new Error('expected stored snapshot')
 			const restored = createRestoredWorkflow(got, { functions: STORE_RESTORE_FUNCTIONS })
 			expect(restored.paused).toBe(false)
 			expect(restored.destroyed).toBe(false)
@@ -177,7 +175,7 @@ describe('DatabaseWorkflowStore — the declarative task trio (behavior/retries/
 			await store.set(snapshot)
 			const got = await store.get(snapshot.id)
 			expect(got).toBeDefined()
-			if (got === undefined) return
+			if (got === undefined) throw new Error('expected stored snapshot')
 			const restored = createRestoredWorkflow(got, { functions: STORE_RESTORE_FUNCTIONS })
 			const task = restored.phase('p')?.task('t')
 			expect(task?.behavior).toBe('compile')
@@ -190,7 +188,7 @@ describe('DatabaseWorkflowStore — the declarative task trio (behavior/retries/
 
 describe('DatabaseWorkflowStore — upsert (set replaces under the same id)', () => {
 	it(
-		'set replaces an existing snapshot under the same id',
+		'replaces an existing snapshot when set is called with the same id',
 		async () => {
 			// `set` keys off the snapshot's OWN id (no separate id param), so re-setting the same id
 			// REPLACES the row — proving insert-or-replace semantics, not an append (one row, most recent wins).
@@ -240,7 +238,7 @@ describe('DatabaseWorkflowStore — delete & absent', () => {
 		await expect(store.get('corrupt')).rejects.toMatchObject({ code: 'RESTORE' })
 	})
 
-	it('set → delete → get returns undefined', async () => {
+	it('deletes a stored snapshot so subsequent get returns undefined', async () => {
 		const store = createDatabaseWorkflowStore(createMemoryDriver())
 		const snapshot = createWorkflow(buildReleaseDefinition()).snapshot()
 
@@ -251,12 +249,12 @@ describe('DatabaseWorkflowStore — delete & absent', () => {
 		expect(await store.get(snapshot.id)).toBeUndefined()
 	})
 
-	it('deleting an absent id does not throw (a no-op)', async () => {
+	it('ignores delete for an absent id without throwing', async () => {
 		const store = createDatabaseWorkflowStore(createMemoryDriver())
 		await expect(store.delete('never-stored')).resolves.toBeUndefined()
 	})
 
-	it('get of an absent id returns undefined', async () => {
+	it('returns undefined when getting an absent id', async () => {
 		const store = createDatabaseWorkflowStore(createMemoryDriver())
 		expect(await store.get('never-stored')).toBeUndefined()
 	})
@@ -268,7 +266,7 @@ describe('DatabaseWorkflowStore — driver-swap smoke (the memory driver default
 	// SessionStore / QueueStore driver-swap pattern). The default-driver factory overload (no arg)
 	// builds an equivalent memory-backed store, so the same set → get round-trip holds.
 	it(
-		'the same store works over the default memory driver (no explicit driver)',
+		'persists and restores settled snapshots over the default memory driver',
 		async () => {
 			const store = createDatabaseWorkflowStore() // driver defaults to createMemoryDriver()
 			const snapshot = await settleSnapshot(buildReleaseDefinition())
@@ -277,7 +275,7 @@ describe('DatabaseWorkflowStore — driver-swap smoke (the memory driver default
 			const got = await store.get(snapshot.id)
 			expect(got).toEqual(snapshot)
 			expect(got).toBeDefined()
-			if (got === undefined) return
+			if (got === undefined) throw new Error('expected stored snapshot')
 			// And it restores identically — the opaque-column persistence is faithful end-to-end.
 			expect(
 				createRestoredWorkflow(got, { functions: STORE_RESTORE_FUNCTIONS }).snapshot(),
@@ -287,7 +285,7 @@ describe('DatabaseWorkflowStore — driver-swap smoke (the memory driver default
 	)
 
 	it(
-		'two distinct workflow ids coexist without cross-contamination',
+		'isolates distinct workflow ids without cross-contamination',
 		async () => {
 			// A real durable store holds many run-states; distinct ids must not clobber each other.
 			const store = createDatabaseWorkflowStore(createMemoryDriver())

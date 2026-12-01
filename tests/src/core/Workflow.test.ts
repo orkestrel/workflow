@@ -226,7 +226,7 @@ describe('Workflow — construction from a definition', () => {
 		expect(workflow.bail).toBe(false)
 	})
 
-	it('an options.bail overrides the definition bail', () => {
+	it('overrides definition bail with options.bail', () => {
 		const workflow = createWorkflow(buildTwoPhaseWorkflow(false), { bail: true })
 		expect(workflow.bail).toBe(true)
 	})
@@ -254,14 +254,14 @@ describe('Workflow — description membership', () => {
 describe('Workflow — degenerate trees (zero phases, empty round-trip)', () => {
 	/** A workflow definition with NO phases — the most degenerate tree. */
 
-	it('a zero-phase workflow derives pending and has no results', () => {
+	it('derives pending with no results for a zero-phase workflow', () => {
 		const workflow = createWorkflow(buildEmptyWorkflow(false))
 		expect(workflow.phases.count).toBe(0)
 		expect(workflow.status).toBe('pending')
 		expect(workflow.results()).toEqual([])
 	})
 
-	it('a zero-phase workflow snapshot → restore round-trips deep-equal (incl. bail)', () => {
+	it('round-trips a zero-phase workflow snapshot across restore deep-equal including bail', () => {
 		const workflow = createWorkflow(buildEmptyWorkflow(true))
 		const snapshot = workflow.snapshot()
 		expect(snapshot.phases).toEqual([])
@@ -272,7 +272,7 @@ describe('Workflow — degenerate trees (zero phases, empty round-trip)', () => 
 		expect(restored.snapshot()).toEqual(snapshot)
 	})
 
-	it('a zero-phase workflow can still be force-skipped / force-stopped and round-trips the override', () => {
+	it('forces skipped or stopped on a zero-phase workflow and round-trips the override', () => {
 		const workflow = createWorkflow(buildEmptyWorkflow(false))
 		workflow.stop()
 		expect(workflow.status).toBe('stopped')
@@ -281,7 +281,7 @@ describe('Workflow — degenerate trees (zero phases, empty round-trip)', () => 
 		expect(restored.snapshot().override).toBe('stopped')
 	})
 
-	it('a phase with zero tasks derives pending and a workflow over only empty phases is pending', () => {
+	it('derives pending for an empty phase and a workflow with only empty phases', () => {
 		const workflow = createWorkflow({
 			id: 'wf',
 			name: 'WF',
@@ -310,7 +310,7 @@ describe('Workflow — multi-phase cascade (sequential phases, reactive re-deriv
 		expect(workflow.status).toBe('running')
 	})
 
-	it('a transition in a LATER phase re-derives the workflow through the cascade', () => {
+	it('re-derives the workflow through the cascade when a later phase transitions', () => {
 		// Settle phase a, then drive phase b's task. The workflow must re-derive to completed off the
 		// later phase's change — the cascade reaches the root from any phase, not only the first.
 		const workflow = createWorkflow(buildTwoPhaseWorkflow(false))
@@ -345,7 +345,7 @@ describe('Workflow — multi-phase cascade (sequential phases, reactive re-deriv
 })
 
 describe('Workflow — the cascade under bail: false (graceful)', () => {
-	it('a failed task folds into a completed workflow', () => {
+	it('folds a failed task into a completed workflow when graceful', () => {
 		const workflow = createWorkflow(buildTwoPhaseWorkflow(false))
 		const events = createRecorders<WorkflowEventMap, WorkflowEvent>(
 			workflow.emitter,
@@ -366,7 +366,7 @@ describe('Workflow — the cascade under bail: false (graceful)', () => {
 })
 
 describe('Workflow — the cascade under bail: true (halt)', () => {
-	it('a single failed task propagates failed to the workflow', () => {
+	it('propagates failed to the workflow from a single failed task under bail', () => {
 		const workflow = createWorkflow(buildTwoPhaseWorkflow(true))
 		const events = createRecorders<WorkflowEventMap, WorkflowEvent>(
 			workflow.emitter,
@@ -383,7 +383,7 @@ describe('Workflow — the cascade under bail: true (halt)', () => {
 		expect(events.complete.count).toBe(0)
 	})
 
-	it('the same task graph yields completed (bail:false) vs failed (bail:true)', () => {
+	it('derives completed under bail false and failed under bail true for the same task graph', () => {
 		for (const bail of WORKFLOW_BAIL_CASES) {
 			const workflow = createWorkflow(buildTwoPhaseWorkflow(bail))
 			completeTask(workflow, 'a', 't0')
@@ -410,7 +410,7 @@ describe('Workflow — the #override (skip / stop the whole workflow)', () => {
 		expect(workflow.snapshot().updated).toBe(future)
 	})
 
-	it('skip forces skipped, overriding the derived value', () => {
+	it('forces skipped status on skip, overriding the derived value', () => {
 		const workflow = createWorkflow(buildTwoPhaseWorkflow(false))
 		const events = createRecorders<WorkflowEventMap, WorkflowEvent>(
 			workflow.emitter,
@@ -424,7 +424,7 @@ describe('Workflow — the #override (skip / stop the whole workflow)', () => {
 		expect(events.skip.calls).toEqual([[]])
 	})
 
-	it('stop forces stopped and emits', () => {
+	it('forces stopped status and emits stop', () => {
 		const workflow = createWorkflow(buildTwoPhaseWorkflow(false))
 		const events = createRecorders<WorkflowEventMap, WorkflowEvent>(
 			workflow.emitter,
@@ -435,7 +435,7 @@ describe('Workflow — the #override (skip / stop the whole workflow)', () => {
 		expect(events.stop.count).toBe(1)
 	})
 
-	it('complete refuses a fresh pending tree that still contains work', () => {
+	it('refuses complete on a pending tree that still contains tasks', () => {
 		const workflow = createWorkflow(buildTwoPhaseWorkflow(false))
 		const events = createRecorders<WorkflowEventMap, WorkflowEvent>(
 			workflow.emitter,
@@ -453,7 +453,7 @@ describe('Workflow — the #override (skip / stop the whole workflow)', () => {
 })
 
 describe('Workflow — terminal no-op guards on skip / stop / complete (F1)', () => {
-	it('stop() on an already-completed workflow is a no-op — no re-force, no stop event', () => {
+	it('ignores stop on an already-completed workflow without emitting stop', () => {
 		const workflow = createWorkflow(buildTwoPhaseWorkflow(false))
 		completeTask(workflow, 'a', 't0')
 		completeTask(workflow, 'a', 't1')
@@ -468,7 +468,7 @@ describe('Workflow — terminal no-op guards on skip / stop / complete (F1)', ()
 		expect(events.stop.count).toBe(0)
 	})
 
-	it('skip() on an already-stopped workflow leaves it unchanged', () => {
+	it('leaves an already-stopped workflow unchanged on skip', () => {
 		const workflow = createWorkflow(buildTwoPhaseWorkflow(false))
 		workflow.stop()
 		expect(workflow.status).toBe('stopped')
@@ -481,7 +481,7 @@ describe('Workflow — terminal no-op guards on skip / stop / complete (F1)', ()
 		expect(events.skip.count).toBe(0)
 	})
 
-	it('complete() is a no-op on a failed workflow — never masks a real failure', () => {
+	it('ignores complete on a failed workflow without masking failure', () => {
 		const workflow = createWorkflow(buildTwoPhaseWorkflow(true))
 		const t0 = workflow.phase('a')?.task('t0')
 		t0?.start()
@@ -494,7 +494,7 @@ describe('Workflow — terminal no-op guards on skip / stop / complete (F1)', ()
 		expect(workflow.status).toBe('failed')
 	})
 
-	it('complete() is a no-op on a running workflow', () => {
+	it('ignores complete on a running workflow', () => {
 		const workflow = createWorkflow(buildTwoPhaseWorkflow(false))
 		workflow.phase('a')?.task('t0')?.start()
 		expect(workflow.status).toBe('running')
@@ -502,7 +502,7 @@ describe('Workflow — terminal no-op guards on skip / stop / complete (F1)', ()
 		expect(workflow.status).toBe('running')
 	})
 
-	it('complete() forces completed only on a genuinely vacuous pending workflow', () => {
+	it('forces completed on a genuinely vacuous pending workflow', () => {
 		const workflow = createWorkflow({
 			id: 'vacuous',
 			name: 'Vacuous',
@@ -522,7 +522,7 @@ describe('Workflow — terminal no-op guards on skip / stop / complete (F1)', ()
 		expect(events.complete.count).toBe(1)
 	})
 
-	it('double-stop is idempotent — the second call is a guarded no-op', () => {
+	it('treats a second stop call as an idempotent guarded no-op', () => {
 		const workflow = createWorkflow(buildTwoPhaseWorkflow(false))
 		const events = createRecorders<WorkflowEventMap, WorkflowEvent>(
 			workflow.emitter,
@@ -534,7 +534,7 @@ describe('Workflow — terminal no-op guards on skip / stop / complete (F1)', ()
 		expect(events.stop.count).toBe(1)
 	})
 
-	it('silently releases its gate before observers see a derived terminal workflow', async () => {
+	it('releases its pause gate silently before observers see a derived terminal workflow', async () => {
 		const workflow = createWorkflow(buildTwoPhaseWorkflow(false))
 		const events = createRecorders<WorkflowEventMap, WorkflowEvent>(
 			workflow.emitter,
@@ -589,7 +589,7 @@ describe('Workflow — the result tree (workflow tier, both directions)', () => 
 		expect(results.map((result) => result.status)).toEqual(['completed', 'failed'])
 	})
 
-	it('a deeply-nested failed task carries its REAL Failure and full UP-lineage', () => {
+	it('preserves failure reason and full lineage on a deeply-nested failed task', () => {
 		// Reach the failing leaf in the LATER phase, then navigate UP from its recorded result: the
 		// boxed outcome is the normalized Failure, and the lineage chain is intact
 		// task → phase → workflow (so a result is self-describing wherever it travels).
@@ -700,7 +700,7 @@ describe('Workflow — snapshot → restore round-trip', () => {
 		expect(restored.snapshot()).toEqual(workflow.snapshot())
 	})
 
-	it('a partially-progressed, mixed-status tree round-trips deep-equal (bail + statuses + order)', () => {
+	it('round-trips a mixed-status partially progressed tree deep-equal', () => {
 		// A tree with EVERY kind of node state in flight at once: phase a has a completed task (t0), a
 		// failed task (t1) — so phase a derives failed; phase b's t2 is skipped. Under bail:true the
 		// workflow derives failed. The whole snapshot (bail, every node's status + recorded results +
@@ -740,7 +740,7 @@ describe('Workflow — snapshot → restore round-trip', () => {
 		expect(restored.snapshot()).toEqual(workflow.snapshot())
 	})
 
-	it('a restored tree keeps transitioning + cascading from where it left off', () => {
+	it('continues transitioning and cascading on a restored tree from where it left off', () => {
 		const workflow = createWorkflow(buildTwoPhaseWorkflow(false))
 		completeTask(workflow, 'a', 't0') // t1, t2 still pending
 		const restored = createRestoredWorkflow(workflow.snapshot(), {
@@ -767,7 +767,7 @@ describe('Workflow — the snapshot is self-contained (bail + override persist)'
 		expect(restored.bail).toBe(true)
 	})
 
-	it('a per-phase bail OVERRIDE round-trips: a strict phase under a graceful workflow stays failed', () => {
+	it('round-trips a per-phase bail override across restore', () => {
 		// THE headline per-phase-bail persistence proof. A graceful (bail:false) workflow with a
 		// strict-bail phase a whose task fails → the workflow derives `failed` (the strict phase halts
 		// even under the graceful default). A snapshot → restore (taking bail FROM the snapshot) must
@@ -821,7 +821,7 @@ describe('Workflow — the snapshot is self-contained (bail + override persist)'
 		expect(snapshot.phases.every((phase) => phase.override === undefined)).toBe(true)
 	})
 
-	it('bail-mismatched restore: a derived `failed` under bail:true does NOT pin a false override', () => {
+	it('avoids pinning a false override when restoring a bail-mismatched failed workflow', () => {
 		// THE regression. Run under bail:true to a DERIVED `failed`: phase a fails (t0 done, t1
 		// failed) while phase b is still all-pending. The effective status is `failed` (the failed
 		// phase a halts under bail), but it is DERIVED — no override was ever forced.
@@ -852,7 +852,7 @@ describe('Workflow — the snapshot is self-contained (bail + override persist)'
 		expect(restored.phase('b')?.status).toBe('completed')
 	})
 
-	it('the snapshot is DATA, not a pin: an explicit options.bail override re-derives', () => {
+	it('re-derives status on restore when options.bail overrides snapshot data', () => {
 		// The same `failed` snapshot, restored with an explicit bail:false override, re-derives
 		// `running` (one phase terminal, one pending) — proving the stored `failed` was never a pin,
 		// only the effective status under the policy it ran under. The explicit override wins.
@@ -904,7 +904,7 @@ describe('Workflow — the snapshot is self-contained (bail + override persist)'
 		expect(restored.phase('a')?.snapshot().override).toBe('skipped')
 	})
 
-	it('cloneWorkflowSnapshot rejects a non-boolean bail and an out-of-vocabulary override', () => {
+	it('rejects a non-boolean bail and an out-of-vocabulary override in cloneWorkflowSnapshot', () => {
 		const snapshot = createWorkflow(buildTwoPhaseWorkflow(false)).snapshot()
 		const badBail = { ...snapshot, bail: 'yes' }
 		expect(
@@ -940,7 +940,7 @@ describe('Workflow — restore rejects a malformed snapshot', () => {
 /** A definition with `count` sequential single-task pending phases (`p0..p{count-1}`). */
 
 describe('Workflow — pause/resume/paused', () => {
-	it('pause sets paused true; resume clears it — both idempotent', () => {
+	it('sets paused true on pause and clears it on resume idempotently', () => {
 		const workflow = createWorkflow(buildMultiPhaseWorkflow(1))
 		const states: boolean[] = []
 		const events = createRecorders<WorkflowEventMap, WorkflowEvent>(
@@ -964,7 +964,7 @@ describe('Workflow — pause/resume/paused', () => {
 		expect(workflow.snapshot()).not.toHaveProperty('paused')
 	})
 
-	it('pause is a no-op after the workflow is terminal', () => {
+	it('ignores pause after the workflow is terminal', () => {
 		const workflow = createWorkflow(buildMultiPhaseWorkflow(1))
 		const events = createRecorders<WorkflowEventMap, WorkflowEvent>(
 			workflow.emitter,
@@ -979,7 +979,7 @@ describe('Workflow — pause/resume/paused', () => {
 		expect(events.resume.count).toBe(0)
 	})
 
-	it('pause is a no-op after the workflow is destroyed', () => {
+	it('ignores pause after the workflow is destroyed', () => {
 		const workflow = createWorkflow(buildMultiPhaseWorkflow(1))
 		const events = createRecorders<WorkflowEventMap, WorkflowEvent>(
 			workflow.emitter,
@@ -1170,7 +1170,7 @@ describe('Workflow — destroy()', () => {
 		expect(workflow.snapshot().status).toBe('stopped')
 	})
 
-	it('does not override a phase that already reached a genuine terminal status', () => {
+	it('preserves a phase that already reached a genuine terminal status', () => {
 		const workflow = createWorkflow(buildMultiPhaseWorkflow(2))
 		const leaf = workflow.phase('p0')?.task('t0')
 		leaf?.start()
@@ -1256,7 +1256,7 @@ describe('Workflow — signal', () => {
 })
 
 describe('Workflow — structural API: add() mints a live phase', () => {
-	it('add returns the created phase in the Result and it is live + navigable in the tree', () => {
+	it('returns the created phase on add in the Result and links it in the tree', () => {
 		const workflow = createWorkflow(buildMultiPhaseWorkflow(1))
 		const result = workflow.add({
 			id: 'p1',
@@ -1271,7 +1271,7 @@ describe('Workflow — structural API: add() mints a live phase', () => {
 		expect(workflow.phases.count).toBe(2)
 	})
 
-	it('a task minted into a phase cascades status recomputes when driven through start()/complete()', () => {
+	it('cascades status recomputes when a task minted into a phase runs', () => {
 		const workflow = createWorkflow(buildMultiPhaseWorkflow(1))
 		const result = workflow.add({
 			id: 'p1',
@@ -1289,7 +1289,7 @@ describe('Workflow — structural API: add() mints a live phase', () => {
 		expect(phase.status).toBe('completed')
 	})
 
-	it('duplicate phase id fails with MUTATION', () => {
+	it('fails with MUTATION on a duplicate phase id', () => {
 		const workflow = createWorkflow(buildMultiPhaseWorkflow(1))
 		const result = workflow.add({ id: 'p0', name: 'Dup', tasks: [] })
 		expect(result.success).toBe(false)
@@ -1297,7 +1297,7 @@ describe('Workflow — structural API: add() mints a live phase', () => {
 		expect(result.error.code).toBe('MUTATION')
 	})
 
-	it('an out-of-bounds index fails with MUTATION', () => {
+	it('fails with MUTATION on an out-of-bounds index', () => {
 		const workflow = createWorkflow(buildMultiPhaseWorkflow(1))
 		const result = workflow.add({ id: 'p9', name: 'P9', tasks: [] }, 99)
 		expect(result.success).toBe(false)
@@ -1305,7 +1305,7 @@ describe('Workflow — structural API: add() mints a live phase', () => {
 		expect(result.error.code).toBe('MUTATION')
 	})
 
-	it('a terminal workflow refuses add', () => {
+	it('refuses add on a terminal workflow', () => {
 		const workflow = createWorkflow(buildMultiPhaseWorkflow(1))
 		workflow.stop()
 		const result = workflow.add({ id: 'p9', name: 'P9', tasks: [] })
@@ -1337,17 +1337,15 @@ describe('Workflow — add() runs the phase definition door', () => {
 		expect(added.count).toBe(0)
 	})
 
-	for (const concurrency of INVALID_CONCURRENCIES) {
-		it(`fails MUTATION on a phase concurrency of ${concurrency}`, () => {
-			const workflow = createWorkflow(buildEmptyWorkflow(false))
+	it.for(INVALID_CONCURRENCIES)('fails MUTATION on a phase concurrency of %s', (concurrency) => {
+		const workflow = createWorkflow(buildEmptyWorkflow(false))
 
-			const result = workflow.add({ id: 'late', name: 'Late', tasks: [], concurrency })
+		const result = workflow.add({ id: 'late', name: 'Late', tasks: [], concurrency })
 
-			expect(result.success).toBe(false)
-			expect(!result.success && result.error.code).toBe('MUTATION')
-			expect(workflow.phase('late')).toBeUndefined()
-		})
-	}
+		expect(result.success).toBe(false)
+		expect(!result.success && result.error.code).toBe('MUTATION')
+		expect(workflow.phase('late')).toBeUndefined()
+	})
 
 	it('fails MUTATION on a phase repeating a task id, a Result and never a throw', () => {
 		const workflow = createWorkflow(buildEmptyWorkflow(false))
@@ -1377,7 +1375,7 @@ describe('Workflow — add() runs the phase definition door', () => {
 		expect(workflow.phase('late')).toBeUndefined()
 	})
 
-	it('update fails MUTATION with faults on a concurrency past the safe integers', () => {
+	it('fails update with MUTATION faults on a concurrency past the safe integers', () => {
 		const workflow = createWorkflow(buildMultiPhaseWorkflow(1))
 		const [phase] = workflow.phases.phases()
 		if (phase === undefined) throw new Error('expected one phase')
@@ -1394,7 +1392,7 @@ describe('Workflow — add() runs the phase definition door', () => {
 })
 
 describe('Workflow — the pending-suffix boundary (add/remove/move gate against terminal-prefix)', () => {
-	it('add at index 0 fails after an early phase is terminal; add at the end succeeds', () => {
+	it('refuses add at index 0 after an early phase is terminal and succeeds at the end', () => {
 		const workflow = createWorkflow(buildMultiPhaseWorkflow(2))
 		const leaf = workflow.phase('p0')?.task('t0')
 		leaf?.start()
@@ -1406,7 +1404,7 @@ describe('Workflow — the pending-suffix boundary (add/remove/move gate against
 		expect(tail.success).toBe(true)
 	})
 
-	it('move before the boundary fails; move of a target-before-boundary fails', () => {
+	it('refuses move before the boundary or of a target before the boundary', () => {
 		const workflow = createWorkflow(buildMultiPhaseWorkflow(3))
 		const leaf = workflow.phase('p0')?.task('t0')
 		leaf?.start()
@@ -1421,7 +1419,7 @@ describe('Workflow — the pending-suffix boundary (add/remove/move gate against
 		expect(terminalTarget.error.code).toBe('MUTATION')
 	})
 
-	it('remove of a non-pending (terminal, before-boundary) target fails', () => {
+	it('refuses remove of a non-pending terminal before-boundary target', () => {
 		const workflow = createWorkflow(buildMultiPhaseWorkflow(2))
 		const leaf = workflow.phase('p0')?.task('t0')
 		leaf?.start()
@@ -1434,7 +1432,7 @@ describe('Workflow — the pending-suffix boundary (add/remove/move gate against
 		expect(removable.success).toBe(true)
 	})
 
-	it('update of a non-pending, before-boundary target fails', () => {
+	it('refuses update of a non-pending before-boundary target', () => {
 		const workflow = createWorkflow(buildMultiPhaseWorkflow(2))
 		const leaf = workflow.phase('p0')?.task('t0')
 		leaf?.start()
@@ -1509,7 +1507,7 @@ describe('Workflow — add/remove/move/update events fire on success only', () =
 })
 
 describe('Workflow — leak checks (destroy releases waiters, pause/resume churn stays sound)', () => {
-	it('destroy releases every parked waiter so awaiting wait() completes', async () => {
+	it('releases every parked waiter on destroy so wait() completes', async () => {
 		const workflow = createWorkflow(buildMultiPhaseWorkflow(1))
 		workflow.pause()
 		const waiters = [workflow.wait(), workflow.wait(), workflow.wait()]
@@ -1517,7 +1515,7 @@ describe('Workflow — leak checks (destroy releases waiters, pause/resume churn
 		await expect(Promise.all(waiters)).resolves.toBeDefined()
 	})
 
-	it('repeated pause/resume churn never leaves paused stuck true or wait() unresolved', async () => {
+	it('clears paused state and resolves wait() across repeated pause and resume churn', async () => {
 		const workflow = createWorkflow(buildMultiPhaseWorkflow(1))
 		for (const i of Array.from({ length: 25 }).keys()) {
 			void i
@@ -1553,7 +1551,7 @@ describe('Workflow — emit-safety', () => {
 		expect(fired).toEqual(['start'])
 	})
 
-	it('a throwing listener on an INTERIOR phase still lets the cascade settle the workflow', () => {
+	it('settles the workflow cascade even when an interior phase listener throws', () => {
 		// The cascade is Task → Phase → Workflow. A buggy listener on the phase must not break the
 		// chain: the phase's emitter isolates the throw (routing it to its own error handler), and
 		// the workflow still re-derives all the way to completed. Emit-safety holds at every tier of

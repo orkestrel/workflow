@@ -1,4 +1,4 @@
-import { PERSISTENCE_FAILURE_CASES, PERSISTENCE_TIER_CASES } from '../../setup.js'
+import { PERSISTENCE_FAILURE_CASES } from '../../setup.js'
 import type { WorkflowSnapshot } from '@src/core'
 import { createWorkflow, WorkflowPersistence } from '@src/core'
 import { describe, expect, it } from 'vitest'
@@ -38,7 +38,7 @@ describe('runner durability', () => {
 		expect(readDurabilityTask(snapshots.at(-1) ?? workflow.snapshot()).status).toBe('running')
 	})
 
-	it('does not request persistence for runtime-only pause or resume events', async () => {
+	it('ignores runtime-only pause or resume events without persistence', async () => {
 		const writes = new WorkflowObservation(0)
 		const store = buildWorkflowStore({
 			set: () => {
@@ -65,9 +65,24 @@ describe('runner durability', () => {
 		expect(writes.value).toBe(1)
 	})
 
-	it.each(PERSISTENCE_TIER_CASES)(
-		'requests best-effort persistence when a %s is skipped before finalization',
-		async (tier) => {
+	it.for([
+		{
+			tier: 'workflow',
+			skipTarget: (workflow: ReturnType<typeof createWorkflow>) => {
+				workflow.skip()
+			},
+			hasSkipped: (snapshot: WorkflowSnapshot) => snapshot.status === 'skipped',
+		},
+		{
+			tier: 'phase',
+			skipTarget: (workflow: ReturnType<typeof createWorkflow>) => {
+				workflow.phase('phase')?.skip()
+			},
+			hasSkipped: (snapshot: WorkflowSnapshot) => snapshot.phases[0]?.status === 'skipped',
+		},
+	])(
+		'requests best-effort persistence when a $tier is skipped before finalization',
+		async (row) => {
 			const snapshots: WorkflowSnapshot[] = []
 			const store = buildWorkflowStore({
 				set: (snapshot) => {
@@ -78,17 +93,10 @@ describe('runner durability', () => {
 			const workflow = createWorkflow(DEFINITION, { functions: { work: () => null } })
 			const persistence = new WorkflowPersistence(workflow, store)
 
-			if (tier === 'workflow') workflow.skip()
-			else workflow.phase('phase')?.skip()
+			row.skipTarget(workflow)
 			await Promise.resolve()
 
-			expect(
-				snapshots.some((snapshot) =>
-					tier === 'workflow'
-						? snapshot.status === 'skipped'
-						: snapshot.phases[0]?.status === 'skipped',
-				),
-			).toBe(true)
+			expect(snapshots.some((snapshot) => row.hasSkipped(snapshot))).toBe(true)
 			await persistence.finalize()
 		},
 	)
@@ -159,7 +167,7 @@ describe('runner durability', () => {
 		},
 	)
 
-	it('does not retain a repaired best-effort activity write as a required fault', async () => {
+	it('drops a repaired best-effort activity write instead of retaining a required fault', async () => {
 		const writes = new WorkflowObservation(0)
 		const failed = Promise.withResolvers<void>()
 		const store = buildWorkflowStore({

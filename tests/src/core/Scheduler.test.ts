@@ -73,7 +73,7 @@ describe('Scheduler', () => {
 	})
 
 	describe('delay', () => {
-		it('does not resolve before its requested interval', async () => {
+		it('waits until its requested interval before resolving', async () => {
 			const scheduler = new Scheduler()
 			const start = performance.now()
 

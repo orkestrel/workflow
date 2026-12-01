@@ -1,29 +1,107 @@
-import type { TaskResult, TaskSnapshot, WorkflowEventMap, WorkflowSnapshot } from '@src/core'
+import type {
+	LifecycleStatus,
+	TaskResult,
+	TaskSnapshot,
+	WorkflowEventMap,
+	WorkflowSnapshot,
+} from '@src/core'
 import type { WorkflowEvent } from './setup.js'
 import { describe, expect, it } from 'vitest'
+import { createAbort } from '@orkestrel/abort'
 import { createEmitter } from '@orkestrel/emitter'
 import { captureError, createRecorder, createRecorders, requireValue } from '@orkestrel/test'
-import { createWorkflow } from '@src/core'
+import { createWorkflow, isWorkflowError, taskUpdateContract } from '@src/core'
 import {
+	buildActivityStamp,
+	buildAppendedWorkflow,
+	buildBailDefinition,
 	buildCollection,
+	buildCompileRegistry,
+	buildCompletedResult,
+	buildController,
+	buildCountedRegistry,
+	buildDiagnosticWorkflow,
+	buildEmptyWorkflow,
+	buildFactoryDefinition,
+	buildFieldDefinition,
+	buildFunctionTask,
+	buildHostileString,
+	buildHostileWorkflow,
+	buildMisspeltDefinition,
+	buildMixedBailWorkflow,
+	buildMultiPhaseWorkflow,
+	buildOutcomeResult,
+	buildParkedPhases,
+	buildPhaseDerivations,
+	buildPhaseRunner,
+	buildPhaseTasks,
+	buildPhaseWorkflow,
+	buildRecordedFunctions,
 	buildReleaseDefinition,
+	buildReliableTask,
+	buildRepairableDefinition,
+	buildRunnerDefinition,
+	buildShiftingDefinition,
+	buildShiftingTask,
+	buildSingleTaskWorkflow,
+	buildTaskLifecycleSubjects,
 	buildTasks,
+	buildTwoPhaseWorkflow,
+	buildWorkflowClaim,
+	buildWorkflowContractCases,
 	buildWorkflowDefinition,
+	buildWorkflowPhases,
+	buildWorkflowStore,
+	completeTask,
+	createAbortSibling,
+	createDerivationWorkflow,
+	createDurabilityRunner,
 	createErrorRecorder,
+	createOrderFunction,
+	createPacedRunner,
+	createParkedTask,
+	createRecordedContract,
 	createRecordingScheduler,
 	createTaskControllerFixture,
+	createTaskLifecycleProbe,
+	createTaskLifecycleScenarios,
+	enumerateStatusOrders,
+	evaluateWorkflowDerivationCases,
+	evaluateWorkflowRunnerCase,
+	evaluateWorkflowRunnerCases,
 	FaultBudget,
+	FaultScheduler,
 	instrumentSignal,
 	INVALID_TASK_ACTIVITIES,
 	isBrowserVuePath,
 	omitTaskActivity,
 	PHASE_EVENTS,
+	readDurabilityTask,
+	readWorkflowCode,
+	readWorkflowTaskId,
+	RecordingScheduler,
+	recordWorkflowListener,
+	rejectTaskAbort,
+	rejectWorkflowSpawn,
 	RELEASE_FUNCTIONS,
+	requireDiagnosticTask,
 	requireTask,
+	requireWorkflowPhase,
+	requireWorkflowTask,
+	returnWorkflowNull,
+	returnWorkflowSeed,
+	returnWorkflowValue,
+	returnWorkflowZero,
+	runDiagnosticAppend,
+	runDiagnosticAttempt,
 	RUNNER_EVENTS,
 	settleSnapshot,
 	TASK_EVENTS,
+	TaskLifecycleProbe,
+	throwWorkflowFault,
 	WORKFLOW_EVENTS,
+	WorkflowActivityFixture,
+	WorkflowObservation,
 	WorkflowStoreBoundary,
 } from './setup.js'
 
@@ -430,5 +508,258 @@ describe('isBrowserVuePath', () => {
 		expect(isBrowserVuePath('app/server/views/Home.vue')).toBe(false)
 		expect(isBrowserVuePath('app/browserish/views/Home.vue')).toBe(false)
 		expect(isBrowserVuePath('src/app/browser/views/Home.vue')).toBe(false)
+	})
+})
+
+describe('setup definition, scalar, and hostile builders', () => {
+	it('provides contract standing cases for all workflow surfaces', () => {
+		const cases = buildWorkflowContractCases()
+		expect(cases.map((entry) => entry.name)).toEqual([
+			'workflow',
+			'phase',
+			'task',
+			'task patch',
+			'phase patch',
+		])
+	})
+
+	it('constructs structural workflow and task definitions accurately', () => {
+		expect(buildMisspeltDefinition().phases[0]?.tasks[0]?.behaviour).toBe('compile')
+		expect(buildRepairableDefinition(2).phases).toBeDefined()
+		expect(buildBailDefinition(true).bail).toBe(true)
+		expect(buildParkedPhases().phases.map((phase) => phase.id)).toEqual(['a', 'b', 'c'])
+		expect(buildSingleTaskWorkflow().phases[0]?.tasks[0]?.id).toBe('t')
+		expect(buildTwoPhaseWorkflow(false).phases).toHaveLength(2)
+		expect(buildEmptyWorkflow(true).phases).toEqual([])
+		expect(buildMultiPhaseWorkflow(3).phases).toHaveLength(3)
+		expect(buildPhaseWorkflow(2).phases[0]?.tasks).toHaveLength(2)
+		expect(buildMixedBailWorkflow().phases[0]?.bail).toBe(true)
+		expect(buildFactoryDefinition({ bail: true }).bail).toBe(true)
+		expect(buildFieldDefinition({ bail: false, retries: 1, timeout: 25 }).phases[0]?.bail).toBe(
+			false,
+		)
+		expect(buildFunctionTask('id1', 'fn1')).toEqual({ id: 'id1', name: 'id1', behavior: 'fn1' })
+		expect(buildRunnerDefinition([{ id: 'p', tasks: [] }], true).bail).toBe(true)
+		expect(buildReliableTask('r1', 'fn', { retries: 2, timeout: 100 })).toEqual({
+			id: 'r1',
+			name: 'r1',
+			behavior: 'fn',
+			retries: 2,
+			timeout: 100,
+		})
+	})
+
+	it.for([
+		{ name: 'returnWorkflowNull', call: returnWorkflowNull, expected: null },
+		{ name: 'returnWorkflowZero', call: returnWorkflowZero, expected: 0 },
+		{ name: 'returnWorkflowValue', call: returnWorkflowValue, expected: 'value' },
+		{ name: 'returnWorkflowSeed', call: returnWorkflowSeed, expected: 0.42 },
+	])('returns fixed scalar from $name', (row) => {
+		expect(row.call()).toBe(row.expected)
+	})
+
+	it('throws fixed error from throwWorkflowFault', () => {
+		expect(() => throwWorkflowFault()).toThrow('boom')
+	})
+
+	it('throws on shifting definition reads, hostile accessors, and hostile string conversions', () => {
+		const task = buildShiftingTask()
+		expect(task.timeout).toBe(5)
+		expect(() => task.timeout).toThrow('the read changed')
+
+		const defTask = buildShiftingDefinition().phases[0]?.tasks[0]
+		expect(defTask?.timeout).toBe(5)
+		expect(() => defTask?.timeout).toThrow('the read changed')
+
+		expect(() => String(buildHostileString())).toThrow('hostile string')
+		expect(() => buildHostileWorkflow().id).toThrow('accessor must not run')
+
+		const reads = new WorkflowObservation(0)
+		const claim = buildWorkflowClaim(reads)
+		expect(claim.id).toBe('stable')
+		expect(claim.id).toBe('')
+		expect(new WorkflowActivityFixture().operations).toEqual([])
+	})
+
+	it('delegates getters and records invocations for stamp and registry helpers', () => {
+		const stamp = buildActivityStamp(() => 99)
+		expect(stamp.updated).toBe(99)
+
+		const registry = buildCompileRegistry(() => returnWorkflowNull)
+		expect(registry.compile).toBe(returnWorkflowNull)
+
+		const calls = new WorkflowObservation(0)
+		const counted = buildCountedRegistry(calls)
+		const workflow = createWorkflow(buildSingleTaskWorkflow())
+		const abort = createAbort()
+		const controller = createTaskControllerFixture(
+			requireWorkflowTask(workflow),
+			abort.signal,
+			() => [],
+		)
+		expect(counted.work?.(controller)).toBeNull()
+		expect(calls.value).toBe(1)
+		workflow.destroy()
+	})
+})
+
+describe('setup diagnostics, runtime boundaries, and tree helpers', () => {
+	it('builds and resolves diagnostic workflows and appended trees', async () => {
+		const diagnostic = buildDiagnosticWorkflow()
+		expect(requireDiagnosticTask(diagnostic).id.length).toBe(100_000)
+		const timeoutError = await runDiagnosticAttempt(diagnostic, true)
+		expect(timeoutError.code).toBe('TRANSITION')
+		const staleError = await runDiagnosticAttempt(diagnostic, false)
+		expect(staleError.code).toBe('TRANSITION')
+		const appendError = await runDiagnosticAppend(diagnostic)
+		expect(appendError.code).toBe('TRANSITION')
+		diagnostic.destroy()
+
+		const appended = buildAppendedWorkflow([
+			{ id: 'p', name: 'P', concurrency: 0, tasks: [{ id: 't', name: 'T' }] },
+		])
+		expect(requireWorkflowPhase(appended).id).toBe('p')
+		expect(requireWorkflowTask(appended).id).toBe('t')
+		completeTask(appended, 'p', 't')
+		expect(requireWorkflowTask(appended).status).toBe('completed')
+		appended.destroy()
+
+		const durableSnapshot = createWorkflow(buildReleaseDefinition('d1')).snapshot()
+		expect(readDurabilityTask(durableSnapshot).id).toBe('compile')
+		expect(readWorkflowCode(timeoutError)).toBe('TRANSITION')
+		expect(readWorkflowCode(new Error('plain'))).toBeUndefined()
+	})
+
+	it('resolves manager and phase builders accurately', () => {
+		const phase = buildPhaseTasks()
+		expect(phase.tasks.count).toBe(3)
+		phase.workflow.destroy()
+
+		const workflow = buildWorkflowPhases()
+		expect(workflow.phases.count).toBe(3)
+		workflow.destroy()
+	})
+
+	it('wires recorded contracts, controllers, schedulers, runners, stores, and listeners', async () => {
+		const reports = createRecorder<readonly [string]>()
+		const contract = createRecordedContract(taskUpdateContract, reports)
+		expect(contract.is({ name: 'Ok' })).toBe(true)
+		contract.explain({ name: '' })
+		contract.audit({ name: '' })
+		expect(reports.calls.map((call) => call[0])).toEqual(['explain', 'audit'])
+
+		await expect(rejectWorkflowSpawn()).rejects.toThrow('no spawn')
+		const { controller, id } = buildController('input')
+		expect(controller.id).toBe(id)
+		await expect(controller.spawn('sub')).rejects.toThrow('no spawn')
+
+		const faulty = new FaultScheduler(new Error('yield-fault'))
+		await expect(faulty.yield()).rejects.toThrow('yield-fault')
+		await expect(faulty.delay()).resolves.toBeUndefined()
+
+		const recording = new RecordingScheduler(createRecordingScheduler())
+		await recording.yield()
+		await recording.delay(1)
+		expect(recording.yields).toBe(1)
+
+		const store = buildWorkflowStore({})
+		await expect(store.get('missing')).resolves.toBeUndefined()
+		await expect(
+			store.set(createWorkflow(buildSingleTaskWorkflow()).snapshot()),
+		).resolves.toBeUndefined()
+		await expect(store.delete('missing')).resolves.toBeUndefined()
+
+		const workflow = createWorkflow(buildSingleTaskWorkflow())
+		const runner = buildPhaseRunner()
+		await expect(runner.execute([requireWorkflowTask(workflow)])).resolves.toEqual([undefined])
+		expect(createPacedRunner().constructor).toBe(createDurabilityRunner().constructor)
+		workflow.destroy()
+
+		const abort = createAbort()
+		const events = createRecorder<readonly [string]>()
+		recordWorkflowListener(
+			events,
+			abort.signal.addEventListener.bind(abort.signal),
+			'abort',
+			() => undefined,
+		)
+		expect(events.count).toBe(1)
+	})
+
+	it('drives task controller handlers and result builders', async () => {
+		const workflow = createWorkflow(buildSingleTaskWorkflow())
+		const task = requireWorkflowTask(workflow)
+		const abort = createAbort()
+		const controller = createTaskControllerFixture(task, abort.signal, () => [])
+
+		expect(readWorkflowTaskId(controller)).toBe('t')
+		const rec = createRecorder<readonly [string]>()
+		expect(buildRecordedFunctions(rec).work?.(controller)).toBe('t')
+		expect(rec.calls).toEqual([['t']])
+
+		const order: string[] = []
+		expect(createOrderFunction(order)(controller)).toBe('t')
+		expect(order).toEqual(['t'])
+
+		const started = createRecorder<readonly [string]>()
+		const aborted = createRecorder<readonly [string]>()
+		const parkedPromise = createParkedTask(aborted, started)(controller)
+		const siblingPromise = createAbortSibling(aborted)(controller)
+		const rejectPromise = rejectTaskAbort(controller)
+		abort.abort('stop')
+		await expect(parkedPromise).resolves.toBe('aborted')
+		await expect(siblingPromise).resolves.toBe('aborted')
+		await expect(rejectPromise).rejects.toThrow('handler observed abort')
+		expect(started.count).toBe(1)
+		expect(aborted.count).toBe(2)
+
+		expect(buildPhaseDerivations(['pending', 'completed'], true)).toEqual([
+			{ status: 'pending', bail: true },
+			{ status: 'completed', bail: true },
+		])
+		expect(
+			enumerateStatusOrders<LifecycleStatus>(['pending', 'running', 'completed']),
+		).toHaveLength(6)
+		expect(buildCompletedResult('t1').status).toBe('completed')
+		expect(buildOutcomeResult('t1', true).status).toBe('completed')
+		expect(buildOutcomeResult('t1', false).status).toBe('failed')
+		workflow.destroy()
+	})
+
+	it('drives matrix probes, derivation builders, and runner evaluators cleanly', async () => {
+		const probe = new TaskLifecycleProbe(1)
+		probe.arrange('pending')
+		probe.apply('start')
+		expect(probe.task.status).toBe('running')
+		probe.apply('complete')
+		expect(probe.task.status).toBe('completed')
+		probe.apply('start')
+		expect(isWorkflowError(probe.lastError) && probe.lastError.code).toBe('TRANSITION')
+		probe.destroy()
+
+		const scenarios = createTaskLifecycleScenarios()
+		expect(scenarios.length).toBe(31)
+		const firstScenario = scenarios[0]
+		if (firstScenario === undefined) throw new Error('expected first scenario')
+		const builtProbe = createTaskLifecycleProbe(firstScenario)
+		expect(builtProbe.task.status).toBe('pending')
+		builtProbe.destroy()
+		expect(buildTaskLifecycleSubjects().length).toBe(60)
+
+		const strict = createDerivationWorkflow('has-strict-failed', 'unset')
+		expect(strict.status).toBe('failed')
+		strict.destroy()
+		expect(evaluateWorkflowDerivationCases().length).toBe(11)
+
+		const single = await evaluateWorkflowRunnerCase({
+			tree: 'ready',
+			bound: 'valid',
+			checkpoint: 'ok',
+			cancel: 'clear',
+			bail: 'succeeding',
+		})
+		expect(single.observed).toEqual({ admitted: 'yes', outcome: 'completed', error: 'clear' })
+		const batch = await evaluateWorkflowRunnerCases()
+		expect(batch.length).toBe(12)
 	})
 })

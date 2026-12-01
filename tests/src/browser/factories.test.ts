@@ -21,7 +21,7 @@ describe('createBrowserScheduler', () => {
 		expect(performance.now() - start).toBeGreaterThanOrEqual(15)
 	})
 
-	it('its yield is abort-aware — a pre-aborted signal rejects with the reason', async () => {
+	it('rejects yield when the signal is pre-aborted', async () => {
 		const scheduler = createBrowserScheduler()
 		const controller = new AbortController()
 		const reason = new Error('cancelled')
@@ -58,7 +58,7 @@ describe('createFrameScheduler', () => {
 		expect(performance.now() - start).toBeGreaterThanOrEqual(15)
 	})
 
-	it('its yield is abort-aware — a pre-aborted signal rejects with the reason', async () => {
+	it('rejects yield when the signal is pre-aborted', async () => {
 		const scheduler = createFrameScheduler()
 		const controller = new AbortController()
 		const reason = new Error('cancelled')
@@ -95,7 +95,7 @@ describe('createIdleScheduler', () => {
 		expect(performance.now() - start).toBeGreaterThanOrEqual(15)
 	})
 
-	it('its yield is abort-aware — a pre-aborted signal rejects with the reason', async () => {
+	it('rejects yield when the signal is pre-aborted', async () => {
 		const scheduler = createIdleScheduler()
 		const controller = new AbortController()
 		const reason = new Error('cancelled')

@@ -30,11 +30,9 @@ describe('isTimerBound', () => {
 		expect(isTimerBound(MAX_TIMER_MS)).toBe(true)
 	})
 
-	for (const value of [...INVALID_TIMER_BOUNDS, '5000', null, undefined]) {
-		it(`refuses ${String(value)}`, () => {
-			expect(isTimerBound(value)).toBe(false)
-		})
-	}
+	it.for([...INVALID_TIMER_BOUNDS, '5000', null, undefined])('refuses %s', (value) => {
+		expect(isTimerBound(value)).toBe(false)
+	})
 })
 
 describe('task activity validators', () => {

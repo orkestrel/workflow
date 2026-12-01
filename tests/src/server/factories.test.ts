@@ -20,7 +20,7 @@ describe('createNodeScheduler', () => {
 		expect(performance.now() - start).toBeGreaterThanOrEqual(15)
 	})
 
-	it('its delay is abort-aware — a pre-aborted signal rejects with the reason', async () => {
+	it('rejects delay when the signal is pre-aborted', async () => {
 		const scheduler = createNodeScheduler()
 		const controller = new AbortController()
 		const reason = new Error('cancelled')

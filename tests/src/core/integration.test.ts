@@ -10,7 +10,7 @@ describe('workflow diagnostics', () => {
 				.then(() => run(workflow))
 				.catch((error: unknown) => error)
 			expect(isWorkflowError(value)).toBe(true)
-			if (!isWorkflowError(value)) return
+			if (!isWorkflowError(value)) throw new Error('expected a WorkflowError')
 			expect(value.message.length).toBeLessThan(1024)
 		} finally {
 			workflow.destroy()

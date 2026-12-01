@@ -97,7 +97,7 @@ describe('literalShape — a literal shape carrying a description', () => {
 
 // Rank 1 — per-field descriptions ride INSIDE the shapes (and thus the emitted JSON Schema).
 describe('per-field descriptions (Rank 1)', () => {
-	it('the strict shapes describe their key identity + structural fields', () => {
+	it('describes key identity and structural fields on strict shapes', () => {
 		expect(
 			typeof (
 				workflowShape.properties.id.category === 'string' && workflowShape.properties.id.description
@@ -119,7 +119,7 @@ describe('per-field descriptions (Rank 1)', () => {
 		).toBe('string')
 	})
 
-	it('the behavior field describes itself (a registry key, not a label)', () => {
+	it('describes the behavior field as a registry key rather than a label', () => {
 		const behavior = taskDefinitionShape.properties.behavior
 		expect(
 			typeof (

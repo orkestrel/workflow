@@ -219,7 +219,7 @@ describe('WorkflowRunner — phases sequential, tasks concurrent', () => {
 })
 
 describe('WorkflowRunner — dispatch by function-registry name', () => {
-	it('a task registered through a plain WorkflowFunction runs it and completes', async () => {
+	it('runs and completes a task registered through a plain WorkflowFunction', async () => {
 		const seen = createRecorder<readonly [Readonly<Record<string, unknown>>]>()
 		const definition: WorkflowDefinition = {
 			id: 'wf',
@@ -242,7 +242,7 @@ describe('WorkflowRunner — dispatch by function-registry name', () => {
 		expect(seen.count).toBe(1)
 	})
 
-	it('a failing function fails the leaf', async () => {
+	it('fails the leaf when its registered function throws', async () => {
 		const definition: WorkflowDefinition = {
 			id: 'wf',
 			name: 'WF',
@@ -264,7 +264,7 @@ describe('WorkflowRunner — dispatch by function-registry name', () => {
 		expect(error).toEqual({ origin: 'handler', message: 'boom exploded' })
 	})
 
-	it('a failing function whose thrown value renders no message records the fallback message', async () => {
+	it('records the fallback message when a thrown failure renders no message', async () => {
 		const definition = buildRunnerDefinition(
 			[
 				{
@@ -293,7 +293,7 @@ describe('WorkflowRunner — dispatch by function-registry name', () => {
 		}
 	})
 
-	it('an unresolved named task is rejected before execution', () => {
+	it('rejects an unresolved named task before execution', () => {
 		const definition = buildRunnerDefinition([
 			{ id: 'a', tasks: [buildFunctionTask('t', 'missing')] },
 		])
@@ -305,7 +305,7 @@ describe('WorkflowRunner — dispatch by function-registry name', () => {
 		expect(() => createPacedRunner().execute(workflow)).toThrow(/not drivable/)
 	})
 
-	it('a task whose `behavior` is omitted entirely auto-completes', async () => {
+	it('completes a task automatically when its behavior is omitted', async () => {
 		const definition: WorkflowDefinition = {
 			id: 'wf',
 			name: 'WF',
@@ -322,7 +322,7 @@ describe('WorkflowRunner — dispatch by function-registry name', () => {
 })
 
 describe('WorkflowRunner — bail:false records a failure yet completes across phases (P2.2)', () => {
-	it('a failing leaf in phase 1 + succeeding leaves in phases 1 and 2 → completed, failure visible, later phases ran', async () => {
+	it('completes a multi-phase run and runs later phases after a leaf failure under graceful bail', async () => {
 		const definition = buildRunnerDefinition(
 			[
 				{ id: 'a', tasks: [buildFunctionTask('t0', 'fail'), buildFunctionTask('t1', 'ok')] },
@@ -403,7 +403,7 @@ describe('WorkflowRunner — per-phase throttle', () => {
 })
 
 describe('WorkflowRunner — a tree with no task refuses at run start', () => {
-	it('a zero-phase definition rejects SCHEDULE instead of settling completed', async () => {
+	it('rejects a zero-phase definition with SCHEDULE instead of settling completed', async () => {
 		const definition = buildRunnerDefinition([])
 		await expect(createPacedRunner().execute(definition)).rejects.toMatchObject({
 			code: 'SCHEDULE',
@@ -411,14 +411,14 @@ describe('WorkflowRunner — a tree with no task refuses at run start', () => {
 		})
 	})
 
-	it('a single empty-task phase rejects SCHEDULE', async () => {
+	it('rejects a single empty-task phase with SCHEDULE', async () => {
 		const definition = buildRunnerDefinition([{ id: 'a', tasks: [] }])
 		await expect(createPacedRunner().execute(definition)).rejects.toMatchObject({
 			code: 'SCHEDULE',
 		})
 	})
 
-	it('multiple empty phases reject SCHEDULE', async () => {
+	it('rejects multiple empty phases with SCHEDULE', async () => {
 		const definition = buildRunnerDefinition([
 			{ id: 'a', tasks: [] },
 			{ id: 'b', tasks: [] },
@@ -428,7 +428,7 @@ describe('WorkflowRunner — a tree with no task refuses at run start', () => {
 		})
 	})
 
-	it('a live workflow emptied by removal rejects the same and stays drivable once work lands', async () => {
+	it('rejects an emptied live workflow with SCHEDULE and allows running once work is added', async () => {
 		const workflow = createWorkflow(
 			buildRunnerDefinition([{ id: 'a', tasks: [{ id: 't0', name: 't0' }] }]),
 		)
@@ -443,7 +443,7 @@ describe('WorkflowRunner — a tree with no task refuses at run start', () => {
 		expect(result.status).toBe('completed')
 	})
 
-	it('a builder path refuses until its task lands, then runs', async () => {
+	it('refuses execution on a builder tree until a task is added, then completes', async () => {
 		const workflow = createWorkflow({ id: 'built', name: 'Built', phases: [] })
 		const runner = createPacedRunner()
 
@@ -457,13 +457,13 @@ describe('WorkflowRunner — a tree with no task refuses at run start', () => {
 		expect(result.workflow.phase('a')?.task('t0')?.status).toBe('completed')
 	})
 
-	it('a terminal empty workflow stays a TRANSITION refusal, the state speaking first', () => {
+	it('refuses a terminal empty workflow with TRANSITION before schedule validation', () => {
 		const workflow = createWorkflow({ id: 'built', name: 'Built', phases: [] })
 		workflow.stop()
 		expect(() => createPacedRunner().execute(workflow)).toThrow(/not drivable/)
 	})
 
-	it('a tree emptied while parked mid-run settles completed, the vacuous end of a started run', async () => {
+	it('settles a tree emptied while parked mid-run as completed', async () => {
 		const workflow = createWorkflow(
 			buildRunnerDefinition([{ id: 'a', tasks: [{ id: 't0', name: 't0' }] }]),
 		)
@@ -477,7 +477,7 @@ describe('WorkflowRunner — a tree with no task refuses at run start', () => {
 		expect(result.results).toEqual([])
 	})
 
-	it('a normal completed run is unchanged (the gate does not double-force)', async () => {
+	it('preserves completed status on a normal run without double-forcing', async () => {
 		const order: string[] = []
 		const definition = buildRunnerDefinition([{ id: 'a', tasks: [buildFunctionTask('t0', 'f')] }])
 		const result = await createPacedRunner().execute(definition, {
@@ -487,7 +487,7 @@ describe('WorkflowRunner — a tree with no task refuses at run start', () => {
 		expect(order).toEqual(['t0'])
 	})
 
-	it('a bail:true failing run stays failed (the gate never masks a failure)', async () => {
+	it('preserves failed status under bail true without masking failure', async () => {
 		const definition = buildRunnerDefinition(
 			[{ id: 'a', tasks: [buildFunctionTask('t0', 'fail')] }],
 			true,
@@ -503,7 +503,7 @@ describe('WorkflowRunner — a tree with no task refuses at run start', () => {
 		expect(result.workflow.phase('a')?.task('t0')?.status).toBe('failed')
 	})
 
-	it('a run cancelled at entry settles stopped (the cancel path wins, never completed)', async () => {
+	it('settles a run cancelled at entry as stopped', async () => {
 		const budget = createTokenBudget({ max: 0 })
 		const definition = buildRunnerDefinition([
 			{ id: 'a', tasks: [{ id: 't0', name: 't0' }] },
@@ -514,7 +514,7 @@ describe('WorkflowRunner — a tree with no task refuses at run start', () => {
 		expect(result.workflow.status).toBe('stopped')
 	})
 
-	it('a pre-aborted run settles stopped, never completed (the cancel branch precedes the gate)', async () => {
+	it('settles a pre-aborted run as stopped before entering execution', async () => {
 		const controllerAbort = new AbortController()
 		controllerAbort.abort(new Error('pre-cancelled'))
 		const ran = createRecorder<readonly [string]>()
@@ -535,8 +535,9 @@ describe('WorkflowRunner — a tree with no task refuses at run start', () => {
 })
 
 describe('WorkflowRunner — a phase concurrency outside the positive safe integers refuses', () => {
-	for (const concurrency of INVALID_CONCURRENCIES) {
-		it(`a concurrency of ${concurrency} rejects SCHEDULE before any task runs`, async () => {
+	it.for(INVALID_CONCURRENCIES)(
+		'rejects SCHEDULE for a concurrency of %s before any task runs',
+		async (concurrency) => {
 			const ran = createRecorder<readonly [string]>()
 			const definition = buildRunnerDefinition([
 				{
@@ -557,9 +558,12 @@ describe('WorkflowRunner — a phase concurrency outside the positive safe integ
 				}),
 			).rejects.toMatchObject({ code: 'SCHEDULE' })
 			expect(ran.count).toBe(0)
-		})
+		},
+	)
 
-		it(`a hand-built tree carrying a concurrency of ${concurrency} refuses at run start, naming the phase`, async () => {
+	it.for(INVALID_CONCURRENCIES)(
+		'refuses a hand-built tree carrying a concurrency of %s at run start',
+		async (concurrency) => {
 			const workflow = buildAppendedWorkflow([
 				{ id: 'a', name: 'A', concurrency, tasks: [{ id: 't0', name: 't0' }] },
 			])
@@ -569,10 +573,10 @@ describe('WorkflowRunner — a phase concurrency outside the positive safe integ
 				context: { phase: 'a' },
 			})
 			expect(workflow.status).toBe('pending')
-		})
-	}
+		},
+	)
 
-	it('an omitted concurrency runs every task at once', async () => {
+	it('runs every task at once when concurrency is omitted', async () => {
 		const ran = createRecorder<readonly [string]>()
 		const definition = buildRunnerDefinition([
 			{
@@ -598,7 +602,7 @@ describe('WorkflowRunner — a phase concurrency outside the positive safe integ
 })
 
 describe('WorkflowRunner — the definition door', () => {
-	it('a hand-built snapshot with a misspelt key never reaches a run', () => {
+	it('rejects a hand-built snapshot with a misspelt key before a run begins', () => {
 		const snapshot = createWorkflow(
 			buildRunnerDefinition([{ id: 'a', tasks: [{ id: 't0', name: 't0' }] }]),
 		).snapshot()
@@ -613,7 +617,7 @@ describe('WorkflowRunner — the definition door', () => {
 		expect(() => new Workflow(carried)).toThrow(/inconsistent/u)
 	})
 
-	it('a repeated task id rejects, so a definition run settles one way', async () => {
+	it('rejects a repeated task id so execution never runs partial definitions', async () => {
 		await expect(
 			createPacedRunner().execute(
 				buildRunnerDefinition([
@@ -629,7 +633,7 @@ describe('WorkflowRunner — the definition door', () => {
 		).rejects.toMatchObject({ code: 'MUTATION', message: 'duplicate task id "t0"' })
 	})
 
-	it('a misspelt key rejects SCHEDULE with its extra fault and runs nothing', async () => {
+	it('rejects a misspelt key with SCHEDULE and its extra fault before running any task', async () => {
 		const ran = createRecorder<readonly [string]>()
 		await expect(
 			createPacedRunner().execute(buildMisspeltDefinition(), {
@@ -649,7 +653,7 @@ describe('WorkflowRunner — the definition door', () => {
 		expect(ran.count).toBe(0)
 	})
 
-	it('a definition whose read changes rejects SCHEDULE, not the contract error', async () => {
+	it('rejects a definition whose read mutates with SCHEDULE instead of the contract error', async () => {
 		await expect(createPacedRunner().execute(buildShiftingDefinition())).rejects.toMatchObject({
 			code: 'SCHEDULE',
 			message: expect.stringContaining('could not be read'),
@@ -671,7 +675,7 @@ describe('WorkflowRunner — the definition door', () => {
 		})
 	})
 
-	it('a run-time silence outside its bound rejects rather than throwing', async () => {
+	it('rejects an out-of-bounds run silence rather than throwing synchronously', async () => {
 		const definition = buildRunnerDefinition([{ id: 'a', tasks: [{ id: 't0', name: 't0' }] }])
 		await expect(createPacedRunner().execute(definition, { silence: 0 })).rejects.toMatchObject({
 			code: 'SCHEDULE',
@@ -680,7 +684,7 @@ describe('WorkflowRunner — the definition door', () => {
 })
 
 describe('WorkflowRunner — bail:false records failures while finishing', () => {
-	it('a phase with a failing + a succeeding task settles both; the workflow completes', async () => {
+	it('settles both failing and succeeding tasks and completes the workflow under graceful bail', async () => {
 		const definition = buildRunnerDefinition(
 			[{ id: 'a', tasks: [buildFunctionTask('t0', 'fail'), buildFunctionTask('t1', 'ok')] }],
 			false,
@@ -723,7 +727,7 @@ describe('WorkflowRunner — bail:false records failures while finishing', () =>
 })
 
 describe('WorkflowRunner — bail:true halts on the first failure', () => {
-	it('the first failure aborts an in-flight sibling and skips the remaining phases', async () => {
+	it('aborts an in-flight sibling and skips remaining phases on the first failure under bail', async () => {
 		const aborted = createRecorder<readonly [string]>()
 
 		const sibling = createAbortSibling(aborted)
@@ -749,7 +753,7 @@ describe('WorkflowRunner — bail:true halts on the first failure', () => {
 		expect(result.workflow.phase('b')?.task('t2')?.status).toBe('skipped')
 	})
 
-	it('a single failing task in a single-task phase fails the workflow and skips later phases', async () => {
+	it('fails the workflow and skips later phases from a single failing task under bail', async () => {
 		const order: string[] = []
 		const definition = buildRunnerDefinition(
 			[
@@ -774,7 +778,7 @@ describe('WorkflowRunner — bail:true halts on the first failure', () => {
 
 describe('WorkflowRunner — forced future phases', () => {
 	it.each(WORKFLOW_TERMINAL_COMMANDS)(
-		'does not execute a future phase forced by %s',
+		'skips executing a future phase forced by %s',
 		async (command) => {
 			const calls: string[] = []
 			const workflow = createWorkflow(
@@ -797,8 +801,7 @@ describe('WorkflowRunner — forced future phases', () => {
 			)
 			const future = workflow.phase('b')
 			if (future === undefined) throw new Error('expected future phase')
-			if (command === 'skip') future.skip()
-			else future.stop()
+			future[command]()
 
 			const result = await createPacedRunner().execute(workflow)
 			expect(calls).toEqual(['first'])
@@ -832,7 +835,7 @@ describe('WorkflowRunner — per-task retries / timeout (Seam A, threaded throug
 		})
 	})
 
-	it('A1 divergent retries: a retried task recovers (3 runs) while a no-retry sibling fails (1 run)', async () => {
+	it('recovers a retried task across 3 runs while a no-retry sibling fails on attempt 1', async () => {
 		const attempts = new Map<string, number>()
 
 		const definition = buildRunnerDefinition(
@@ -865,7 +868,7 @@ describe('WorkflowRunner — per-task retries / timeout (Seam A, threaded throug
 		expect(attempts.get('t1')).toBe(1)
 	})
 
-	it('A2 bail:false waits for a slow sibling and continues to a later phase after timeout failure', async () => {
+	it('waits for a slow sibling and continues to a later phase after timeout failure under graceful bail', async () => {
 		const order = createRecorder<readonly [string]>()
 
 		const definition = buildRunnerDefinition(
@@ -908,7 +911,7 @@ describe('WorkflowRunner — per-task retries / timeout (Seam A, threaded throug
 		expect(failure?.result?.success).toBe(false)
 	})
 
-	it('A4 retries + timeout RECOVERS: attempt 1 exhausts the deadline, attempt 2 completes → the leaf completes (ran 2×) and the recovered value is recorded', async () => {
+	it('recovers when attempt 1 times out and attempt 2 completes with retries and timeout configured', async () => {
 		const attempts = new Map<string, number>()
 
 		const definition = buildRunnerDefinition(
@@ -937,7 +940,7 @@ describe('WorkflowRunner — per-task retries / timeout (Seam A, threaded throug
 		expect(t0?.result?.result).toEqual({ success: true, value: 'recovered t0' })
 	})
 
-	it('A3 omission regression: a task with neither field never retries on failure (today’s behavior)', async () => {
+	it('avoids retrying on failure when neither retries nor timeout is declared', async () => {
 		const attempts = new Map<string, number>()
 
 		const definition = buildRunnerDefinition(
@@ -958,7 +961,7 @@ describe('WorkflowRunner — per-task retries / timeout (Seam A, threaded throug
 })
 
 describe('WorkflowRunner — a per-task timeout is a FAILURE under bail, and the distinguisher preserves skip-on-fail-fast', () => {
-	it('3a bail:true + timeout-only fault: the timed-out task FAILS, the workflow derives failed, and a later phase is skipped (halted)', async () => {
+	it('fails a timed-out task, derives failed workflow, and skips later phases under bail', async () => {
 		const definition = buildRunnerDefinition(
 			[
 				{
@@ -977,7 +980,7 @@ describe('WorkflowRunner — a per-task timeout is a FAILURE under bail, and the
 		expect(result.workflow.phase('b')?.task('t1')?.status).toBe('skipped')
 	})
 
-	it('bail:true records one timeout failure when the handler throws on abort', async () => {
+	it('records one timeout failure under bail when the handler throws on abort', async () => {
 		const events: string[] = []
 		const throwOnAbort = rejectTaskAbort
 		const workflow = createWorkflow(
@@ -1006,7 +1009,7 @@ describe('WorkflowRunner — a per-task timeout is a FAILURE under bail, and the
 		})
 	})
 
-	it('sibling-fail-fast regression: under bail a thrown failure still SKIPS a parked sibling (the timeout distinguisher did NOT turn a fail-fast abort into a failure)', async () => {
+	it('skips a parked sibling under bail on thrown failure rather than recording a timeout', async () => {
 		const aborted = createRecorder<readonly [string]>()
 
 		const sibling = createAbortSibling(aborted)
@@ -1030,7 +1033,7 @@ describe('WorkflowRunner — a per-task timeout is a FAILURE under bail, and the
 })
 
 describe('WorkflowRunner — per-phase bail override (Seam B)', () => {
-	it('B1 a strict (bail:true) phase HALTS subsequent phases even under a graceful (bail:false) workflow', async () => {
+	it('halts subsequent phases from a strict bail phase under a graceful workflow', async () => {
 		const aborted = createRecorder<readonly [string]>()
 
 		const definition = buildRunnerDefinition([
@@ -1058,7 +1061,7 @@ describe('WorkflowRunner — per-phase bail override (Seam B)', () => {
 		expect(result.workflow.phase('b')?.bail).toBe(false)
 	})
 
-	it('B2 a graceful (bail:false) phase does NOT halt even under a strict (bail:true) workflow', async () => {
+	it('continues subsequent phases from a graceful bail phase under a strict workflow', async () => {
 		const definition = buildRunnerDefinition(
 			[
 				{
@@ -1086,7 +1089,7 @@ describe('WorkflowRunner — per-phase bail override (Seam B)', () => {
 		expect(result.workflow.phase('b')?.bail).toBe(true)
 	})
 
-	it('B3 inheritance: a no-bail phase halts under a bail:true workflow and does NOT under bail:false', async () => {
+	it('inherits workflow bail semantics for phases with omitted bail', async () => {
 		const makeDefinition = buildBailDefinition
 		const fail = throwWorkflowFault
 		const ok = readWorkflowTaskId
@@ -1108,7 +1111,7 @@ describe('WorkflowRunner — per-phase bail override (Seam B)', () => {
 })
 
 describe('WorkflowRunner — abort cascade', () => {
-	it('an external signal abort mid-run stops in-flight tasks and settles the run as stopped', async () => {
+	it('stops in-flight tasks and settles the run as stopped on an external signal abort', async () => {
 		const controllerAbort = new AbortController()
 		const started = createRecorder<readonly [string]>()
 		const aborted = createRecorder<readonly [string]>()
@@ -1195,7 +1198,7 @@ describe('WorkflowRunner — budget / timeout fold', () => {
 		expect(writes.count).toBe(0)
 	})
 
-	it('a pre-exhausted budget halts the run (no task runs) and stops the workflow', async () => {
+	it('halts the run and stops the workflow on a pre-exhausted timeout budget', async () => {
 		const ran = createRecorder<readonly [string]>()
 
 		const budget = createTokenBudget({ max: 0 })
@@ -1214,7 +1217,7 @@ describe('WorkflowRunner — budget / timeout fold', () => {
 		expect(result.workflow.phase('a')?.task('t0')?.status).toBe('skipped')
 	})
 
-	it('a timeout firing mid-phase aborts the running task and stops the workflow', async () => {
+	it('aborts the running task and stops the workflow when a timeout fires mid-phase', async () => {
 		const aborted = createRecorder<readonly [string]>()
 		const parked = createParkedTask(aborted)
 		const definition = buildRunnerDefinition([
@@ -1229,8 +1232,9 @@ describe('WorkflowRunner — budget / timeout fold', () => {
 		expect(result.workflow.phase('a')?.task('t0')?.status).toBe('skipped')
 	})
 
-	for (const timeout of INVALID_TIMER_BOUNDS) {
-		it(`a run timeout of ${timeout} rejects SCHEDULE and runs nothing`, async () => {
+	it.for(INVALID_TIMER_BOUNDS)(
+		'rejects SCHEDULE for a run timeout of %s before any task runs',
+		async (timeout) => {
 			const order: string[] = []
 			const definition = buildRunnerDefinition([
 				{ id: 'a', tasks: [buildFunctionTask('t0', 'f')] },
@@ -1243,9 +1247,12 @@ describe('WorkflowRunner — budget / timeout fold', () => {
 				}),
 			).rejects.toMatchObject({ code: 'SCHEDULE', context: { option: 'timeout' } })
 			expect(order).toEqual([])
-		})
+		},
+	)
 
-		it(`a task timeout of ${timeout} rejects SCHEDULE and runs nothing`, async () => {
+	it.for(INVALID_TIMER_BOUNDS)(
+		'rejects SCHEDULE for a task timeout of %s before any task runs',
+		async (timeout) => {
 			const order: string[] = []
 			const definition = buildRunnerDefinition([
 				{ id: 'a', tasks: [{ ...buildFunctionTask('t0', 'f'), timeout }] },
@@ -1254,10 +1261,10 @@ describe('WorkflowRunner — budget / timeout fold', () => {
 				createPacedRunner().execute(definition, { functions: { f: createOrderFunction(order) } }),
 			).rejects.toMatchObject({ code: 'SCHEDULE' })
 			expect(order).toEqual([])
-		})
-	}
+		},
+	)
 
-	it('a run timeout at the host maximum arms and the run completes', async () => {
+	it('arms and completes a run with timeout at the host maximum', async () => {
 		const order: string[] = []
 		const definition = buildRunnerDefinition([{ id: 'a', tasks: [buildFunctionTask('t0', 'f')] }])
 		const result = await createPacedRunner().execute(definition, {
@@ -1268,7 +1275,7 @@ describe('WorkflowRunner — budget / timeout fold', () => {
 		expect(order).toEqual(['t0'])
 	})
 
-	it('a refused run timeout leaves a live workflow unclaimed, so a corrected call runs it', async () => {
+	it('leaves a live workflow unclaimed after a refused run timeout so a valid call succeeds', async () => {
 		const workflow = createWorkflow(
 			buildRunnerDefinition([{ id: 'a', tasks: [{ id: 't0', name: 't0' }] }]),
 		)
@@ -1283,7 +1290,7 @@ describe('WorkflowRunner — budget / timeout fold', () => {
 		expect(result.status).toBe('completed')
 	})
 
-	it('a restored snapshot carrying timeout 0 stays readable and refuses at run, naming the task and the remedy', async () => {
+	it('keeps a snapshot carrying timeout 0 readable on restore and rejects it at run start', async () => {
 		const snapshot = createWorkflow(
 			buildRunnerDefinition([{ id: 'a', tasks: [{ id: 't0', name: 't0' }] }]),
 		).snapshot()
@@ -1305,7 +1312,7 @@ describe('WorkflowRunner — budget / timeout fold', () => {
 		expect(restored.status).toBe('pending')
 	})
 
-	it('a settled task carrying timeout 0 refuses nothing, because it never runs again', async () => {
+	it('permits a settled task carrying timeout 0 since it never runs again', async () => {
 		const workflow = createWorkflow(
 			buildRunnerDefinition([
 				{
@@ -1453,7 +1460,7 @@ describe('WorkflowRunner — construction options', () => {
 })
 
 describe('WorkflowRunner — controller reads earlier results', () => {
-	it('a phase-2 function can read phase-1 task results through controller.results()', async () => {
+	it('reads phase-1 task results in phase-2 via controller.results()', async () => {
 		const seen = createRecorder<readonly [number]>()
 
 		const definition = buildRunnerDefinition([
@@ -1472,7 +1479,7 @@ describe('WorkflowRunner — controller reads earlier results', () => {
 		expect(seen.calls[0]?.[0]).toBe(2)
 	})
 
-	it('a phase-3 task reads an EARLIER phase-1 task’s recorded OUTCOME through controller.results() (P3.2)', async () => {
+	it('reads an earlier phase-1 task outcome in phase-3 via controller.results()', async () => {
 		const sawPhase1Value = createRecorder<readonly [unknown]>()
 		const sawPhase1Status = createRecorder<readonly [string]>()
 
@@ -1653,7 +1660,7 @@ describe('WorkflowRunner — execute(workflow) TRANSITION guard (synchronous)', 
 })
 
 describe('WorkflowRunner — live task append during a running phase (mid-run mutation, resolves real handlers)', () => {
-	it('LIVE TASK APPEND executes real work: the appended task runs, completes, and the phase/result reflect it', async () => {
+	it('runs and completes a task appended mid-run via phase.add', async () => {
 		const gate = Promise.withResolvers<void>()
 		const started = createRecorder<readonly [string]>()
 
@@ -1690,7 +1697,7 @@ describe('WorkflowRunner — live task append during a running phase (mid-run mu
 		expect(result.results.map((r) => r.task.id).sort()).toEqual(['t0', 't1'])
 	})
 
-	it('an appended task naming an unregistered function records a normalized failure', async () => {
+	it('records a normalized failure for an appended task naming an unregistered function', async () => {
 		const gate = Promise.withResolvers<void>()
 
 		const definition = buildRunnerDefinition([{ id: 'a', tasks: [buildFunctionTask('t0', 't0')] }])
@@ -1721,7 +1728,7 @@ describe('WorkflowRunner — live task append during a running phase (mid-run mu
 		})
 	})
 
-	it('GRACEFUL REJECTION: appending to an already-COMPLETED phase fails MUTATION; the run continues to completion unaffected', async () => {
+	it('fails with MUTATION when appending to an already-completed phase without breaking the run', async () => {
 		const gateB = Promise.withResolvers<void>()
 
 		const definition = buildRunnerDefinition([
@@ -1749,7 +1756,7 @@ describe('WorkflowRunner — live task append during a running phase (mid-run mu
 		expect(workflow.phase('b')?.task('t1')?.status).toBe('completed')
 	})
 
-	it('LIVE PHASE APPEND: mid-run workflow.add mints a phase that runs in the same run; add after the workflow settles fails MUTATION', async () => {
+	it('executes a phase added mid-run via workflow.add and refuses add after settlement', async () => {
 		const gateA = Promise.withResolvers<void>()
 
 		const extraRan = createRecorder<readonly [string]>()
@@ -1787,7 +1794,7 @@ describe('WorkflowRunner — live task append during a running phase (mid-run mu
 })
 
 describe('WorkflowRunner — pending-suffix mid-run mutation (add/remove/move/update honored while phase a runs)', () => {
-	it('insertion at index 0 fails MUTATION while phase a runs (before the pending-suffix boundary)', async () => {
+	it('fails with MUTATION when inserting at index 0 while phase a runs', async () => {
 		const gate = Promise.withResolvers<void>()
 
 		const order: string[] = []
@@ -1809,7 +1816,7 @@ describe('WorkflowRunner — pending-suffix mid-run mutation (add/remove/move/up
 		await running
 	})
 
-	it('move of a pending phase mid-run is honored (its new order is observed by execution)', async () => {
+	it('honors a mid-run move of a pending phase in execution order', async () => {
 		const gate = Promise.withResolvers<void>()
 
 		const order: string[] = []
@@ -1832,7 +1839,7 @@ describe('WorkflowRunner — pending-suffix mid-run mutation (add/remove/move/up
 		expect(order).toEqual(['t2', 't1'])
 	})
 
-	it('remove of a pending phase mid-run is honored (the removed phase never runs)', async () => {
+	it('skips executing a pending phase removed mid-run', async () => {
 		const gate = Promise.withResolvers<void>()
 
 		const order: string[] = []
@@ -1856,7 +1863,7 @@ describe('WorkflowRunner — pending-suffix mid-run mutation (add/remove/move/up
 		expect(workflow.phase('c')).toBeUndefined()
 	})
 
-	it('update of a pending phase mid-run is honored (its patched fields apply)', async () => {
+	it('applies patched fields from a mid-run pending phase update during execution', async () => {
 		const gate = Promise.withResolvers<void>()
 
 		const order: string[] = []
@@ -1881,7 +1888,7 @@ describe('WorkflowRunner — pending-suffix mid-run mutation (add/remove/move/up
 })
 
 describe('WorkflowRunner — workflow-level pause/resume gates the run', () => {
-	it('pausing after task1 completes parks task2 (concurrency 1); resume lets it proceed, nothing skipped or duplicated', async () => {
+	it('parks queued tasks on pause after task1 completes and resumes without skip or duplication', async () => {
 		const started = createRecorder<readonly [string]>()
 
 		const definition = buildRunnerDefinition([
@@ -1919,7 +1926,7 @@ describe('WorkflowRunner — workflow-level pause/resume gates the run', () => {
 		expect(workflow.phase('a')?.task('t1')?.status).toBe('completed')
 	})
 
-	it('pausing during the last task of phase a holds phase b at the boundary until resume', async () => {
+	it('holds phase b at the phase boundary when paused during phase a until resume', async () => {
 		const started = createRecorder<readonly [string]>()
 
 		const definition = buildRunnerDefinition([
@@ -1954,7 +1961,7 @@ describe('WorkflowRunner — workflow-level pause/resume gates the run', () => {
 })
 
 describe('WorkflowRunner — phase-scoped pause/resume gates only that phase', () => {
-	it("phase.pause() parks only that phase's next dispatch; the workflow itself stays unpaused", async () => {
+	it('parks only that phase on phase.pause while leaving the workflow unpaused', async () => {
 		const started = createRecorder<readonly [string]>()
 
 		const definition = buildRunnerDefinition([
@@ -1989,7 +1996,7 @@ describe('WorkflowRunner — phase-scoped pause/resume gates only that phase', (
 })
 
 describe('WorkflowRunner — append while paused', () => {
-	it('phase.add succeeds on a running, paused phase; the appended task parks until resume, then runs', async () => {
+	it('parks a task appended via phase.add on a paused running phase until resume', async () => {
 		const started = createRecorder<readonly [string]>()
 		const gate = Promise.withResolvers<void>()
 
@@ -2028,7 +2035,7 @@ describe('WorkflowRunner — append while paused', () => {
 })
 
 describe('WorkflowRunner — graceful stop mid-run', () => {
-	it('workflow.stop(): in-flight task1 finishes, queued task2 is skipped, status stopped, execute resolves', async () => {
+	it('lets in-flight task1 finish, skips queued task2, and resolves stopped on workflow.stop', async () => {
 		const gate = Promise.withResolvers<void>()
 
 		const definition = buildRunnerDefinition([
@@ -2057,7 +2064,7 @@ describe('WorkflowRunner — graceful stop mid-run', () => {
 		expect(workflow.phase('a')?.task('t1')?.status).toBe('skipped')
 	})
 
-	it('workflow stop releases a task parked behind a paused phase before dispatch', async () => {
+	it('releases a task parked behind a paused phase before dispatch on workflow.stop', async () => {
 		const started = createRecorder<readonly [string]>()
 
 		const workflow = createWorkflow(
@@ -2081,7 +2088,7 @@ describe('WorkflowRunner — graceful stop mid-run', () => {
 		expect(workflow.phase('a')?.task('t0')?.status).toBe('skipped')
 	})
 
-	it('workflow stop releases a task parked behind its own gate before dispatch', async () => {
+	it('releases a task parked behind its own gate before dispatch on workflow.stop', async () => {
 		const started = createRecorder<readonly [string]>()
 
 		const workflow = createWorkflow(
@@ -2105,7 +2112,7 @@ describe('WorkflowRunner — graceful stop mid-run', () => {
 		expect(workflow.phase('a')?.task('t0')?.status).toBe('skipped')
 	})
 
-	it('phase stop releases a task parked behind its own gate before dispatch', async () => {
+	it('releases a task parked behind its own gate before dispatch on phase.stop', async () => {
 		const started = createRecorder<readonly [string]>()
 
 		const workflow = createWorkflow(
@@ -2159,7 +2166,7 @@ describe('WorkflowRunner — graceful stop mid-run', () => {
 })
 
 describe('WorkflowRunner — hard destroy mid-run', () => {
-	it('workflow.destroy(): the in-flight task is aborted promptly, all nodes settle terminal, destroyed is idempotent', async () => {
+	it('aborts the in-flight task, settles nodes terminal, and stays idempotent on workflow.destroy', async () => {
 		const aborted = createRecorder<readonly [string]>()
 		const parked = createParkedTask(aborted)
 		const definition = buildRunnerDefinition([
@@ -2180,7 +2187,7 @@ describe('WorkflowRunner — hard destroy mid-run', () => {
 })
 
 describe('WorkflowRunner — a run-level timeout still settles a paused run', () => {
-	it('TIMEOUT WHILE PAUSED: a paused, un-resumed run settles through the timeout raced against the paused gate', async () => {
+	it('settles a paused un-resumed run when run timeout fires against the paused gate', async () => {
 		const started = createRecorder<readonly [string]>()
 
 		const definition = buildRunnerDefinition([{ id: 'a', tasks: [buildFunctionTask('t0', 'fn')] }])
@@ -2201,7 +2208,7 @@ describe('WorkflowRunner — a run-level timeout still settles a paused run', ()
 })
 
 describe('WorkflowRunner — stop / destroy settle a paused run promptly without resume', () => {
-	it('workflow.stop() settles a paused run promptly', async () => {
+	it('settles a paused run promptly on workflow.stop', async () => {
 		const started = createRecorder<readonly [string]>()
 
 		const definition = buildRunnerDefinition([{ id: 'a', tasks: [buildFunctionTask('t0', 'fn')] }])
@@ -2223,7 +2230,7 @@ describe('WorkflowRunner — stop / destroy settle a paused run promptly without
 		expect(started.count).toBe(0)
 	})
 
-	it('workflow.destroy() settles a paused run promptly', async () => {
+	it('settles a paused run promptly on workflow.destroy', async () => {
 		const started = createRecorder<readonly [string]>()
 
 		const definition = buildRunnerDefinition([{ id: 'a', tasks: [buildFunctionTask('t0', 'fn')] }])
@@ -2247,7 +2254,7 @@ describe('WorkflowRunner — stop / destroy settle a paused run promptly without
 })
 
 describe('WorkflowRunner — live config: a pending phase patched mid-run governs its own execution', () => {
-	it("patching a pending phase's concurrency (1 → 2) mid-run lets both its tasks start before either resolves", async () => {
+	it('allows concurrent dispatch of both tasks after patching phase concurrency mid-run', async () => {
 		const gateA = Promise.withResolvers<void>()
 
 		const started = createRecorder<readonly [string]>()
@@ -2291,7 +2298,7 @@ describe('WorkflowRunner — live config: a pending phase patched mid-run govern
 		expect(workflow.phase('b')?.concurrency).toBe(2)
 	})
 
-	it("patching a pending phase's bail mid-run flips its failure semantics (fail-fast → graceful)", async () => {
+	it('switches failure semantics mid-run after patching a pending phase bail setting', async () => {
 		const gateA = Promise.withResolvers<void>()
 
 		const gateB = Promise.withResolvers<void>()
@@ -2335,7 +2342,7 @@ describe('WorkflowRunner — live config: a pending phase patched mid-run govern
 })
 
 describe('WorkflowRunner — event-order sample: cause-before-effect cascades and add-before-start', () => {
-	it("task events precede their phase cascade, which precedes the workflow cascade; a live add fires before the appended task's own start", async () => {
+	it('orders task events before phase cascade before workflow cascade and add before task start', async () => {
 		const order: string[] = []
 		const gate = Promise.withResolvers<void>()
 
@@ -2379,7 +2386,7 @@ describe('WorkflowRunner — event-order sample: cause-before-effect cascades an
 })
 
 describe('WorkflowRunner — activity ownership across attempts', () => {
-	it('does not claim an attempt superseded by a reentrant start listener', async () => {
+	it('skips claiming an attempt superseded by a reentrant start listener', async () => {
 		const calls = new WorkflowObservation(0)
 		const definition = buildRunnerDefinition([
 			{ id: 'a', tasks: [buildReliableTask('t0', 'record', { retries: 1 })] },
@@ -2657,7 +2664,7 @@ describe('WorkflowRunner — task stop and cooperative task gates', () => {
 		timeoutGate.resolve()
 	})
 
-	it('a paused task occupies its acquired concurrency slot until resume', async () => {
+	it('occupies an acquired concurrency slot while paused until resume', async () => {
 		const started = createRecorder<readonly [string]>()
 
 		const definition = buildRunnerDefinition([
@@ -2688,7 +2695,7 @@ describe('WorkflowRunner — task stop and cooperative task gates', () => {
 		expect(started.calls.map((call) => call[0])).toEqual(['t0', 't1'])
 	})
 
-	it('paused attempts exhaust retries without dispatch and an old gate cannot dispatch after resume', async () => {
+	it('exhausts retries on paused attempts without dispatch and blocks stale resume gates', async () => {
 		const started = createRecorder<readonly [string]>()
 
 		const definition = buildRunnerDefinition([

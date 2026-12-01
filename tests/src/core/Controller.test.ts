@@ -13,7 +13,7 @@ describe('Controller', () => {
 		expect(controller.aborted).toBe(false)
 	})
 
-	it('abort(reason) fires the signal with the reason and flips aborted', () => {
+	it('fires the signal with the reason and flips aborted when aborted', () => {
 		const { controller } = buildController<string, number>('payload')
 		const reason = new Error('cancelled')
 		controller.abort(reason)
@@ -22,13 +22,13 @@ describe('Controller', () => {
 		expect(controller.signal.reason).toBe(reason)
 	})
 
-	it('wait() resolves immediately when the signal is already aborted', async () => {
+	it('resolves wait immediately when the signal is already aborted', async () => {
 		const { controller } = buildController<string, number>('payload')
 		controller.abort()
 		await expect(controller.wait()).resolves.toBeUndefined()
 	})
 
-	it('wait() promise-parks — stays pending across delays until abort, never timer-polled', async () => {
+	it('parks wait across delays until abort without timer polling', async () => {
 		const { controller } = buildController<string, number>('payload')
 		const settled = createRecorder<readonly []>()
 		const waiting = controller.wait().then(() => settled.handler())
@@ -47,7 +47,7 @@ describe('Controller', () => {
 		expect(settled.count).toBe(1)
 	})
 
-	it('wait() resolves the moment a gated abort fires (driven by a gate)', async () => {
+	it('resolves wait the moment a gated abort fires', async () => {
 		const { controller } = buildController<string, number>('payload')
 		const gate = Promise.withResolvers<void>()
 		const settled = createRecorder<readonly []>()
@@ -63,7 +63,7 @@ describe('Controller', () => {
 		expect(settled.count).toBe(1)
 	})
 
-	it('spawn delegates to the injected callback and returns its promise', async () => {
+	it('delegates spawn to the injected callback and returns its promise', async () => {
 		const calls = createRecorder<readonly [number]>()
 		const { controller } = buildController<number, number>(7, (input) => {
 			calls.handler(input)
@@ -74,7 +74,7 @@ describe('Controller', () => {
 		expect(calls.calls).toEqual([[21]])
 	})
 
-	it('wait() parks on the exposed signal — resolves when a PARENT fires, not only the own abort', async () => {
+	it('parks wait on the exposed signal and resolves when a parent fires', async () => {
 		// Faithful to the Runner's real wiring: the Controller's `signal` is the queue
 		// attempt's signal, which ANY-combines the unit's own `Abort` with parent signals
 		// (the runner-level abort, the per-attempt timeout). `wait()` must park on THAT
@@ -106,7 +106,7 @@ describe('Controller', () => {
 		expect(controller.aborted).toBe(false)
 	})
 
-	it('multiple concurrent wait() calls on one controller all resolve on a single abort', async () => {
+	it('resolves multiple concurrent waits on a single abort', async () => {
 		// Defensive: a handler (or composed helpers) may park more than once on the same
 		// controller. Each `wait()` registers its own one-shot listener; one abort must
 		// release every outstanding wait — none left dangling.

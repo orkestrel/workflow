@@ -12,27 +12,30 @@ import { buildWorkflowContractCases } from '../../setup.js'
 import { createRestoredWorkflow, createWorkflow, isOwnedWorkflowSnapshot } from '@src/core'
 
 describe('workflow contract standing check', () => {
-	it.each(buildWorkflowContractCases())('$name: authored admissions and refusals', (row) => {
-		for (const value of row.positives) expect(row.wire.is(value)).toBe(true)
-		for (const value of [
-			...row.negatives,
-			{ undeclared: true },
-			null,
-			undefined,
-			[],
-			new Date(0),
-		]) {
-			expect(row.wire.is(value)).toBe(false)
-		}
-	})
+	it.each(buildWorkflowContractCases())(
+		'validates authored admissions and refusals for $name',
+		(row) => {
+			for (const value of row.positives) expect(row.wire.is(value)).toBe(true)
+			for (const value of [
+				...row.negatives,
+				{ undeclared: true },
+				null,
+				undefined,
+				[],
+				new Date(0),
+			]) {
+				expect(row.wire.is(value)).toBe(false)
+			}
+		},
+	)
 
-	it('a task definition requires its identity', () => {
+	it('requires task identity in task definitions', () => {
 		const row = buildWorkflowContractCases().find((entry) => entry.name === 'task')
 		if (row === undefined) throw new Error('missing task contract row')
 		expect(row.wire.is({ name: 'T' })).toBe(false)
 	})
 
-	it('an owned snapshot survives restoration', () => {
+	it('preserves owned snapshot across restoration', () => {
 		const workflow = createWorkflow({
 			id: 'w',
 			name: 'W',
@@ -50,7 +53,7 @@ describe('workflow contract standing check', () => {
 // The compiled contracts each door reads, compared to authored values rather than to their shapes.
 
 describe('the compiled workflow contracts', () => {
-	it('workflowContract accepts a definition and reports an undeclared key', () => {
+	it('accepts a definition and reports an undeclared key in workflowContract', () => {
 		expect(workflowContract.is({ id: 'release', name: 'Release', phases: [] })).toBe(true)
 		expect(
 			workflowContract.audit({ id: 'release', name: 'Release', phases: [], bails: true }),
@@ -62,7 +65,7 @@ describe('the compiled workflow contracts', () => {
 		expect(Object.isFrozen(workflowContract.schema)).toBe(true)
 	})
 
-	it('phaseContract bounds concurrency at the positive safe integers', () => {
+	it('bounds concurrency at positive safe integers in phaseContract', () => {
 		const phase = { id: 'build', name: 'Build', tasks: [] }
 
 		expect(phaseContract.is({ ...phase, concurrency: 1 })).toBe(true)
@@ -71,7 +74,7 @@ describe('the compiled workflow contracts', () => {
 		expect(phaseContract.is({ ...phase, concurrency: Number.MAX_SAFE_INTEGER + 1 })).toBe(false)
 	})
 
-	it('taskDefinitionContract bounds timeout from 1 through MAX_TIMER_MS', () => {
+	it('bounds timeout from 1 through MAX_TIMER_MS in taskDefinitionContract', () => {
 		const task = { id: 'compile', name: 'Compile' }
 
 		expect(taskDefinitionContract.is({ ...task, timeout: 1 })).toBe(true)
@@ -80,13 +83,13 @@ describe('the compiled workflow contracts', () => {
 		expect(taskDefinitionContract.is({ ...task, timeout: MAX_TIMER_MS + 1 })).toBe(false)
 	})
 
-	it('taskUpdateContract refuses an empty name and an undeclared key', () => {
+	it('refuses an empty name and an undeclared key in taskUpdateContract', () => {
 		expect(taskUpdateContract.is({ name: 'Compile again' })).toBe(true)
 		expect(taskUpdateContract.is({ name: '' })).toBe(false)
 		expect(taskUpdateContract.is({ timeout: 5 })).toBe(false)
 	})
 
-	it('phaseUpdateContract bounds concurrency as the definition does', () => {
+	it('bounds concurrency in phaseUpdateContract as in the definition', () => {
 		expect(phaseUpdateContract.is({ concurrency: 4 })).toBe(true)
 		expect(phaseUpdateContract.is({ concurrency: 0 })).toBe(false)
 		expect(phaseUpdateContract.is({ tasks: [] })).toBe(false)

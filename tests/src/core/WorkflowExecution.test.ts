@@ -4,17 +4,15 @@ import { describe, expect, it } from 'vitest'
 import { INVALID_TIMER_BOUNDS } from '../../setup.js'
 
 describe('WorkflowExecution', () => {
-	for (const timeout of INVALID_TIMER_BOUNDS) {
-		it(`refuses a timeout of ${timeout} instead of running with no bound`, () => {
-			const workflow = createWorkflow({ id: 'run', name: 'Run', phases: [] })
-			const execution = new WorkflowExecution()
-			const error = captureError(() =>
-				execution.start(workflow, new RunHolder(), undefined, timeout, undefined, undefined),
-			)
+	it.for(INVALID_TIMER_BOUNDS)('refuses timeout %s instead of running with no bound', (timeout) => {
+		const workflow = createWorkflow({ id: 'run', name: 'Run', phases: [] })
+		const execution = new WorkflowExecution()
+		const error = captureError(() =>
+			execution.start(workflow, new RunHolder(), undefined, timeout, undefined, undefined),
+		)
 
-			expect(isWorkflowError(error) && error.code).toBe('SCHEDULE')
-		})
-	}
+		expect(isWorkflowError(error) && error.code).toBe('SCHEDULE')
+	})
 
 	it('runs with no deadline only when the timeout is undefined', () => {
 		const workflow = createWorkflow({ id: 'run', name: 'Run', phases: [] })
