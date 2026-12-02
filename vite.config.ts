@@ -1,5 +1,6 @@
 import type { PluginOption, UserConfig } from 'vite'
 import { mergeConfig } from 'vite'
+import { createProgressPlugin } from '@orkestrel/test/server'
 import { playwright } from '@vitest/browser-playwright'
 import { defaultExclude, defineConfig } from 'vitest/config'
 import manifest from './package.json' with { type: 'json' }
@@ -460,6 +461,7 @@ export function benchBrowser(override?: UserConfig): UserConfig {
 }
 
 export default defineConfig({
+	plugins: [createProgressPlugin()],
 	resolve,
 	test: {
 		// Vitest 5.0.5 hands cached code to the module runner as bytes, which breaks stack mapping.
