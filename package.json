@@ -96,28 +96,28 @@
 		"@orkestrel/abort": "^0.0.22",
 		"@orkestrel/budget": "^0.0.23",
 		"@orkestrel/contract": "^0.0.29",
-		"@orkestrel/database": "^0.0.31",
+		"@orkestrel/database": "^0.0.32",
 		"@orkestrel/emitter": "^0.0.21",
-		"@orkestrel/queue": "^0.0.28",
+		"@orkestrel/queue": "^0.0.29",
 		"@orkestrel/timeout": "^0.0.22"
 	},
 	"devDependencies": {
 		"@microsoft/api-extractor": "^7.60.2",
-		"@orkestrel/browser": "^0.0.38",
-		"@orkestrel/guide": "^0.0.37",
-		"@orkestrel/probe": "^0.0.34",
-		"@orkestrel/scaffold": "^0.0.155",
-		"@orkestrel/test": "^0.0.55",
+		"@orkestrel/browser": "^0.0.40",
+		"@orkestrel/guide": "^0.0.38",
+		"@orkestrel/probe": "^0.0.36",
+		"@orkestrel/scaffold": "^0.0.159",
+		"@orkestrel/test": "^0.0.57",
 		"@types/node": "^24.19.4",
 		"@vitest/browser-playwright": "^5.1.2",
-		"oxfmt": "^0.81.0",
-		"oxlint": "^1.96.0",
+		"oxfmt": "^0.82.0",
+		"oxlint": "1.96.0",
 		"playwright": "^1.65.2",
 		"typescript": "^7.0.2",
 		"vite": "^8.4.1",
 		"vitest": "^5.1.2"
 	},
 	"engines": {
-		"node": "^22.18.0 || >=24.4.0"
+		"node": ">=22.18.0"
 	}
 }
