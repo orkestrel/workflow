@@ -6,7 +6,7 @@ import { cloneWorkflowSnapshot } from '../cloners.js'
  * Implements a {@link WorkflowStoreInterface} backed by one table of the `databases` layer — a
  * workflow's durable run state is a row, so persistence reduces to keyed point-access
  * (`get` / `set` / `delete`) over a `TableInterface`, the driver-pluggable twin of the
- * plain-`Map` {@link import('./MemoryWorkflowStore.js').MemoryWorkflowStore}.
+ * plain-`Map` {@link import('./InMemoryWorkflowStore.js').InMemoryWorkflowStore}.
  *
  * @remarks
  * The store is driver-agnostic: it holds a single {@link TableInterface} whose backend
@@ -14,7 +14,7 @@ import { cloneWorkflowSnapshot } from '../cloners.js'
  * JSON / SQLite / IndexedDB backend swaps in without touching the runner or the entity tree
  * — the same seam as `@orkestrel/queue`'s `DatabaseQueueStore`.
  * The driver defaults to memory ({@link import('../factories.js').createDatabaseWorkflowStore}
- * passes `createMemoryDriver()`), so it also works in memory out of the box; you opt into the
+ * passes `createInMemoryDriver()`), so it also works in memory out of the box; you opt into the
  * durable plumbing by passing a JSON / SQLite / IndexedDB driver.
  *
  * The {@link WorkflowSnapshot} is stored as one opaque JSON column — the table is a row of
@@ -43,10 +43,10 @@ import { cloneWorkflowSnapshot } from '../cloners.js'
  *
  * @example
  * ```ts
- * import { createMemoryDriver } from '@orkestrel/database'
+ * import { createInMemoryDriver } from '@orkestrel/database'
  * import { createDatabaseWorkflowStore, createWorkflow, createRestoredWorkflow } from '@orkestrel/workflow'
  *
- * const store = createDatabaseWorkflowStore(createMemoryDriver()) // a durable driver swaps in here
+ * const store = createDatabaseWorkflowStore(createInMemoryDriver()) // a durable driver swaps in here
  * const workflow = createWorkflow(definition)
  * await store.set(workflow.snapshot())            // persist the run state (one JSON column)
  * const snapshot = await store.get(definition.id)

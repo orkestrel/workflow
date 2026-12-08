@@ -543,7 +543,7 @@ export interface WorkflowSnapshot {
  * The store persists the W-a {@link WorkflowSnapshot} — the complete, self-contained,
  * pure-JSON run state — so a JSON / SQLite / IndexedDB backend swaps in without touching the
  * runner or the entity tree: the in-memory default
- * {@link import('./stores/MemoryWorkflowStore.js').MemoryWorkflowStore} and its driver-pluggable
+ * {@link import('./stores/InMemoryWorkflowStore.js').InMemoryWorkflowStore} and its driver-pluggable
  * twin {@link import('./stores/DatabaseWorkflowStore.js').DatabaseWorkflowStore} (the snapshot as
  * one opaque JSON column) share this one interface. Restore is not a store concern — a caller reads
  * a snapshot back and rebuilds the live tree with the shipped {@link import('./factories.js').createRestoredWorkflow}.

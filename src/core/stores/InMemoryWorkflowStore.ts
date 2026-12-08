@@ -4,7 +4,7 @@ import { cloneWorkflowSnapshot } from '../cloners.js'
 /**
  * Implements the in-memory {@link WorkflowStoreInterface} — a process-lifetime `Map` of
  * {@link WorkflowSnapshot}s keyed by workflow id, the default store
- * {@link import('../factories.js').createMemoryWorkflowStore} builds. It expires nothing: a
+ * {@link import('../factories.js').createInMemoryWorkflowStore} builds. It expires nothing: a
  * persisted snapshot lives until an explicit `delete`.
  *
  * @remarks
@@ -13,7 +13,7 @@ import { cloneWorkflowSnapshot } from '../cloners.js'
  * SQLite / IndexedDB) swaps in through the same interface without touching the runner or the
  * entity tree — its driver-pluggable twin is
  * {@link import('./DatabaseWorkflowStore.js').DatabaseWorkflowStore} (the snapshot as one opaque
- * JSON column), exactly as `@orkestrel/queue`'s `MemoryQueueStore`
+ * JSON column), exactly as `@orkestrel/queue`'s `InMemoryQueueStore`
  * twins `DatabaseQueueStore`.
  *
  * - **`get` resolves the persisted snapshot for an id**, or `undefined` if none is stored.
@@ -26,9 +26,9 @@ import { cloneWorkflowSnapshot } from '../cloners.js'
  *
  * @example
  * ```ts
- * import { createMemoryWorkflowStore, createWorkflow, createRestoredWorkflow } from '@orkestrel/workflow'
+ * import { createInMemoryWorkflowStore, createWorkflow, createRestoredWorkflow } from '@orkestrel/workflow'
  *
- * const store = createMemoryWorkflowStore()
+ * const store = createInMemoryWorkflowStore()
  * const workflow = createWorkflow(definition)
  * await store.set(workflow.snapshot())      // persist the run state
  * const snapshot = await store.get(definition.id)
@@ -36,7 +36,7 @@ import { cloneWorkflowSnapshot } from '../cloners.js'
  * await store.delete(definition.id)          // drop it
  * ```
  */
-export class MemoryWorkflowStore implements WorkflowStoreInterface {
+export class InMemoryWorkflowStore implements WorkflowStoreInterface {
 	readonly #snapshots = new Map<string, WorkflowSnapshot>()
 
 	get(id: string): Promise<WorkflowSnapshot | undefined> {

@@ -20,10 +20,10 @@ import { PERSISTED_NODE_EVENTS, PERSISTED_TASK_EVENTS } from './constants.js'
  *
  * @example
  * ```ts
- * import { WorkflowPersistence, createMemoryWorkflowStore, createWorkflow } from '@orkestrel/workflow'
+ * import { WorkflowPersistence, createInMemoryWorkflowStore, createWorkflow } from '@orkestrel/workflow'
  *
  * const workflow = createWorkflow({ id: 'durable', name: 'Durable', phases: [] })
- * const persistence = new WorkflowPersistence(workflow, createMemoryWorkflowStore())
+ * const persistence = new WorkflowPersistence(workflow, createInMemoryWorkflowStore())
  * await persistence.checkpoint('initial')
  * const durable = await persistence.finalize()
  * persistence.detach() // idempotent after finalize

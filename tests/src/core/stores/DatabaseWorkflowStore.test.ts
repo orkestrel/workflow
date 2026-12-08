@@ -1,7 +1,7 @@
 import type { TableInterface } from '@orkestrel/database'
 import type { WorkflowSnapshotRow } from '@src/core'
 import { rawShape, stringShape } from '@orkestrel/contract'
-import { createDatabase, createMemoryDriver } from '@orkestrel/database'
+import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
 import {
 	createDatabaseWorkflowStore,
 	createWorkflow,
@@ -33,9 +33,9 @@ import {
 // setting with a current reason); the synchronous store tests keep the fast default.
 
 // src/core/workflows/stores/DatabaseWorkflowStore.ts — the durable, driver-pluggable twin of the
-// plain-Map MemoryWorkflowStore behind the WorkflowStoreInterface seam (get / set / delete, async,
+// plain-Map InMemoryWorkflowStore behind the WorkflowStoreInterface seam (get / set / delete, async,
 // keyed by a snapshot's own id). It persists the W-a WorkflowSnapshot as ONE OPAQUE JSON column
-// over a `databases` table (driver default = createMemoryDriver), narrowing the column back to a
+// over a `databases` table (driver default = createInMemoryDriver), narrowing the column back to a
 // WorkflowSnapshot on `get` (the boundary narrow). Exercised over a REAL memory driver, with
 // REAL WorkflowSnapshot values (NO mocks) — a real WorkflowDefinition, a real all-pending
 // snapshot AND a real SETTLED snapshot driven through createWorkflowRunner().execute (so recorded
@@ -55,7 +55,7 @@ describe('DatabaseWorkflowStore — set → get round-trip (one opaque JSON colu
 		'persists and restores identical snapshot for %s',
 		{ timeout: ROUND_TRIP_TIMEOUT_MS },
 		async ([, make]) => {
-			const store = createDatabaseWorkflowStore(createMemoryDriver())
+			const store = createDatabaseWorkflowStore(createInMemoryDriver())
 			const snapshot = await make()
 
 			await store.set(snapshot)
@@ -95,7 +95,7 @@ describe('DatabaseWorkflowStore — mid-manual-drive + paused round-trips (pause
 	it(
 		'round-trips node statuses and phase concurrency for a snapshot taken mid-run',
 		async () => {
-			const store = createDatabaseWorkflowStore(createMemoryDriver())
+			const store = createDatabaseWorkflowStore(createInMemoryDriver())
 			const workflow = createWorkflow(buildReleaseDefinition())
 			workflow.phase('build')?.task('compile')?.start()
 			workflow.phase('build')?.task('compile')?.complete('built')
@@ -120,7 +120,7 @@ describe('DatabaseWorkflowStore — mid-manual-drive + paused round-trips (pause
 	it(
 		'round-trips a paused workflow snapshot while excluding paused and destroyed flags',
 		async () => {
-			const store = createDatabaseWorkflowStore(createMemoryDriver())
+			const store = createDatabaseWorkflowStore(createInMemoryDriver())
 			const definition = buildWorkflowDefinition({
 				phases: [
 					{
@@ -160,7 +160,7 @@ describe('DatabaseWorkflowStore — the declarative task trio (behavior/retries/
 	it(
 		'persists + restores behavior/retries/timeout through the opaque JSON column',
 		async () => {
-			const store = createDatabaseWorkflowStore(createMemoryDriver())
+			const store = createDatabaseWorkflowStore(createInMemoryDriver())
 			const definition = buildWorkflowDefinition({
 				phases: [
 					{
@@ -192,7 +192,7 @@ describe('DatabaseWorkflowStore — upsert (set replaces under the same id)', ()
 		async () => {
 			// `set` keys off the snapshot's OWN id (no separate id param), so re-setting the same id
 			// REPLACES the row — proving insert-or-replace semantics, not an append (one row, most recent wins).
-			const store = createDatabaseWorkflowStore(createMemoryDriver())
+			const store = createDatabaseWorkflowStore(createInMemoryDriver())
 			const pending = createWorkflow(buildReleaseDefinition()).snapshot()
 			const settled = await settleSnapshot(buildReleaseDefinition())
 			expect(settled.id).toBe(pending.id) // same workflow id
@@ -208,7 +208,7 @@ describe('DatabaseWorkflowStore — upsert (set replaces under the same id)', ()
 describe('DatabaseWorkflowStore — delete & absent', () => {
 	it('rejects a valid snapshot stored under a different row key with exact RESTORE evidence', async () => {
 		const database = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { snapshots: { id: stringShape(), snapshot: rawShape({}) } },
 		})
 		const table: TableInterface<WorkflowSnapshotRow> = database.table('snapshots')
@@ -228,7 +228,7 @@ describe('DatabaseWorkflowStore — delete & absent', () => {
 
 	it('rejects a present corrupt row with the normalized RESTORE error', async () => {
 		const database = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { snapshots: { id: stringShape(), snapshot: rawShape({}) } },
 		})
 		const table: TableInterface<WorkflowSnapshotRow> = database.table('snapshots')
@@ -239,7 +239,7 @@ describe('DatabaseWorkflowStore — delete & absent', () => {
 	})
 
 	it('deletes a stored snapshot so subsequent get returns undefined', async () => {
-		const store = createDatabaseWorkflowStore(createMemoryDriver())
+		const store = createDatabaseWorkflowStore(createInMemoryDriver())
 		const snapshot = createWorkflow(buildReleaseDefinition()).snapshot()
 
 		await store.set(snapshot)
@@ -250,12 +250,12 @@ describe('DatabaseWorkflowStore — delete & absent', () => {
 	})
 
 	it('ignores delete for an absent id without throwing', async () => {
-		const store = createDatabaseWorkflowStore(createMemoryDriver())
+		const store = createDatabaseWorkflowStore(createInMemoryDriver())
 		await expect(store.delete('never-stored')).resolves.toBeUndefined()
 	})
 
 	it('returns undefined when getting an absent id', async () => {
-		const store = createDatabaseWorkflowStore(createMemoryDriver())
+		const store = createDatabaseWorkflowStore(createInMemoryDriver())
 		expect(await store.get('never-stored')).toBeUndefined()
 	})
 })
@@ -268,7 +268,7 @@ describe('DatabaseWorkflowStore — driver-swap smoke (the memory driver default
 	it(
 		'persists and restores settled snapshots over the default memory driver',
 		async () => {
-			const store = createDatabaseWorkflowStore() // driver defaults to createMemoryDriver()
+			const store = createDatabaseWorkflowStore() // driver defaults to createInMemoryDriver()
 			const snapshot = await settleSnapshot(buildReleaseDefinition())
 
 			await store.set(snapshot)
@@ -288,7 +288,7 @@ describe('DatabaseWorkflowStore — driver-swap smoke (the memory driver default
 		'isolates distinct workflow ids without cross-contamination',
 		async () => {
 			// A real durable store holds many run-states; distinct ids must not clobber each other.
-			const store = createDatabaseWorkflowStore(createMemoryDriver())
+			const store = createDatabaseWorkflowStore(createInMemoryDriver())
 			const alpha = createWorkflow(buildReleaseDefinition('alpha')).snapshot()
 			const beta = await settleSnapshot(buildReleaseDefinition('beta'))
 

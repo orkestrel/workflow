@@ -43,7 +43,7 @@ import type {
 import type { TaskEvent } from '../../setup.js'
 import { createTokenBudget } from '@orkestrel/budget'
 import {
-	createMemoryWorkflowStore,
+	createInMemoryWorkflowStore,
 	createRestoredWorkflow,
 	createScheduler,
 	createWorkflow,
@@ -122,7 +122,7 @@ describe('WorkflowRunner — phases sequential, tasks concurrent', () => {
 		const storeReads = new WorkflowObservation(0)
 		const abort = new AbortController()
 		const budget = createTokenBudget({ max: 10, scope: 'total' })
-		const store = createMemoryWorkflowStore()
+		const store = createInMemoryWorkflowStore()
 		const options: WorkflowRunOptions = {}
 		const prototype = {}
 		Object.defineProperty(prototype, 'signal', {

@@ -1,4 +1,4 @@
-import { createMemoryDriver } from '@orkestrel/database'
+import { createInMemoryDriver } from '@orkestrel/database'
 import type { BudgetInterface, TokenUsage } from '@orkestrel/budget'
 import type { ContractInterface, JSONRecord } from '@orkestrel/contract'
 import type { RecorderInterface } from '@orkestrel/test'
@@ -39,7 +39,7 @@ import { createRecorder, filterMatrixDistinct, requireValue, waitForAbort } from
 import {
 	Collection,
 	createRunner,
-	createMemoryWorkflowStore,
+	createInMemoryWorkflowStore,
 	createDatabaseWorkflowStore,
 	createScheduler,
 	createWorkflow,
@@ -1830,8 +1830,8 @@ export const WORKFLOW_RESTORE_FUNCTIONS = { f: () => null }
 
 /** Supplies real memory and database storage implementations. */
 export const WORKFLOW_STORE_CASES: readonly WorkflowStoreCase[] = [
-	['MemoryWorkflowStore', () => createMemoryWorkflowStore()],
-	['DatabaseWorkflowStore', () => createDatabaseWorkflowStore(createMemoryDriver())],
+	['InMemoryWorkflowStore', () => createInMemoryWorkflowStore()],
+	['DatabaseWorkflowStore', () => createDatabaseWorkflowStore(createInMemoryDriver())],
 ]
 
 /** Describes a pending or settled snapshot fixture. */
@@ -1843,7 +1843,7 @@ export type WorkflowLifecycleCase = readonly [readonly LifecycleStatus[], Lifecy
 /** Describes a real storage implementation factory. */
 export type WorkflowStoreCase = readonly [
 	string,
-	() => ReturnType<typeof createMemoryWorkflowStore>,
+	() => ReturnType<typeof createInMemoryWorkflowStore>,
 ]
 
 /** Describes an activity timestamp accessor fixture. */
@@ -2377,7 +2377,7 @@ export async function evaluateWorkflowRunnerCase(
 	const store =
 		spec.checkpoint === 'failed'
 			? buildWorkflowStore({ set: () => Promise.reject(new Error('disk full')) })
-			: createMemoryWorkflowStore()
+			: createInMemoryWorkflowStore()
 	const timeout = spec.bound === 'invalid' ? 0 : spec.cancel === 'timeout' ? 15 : undefined
 
 	try {

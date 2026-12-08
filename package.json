@@ -1,6 +1,6 @@
 {
 	"name": "@orkestrel/workflow",
-	"version": "0.0.35",
+	"version": "0.0.36",
 	"description": "A typed workflow engine for the @orkestrel line — a serializable Workflow → Phase → Task tree run by a composed runner on a cooperative scheduler. Part of the @orkestrel line.",
 	"keywords": [
 		"orchestration",
@@ -96,9 +96,9 @@
 		"@orkestrel/abort": "^0.0.22",
 		"@orkestrel/budget": "^0.0.23",
 		"@orkestrel/contract": "^0.0.29",
-		"@orkestrel/database": "^0.0.32",
+		"@orkestrel/database": "^0.0.33",
 		"@orkestrel/emitter": "^0.0.21",
-		"@orkestrel/queue": "^0.0.29",
+		"@orkestrel/queue": "^0.0.30",
 		"@orkestrel/timeout": "^0.0.22"
 	},
 	"devDependencies": {

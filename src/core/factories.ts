@@ -16,7 +16,7 @@ import type {
 	WorkflowStoreInterface,
 } from './types.js'
 import { preview, rawShape, stringShape } from '@orkestrel/contract'
-import { createDatabase, createMemoryDriver } from '@orkestrel/database'
+import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
 import { cloneWorkflowSnapshot } from './cloners.js'
 import { workflowContract } from './contracts.js'
 import { WorkflowError } from './errors.js'
@@ -30,7 +30,7 @@ import {
 } from './helpers.js'
 import { Scheduler } from './Scheduler.js'
 import { DatabaseWorkflowStore } from './stores/DatabaseWorkflowStore.js'
-import { MemoryWorkflowStore } from './stores/MemoryWorkflowStore.js'
+import { InMemoryWorkflowStore } from './stores/InMemoryWorkflowStore.js'
 import { Workflow } from './Workflow.js'
 import { WorkflowManager } from './WorkflowManager.js'
 import { WorkflowRunner } from './WorkflowRunner.js'
@@ -332,13 +332,13 @@ export function createRecoveredWorkflow(
 
 /**
  * Creates the in-memory durable {@link WorkflowStoreInterface} — a process-lifetime
- * {@link MemoryWorkflowStore} persisting {@link WorkflowSnapshot}s by workflow id, the default
+ * {@link InMemoryWorkflowStore} persisting {@link WorkflowSnapshot}s by workflow id, the default
  * backend behind the W-d persistence seam. It takes no options and expires nothing: a
  * persisted run state lives until an explicit `delete`.
  *
  * @remarks
- * The snapshot analogue of the server package's `createMemorySessionStore`
- * (and the `createMemoryQueueStore` family) is the zero-plumbing default (a plain `Map`); its
+ * The snapshot analogue of the server package's `createInMemorySessionStore`
+ * (and the `createInMemoryQueueStore` family) is the zero-plumbing default (a plain `Map`); its
  * driver-pluggable twin is
  * {@link createDatabaseWorkflowStore} (the snapshot as one opaque JSON column over a `databases`
  * table) — for a durable store (run-state surviving a restart) pass it a JSON / SQLite / IndexedDB
@@ -349,23 +349,23 @@ export function createRecoveredWorkflow(
  *
  * @example
  * ```ts
- * import { createMemoryWorkflowStore, createWorkflow, createRestoredWorkflow } from '@orkestrel/workflow'
+ * import { createInMemoryWorkflowStore, createWorkflow, createRestoredWorkflow } from '@orkestrel/workflow'
  *
- * const store = createMemoryWorkflowStore()
+ * const store = createInMemoryWorkflowStore()
  * const workflow = createWorkflow(definition)
  * await store.set(workflow.snapshot())          // persist the run state
  * const snapshot = await store.get(definition.id)
  * const restored = snapshot && createRestoredWorkflow(snapshot)       // an identical live tree
  * ```
  */
-export function createMemoryWorkflowStore(): WorkflowStoreInterface {
-	return new MemoryWorkflowStore()
+export function createInMemoryWorkflowStore(): WorkflowStoreInterface {
+	return new InMemoryWorkflowStore()
 }
 
 /**
  * Creates a {@link DatabaseWorkflowStore} over any {@link DriverInterface} — the durable,
  * driver-pluggable backing for the W-d persistence seam, the opt-in twin of
- * {@link createMemoryWorkflowStore}. It holds the snapshot as one opaque JSON column, and its
+ * {@link createInMemoryWorkflowStore}. It holds the snapshot as one opaque JSON column, and its
  * `driver` defaults to memory, so it works before any durable driver is passed.
  *
  * @remarks
@@ -382,15 +382,15 @@ export function createMemoryWorkflowStore(): WorkflowStoreInterface {
  * the durability is the driver's job, the store engine is shared. It swaps in behind
  * {@link WorkflowStoreInterface} without touching the runner or the entity tree.
  *
- * @param driver - The storage backend the snapshots persist to (defaults to {@link createMemoryDriver})
+ * @param driver - The storage backend the snapshots persist to (defaults to {@link createInMemoryDriver})
  * @returns A {@link WorkflowStoreInterface} over the driver
  *
  * @example
  * ```ts
- * import { createMemoryDriver } from '@orkestrel/database'
+ * import { createInMemoryDriver } from '@orkestrel/database'
  * import { createDatabaseWorkflowStore, createWorkflow, createRestoredWorkflow } from '@orkestrel/workflow'
  *
- * const store = createDatabaseWorkflowStore(createMemoryDriver()) // a durable driver swaps in here
+ * const store = createDatabaseWorkflowStore(createInMemoryDriver()) // a durable driver swaps in here
  * const workflow = createWorkflow(definition)
  * await store.set(workflow.snapshot())          // persist the run state (one JSON column)
  * const snapshot = await store.get(definition.id)
@@ -398,7 +398,7 @@ export function createMemoryWorkflowStore(): WorkflowStoreInterface {
  * ```
  */
 export function createDatabaseWorkflowStore(
-	driver: DriverInterface = createMemoryDriver(),
+	driver: DriverInterface = createInMemoryDriver(),
 ): WorkflowStoreInterface {
 	// The snapshot is stored as one opaque JSON column (`rawShape`), so the row infers flat —
 	// `{ id: string; snapshot: unknown }` = `WorkflowSnapshotRow` — and the deeply-nested snapshot
@@ -504,10 +504,10 @@ export function createWorkflowRunner(options?: WorkflowRunnerOptions): WorkflowR
  *
  * @example
  * ```ts
- * import { createMemoryWorkflowStore, createWorkflowManager } from '@orkestrel/workflow'
+ * import { createInMemoryWorkflowStore, createWorkflowManager } from '@orkestrel/workflow'
  *
  * const manager = createWorkflowManager({
- * 	store: createMemoryWorkflowStore(),
+ * 	store: createInMemoryWorkflowStore(),
  * 	functions: { compile: async (controller) => `built ${controller.task.id}` },
  * })
  * const workflow = manager.add(definition) // minted, registered, runnable

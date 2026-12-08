@@ -1,5 +1,5 @@
 import { roundTripJSON } from '@orkestrel/test'
-import { createMemoryWorkflowStore, createWorkflow, createRestoredWorkflow } from '@src/core'
+import { createInMemoryWorkflowStore, createWorkflow, createRestoredWorkflow } from '@src/core'
 import { describe, expect, it } from 'vitest'
 import {
 	buildReleaseDefinition,
@@ -24,7 +24,7 @@ import {
 // settles, so 30s still catches it). Scoped to the real-async tests only (a measured
 // setting with a current reason); the synchronous store tests keep the fast default.
 
-// The W-d MemoryWorkflowStore — the in-memory default behind the WorkflowStoreInterface
+// The W-d InMemoryWorkflowStore — the in-memory default behind the WorkflowStoreInterface
 // persistence seam (get / set / delete, async, keyed by a snapshot's own id). It persists the
 // W-a WorkflowSnapshot (the complete, self-contained, pure-JSON run state) UNCHANGED; restore is
 // the shipped `createRestoredWorkflow`, never re-implemented here. REAL data only — a real
@@ -41,7 +41,7 @@ import {
 // (tests/setup.ts), because a JSON / SQLite / IndexedDB backend persists the payload
 // AS JSON.
 
-describe('MemoryWorkflowStore — round-trip → identical live tree', () => {
+describe('InMemoryWorkflowStore — round-trip → identical live tree', () => {
 	// Exercise BOTH the all-pending snapshot (createWorkflow(...).snapshot()) and the SETTLED one
 	// (driven through the runner), proving the store persists each faithfully and a restore from
 	// the retrieved snapshot rebuilds an IDENTICAL live tree.
@@ -50,7 +50,7 @@ describe('MemoryWorkflowStore — round-trip → identical live tree', () => {
 		'persists and restores identical snapshot for %s',
 		{ timeout: ROUND_TRIP_TIMEOUT_MS },
 		async ([, make]) => {
-			const store = createMemoryWorkflowStore()
+			const store = createInMemoryWorkflowStore()
 			const snapshot = await make()
 
 			await store.set(snapshot)
@@ -86,14 +86,14 @@ describe('MemoryWorkflowStore — round-trip → identical live tree', () => {
 	)
 })
 
-describe('MemoryWorkflowStore — driver-swap parity (JSON portability)', () => {
+describe('InMemoryWorkflowStore — driver-swap parity (JSON portability)', () => {
 	// After `set`, the retrieved payload must survive a full JSON round-trip AND restore identically
 	// from the JSON-revived form — proving it persists unchanged across ANY JSON / SQLite / IndexedDB
 	// backend (the real driver-swap contract). Run it for the settled snapshot (the richer payload).
 	it(
 		'survives JSON.stringify and JSON.parse and restores identically',
 		async () => {
-			const store = createMemoryWorkflowStore()
+			const store = createInMemoryWorkflowStore()
 			const snapshot = await settleSnapshot(buildReleaseDefinition())
 
 			await store.set(snapshot)
@@ -113,9 +113,9 @@ describe('MemoryWorkflowStore — driver-swap parity (JSON portability)', () => 
 	)
 })
 
-describe('MemoryWorkflowStore — mid-manual-drive + paused round-trips (paused/destroyed never persist)', () => {
+describe('InMemoryWorkflowStore — mid-manual-drive + paused round-trips (paused/destroyed never persist)', () => {
 	it('round-trips node statuses and phase concurrency for a snapshot taken mid-run', async () => {
-		const store = createMemoryWorkflowStore()
+		const store = createInMemoryWorkflowStore()
 		const workflow = createWorkflow(buildReleaseDefinition())
 		// Drive the build phase's first task to completion by hand — mid-run, not yet settled.
 		workflow.phase('build')?.task('compile')?.start()
@@ -139,7 +139,7 @@ describe('MemoryWorkflowStore — mid-manual-drive + paused round-trips (paused/
 	})
 
 	it('round-trips a paused workflow snapshot while excluding paused and destroyed flags', async () => {
-		const store = createMemoryWorkflowStore()
+		const store = createInMemoryWorkflowStore()
 		const definition = buildWorkflowDefinition({
 			phases: [
 				{
@@ -177,9 +177,9 @@ describe('MemoryWorkflowStore — mid-manual-drive + paused round-trips (paused/
 	})
 })
 
-describe('MemoryWorkflowStore — the declarative task trio (behavior/retries/timeout) round-trips', () => {
+describe('InMemoryWorkflowStore — the declarative task trio (behavior/retries/timeout) round-trips', () => {
 	it('persists + restores behavior/retries/timeout through the store', async () => {
-		const store = createMemoryWorkflowStore()
+		const store = createInMemoryWorkflowStore()
 		const definition = buildWorkflowDefinition({
 			phases: [
 				{
@@ -213,9 +213,9 @@ describe('MemoryWorkflowStore — the declarative task trio (behavior/retries/ti
 	})
 })
 
-describe('MemoryWorkflowStore — delete & absent', () => {
+describe('InMemoryWorkflowStore — delete & absent', () => {
 	it('deletes a stored snapshot so subsequent get returns undefined', async () => {
-		const store = createMemoryWorkflowStore()
+		const store = createInMemoryWorkflowStore()
 		const snapshot = createWorkflow(buildReleaseDefinition()).snapshot()
 
 		await store.set(snapshot)
@@ -226,12 +226,12 @@ describe('MemoryWorkflowStore — delete & absent', () => {
 	})
 
 	it('ignores delete for an absent id without throwing', async () => {
-		const store = createMemoryWorkflowStore()
+		const store = createInMemoryWorkflowStore()
 		await expect(store.delete('never-stored')).resolves.toBeUndefined()
 	})
 
 	it('returns undefined when getting an absent id', async () => {
-		const store = createMemoryWorkflowStore()
+		const store = createInMemoryWorkflowStore()
 		expect(await store.get('never-stored')).toBeUndefined()
 	})
 
@@ -240,7 +240,7 @@ describe('MemoryWorkflowStore — delete & absent', () => {
 		async () => {
 			// `set` keys off the snapshot's OWN id (no separate id param), so re-setting the same id
 			// REPLACES — proving the insert-or-replace semantics, not an append.
-			const store = createMemoryWorkflowStore()
+			const store = createInMemoryWorkflowStore()
 			const pending = createWorkflow(buildReleaseDefinition()).snapshot()
 			const settled = await settleSnapshot(buildReleaseDefinition())
 			expect(settled.id).toBe(pending.id) // same workflow id

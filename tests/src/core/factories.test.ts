@@ -9,7 +9,7 @@ import type { TaskEvent } from '../../setup.js'
 import { FAULT_LIMIT } from '@orkestrel/contract'
 import {
 	cloneWorkflowSnapshot,
-	createMemoryWorkflowStore,
+	createInMemoryWorkflowStore,
 	createRunner,
 	createScheduler,
 	createWorkflow,
@@ -692,7 +692,7 @@ describe('createRestoredWorkflow / cloneWorkflowSnapshot — the round-trip inve
 	})
 
 	it('round-trips the completed override of a tree emptied after its run started', async () => {
-		const store = createMemoryWorkflowStore()
+		const store = createInMemoryWorkflowStore()
 		const workflow = createWorkflow({
 			id: 'empty',
 			name: 'Empty',
