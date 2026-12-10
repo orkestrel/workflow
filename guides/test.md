@@ -327,6 +327,7 @@ selector alphabet such as a declaration block's braces — throws an `Error` rea
 | `createRecorders`       | function | `<TMap extends Record<string, readonly unknown[]>, TName extends keyof TMap>(source: EventSourceInterface<TMap>, events: readonly TName[]) => RecorderMap<TMap, TName>` | Creates event recorders and subscribes them to the source.                               |
 | `createSignal`          | function | `() => SignalInterface`                                                                                                                                                 | Creates a real abort controller whose signal reports its live abort listeners.           |
 | `createResourceFactory` | function | `() => ResourceFactoryInterface`                                                                                                                                        | Creates a monotonically numbered resource factory with creation and destruction records. |
+| `Teardown`              | class    | `new () => TeardownInterface`                                                                                                                                           | Owns the handlers behind a teardown projection.                                          |
 | `createTeardown`        | function | `() => TeardownInterface`                                                                                                                                               | Creates a teardown list that runs registered handlers newest-first.                      |
 
 ### Browser
@@ -601,6 +602,9 @@ they name no target either, and neither does `stepFocus`, which takes a limit an
 
 | Name                  | Kind     | Signature                                                                                                                         | Summary                                                                                             |
 | --------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `Portfolio`           | class    | `new (options: PortfolioOptions) => PortfolioInterface`                                                                           | Owns the registry, the placements in flight, and the written paths behind a portfolio projection.   |
+| `Journal`             | class    | `new (options?: JournalOptions) => JournalInterface`                                                                              | Owns the state and console subscriptions behind a journal projection.                               |
+| `WebStorage`          | class    | `new (options?: StorageOptions) => WebStorageInterface`                                                                           | Owns permissions, values, and quota behind a Web Storage projection.                                |
 | `createPortfolio`     | function | `(options: PortfolioOptions) => PortfolioInterface`                                                                               | Creates the capture portfolio one run places its screenshots through; a disabled run still refuses. |
 | `createJournal`       | function | `(options?: JournalOptions) => JournalInterface`                                                                                  | Creates the journal one scenario records its steps and the page's own output into.                  |
 | `createStorage`       | function | `(options?: StorageOptions) => WebStorageInterface`                                                                               | Creates an inert `Storage` a host can withhold, grant, and run out of room in.                      |
@@ -1172,6 +1176,7 @@ adds it to a run whose command line names the reporters.
 | `ScratchInterface`          | interface | `{ path, write(), read(), has(), names(), ensure(), link(), remove(), destroy() }`                                                                                                                                                                      | Holds a temporary directory a test owns, writes into, reads back, and removes when it is done.                                                                                                                               |
 | `ScratchIdentity`           | interface | `{ device, inode, birth }`                                                                                                                                                                                                                              | Represents the fields that together identify one allocated directory on its host.                                                                                                                                            |
 | `ScratchOptions`            | interface | `{ parent?, prefix?, files? }`                                                                                                                                                                                                                          | Configures a scratch directory allocation.                                                                                                                                                                                   |
+| `LoopbackOptions`           | interface | `{ port }`                                                                                                                                                                                                                                              | Configures a loopback projection over a server a test already bound.                                                                                                                                                         |
 | `LoopbackInterface`         | interface | `{ url, port, destroy() }`                                                                                                                                                                                                                              | Holds a server a test owns, listening on an ephemeral loopback port until the test releases it.                                                                                                                              |
 | `CookieJarInterface`        | interface | `{ header, read(), capture() }`                                                                                                                                                                                                                         | Holds a name-keyed cookie store a test drives one origin with, filled from real responses.                                                                                                                                   |
 | `InventoryOptions`          | interface | `{ extensions?, exclude? }`                                                                                                                                                                                                                             | Configures a source inventory read.                                                                                                                                                                                          |
@@ -1433,11 +1438,12 @@ that needs a refusal probes that refusal itself.
 
 #### Factories
 
-| Name              | Kind     | Signature                                        | Summary                                                                                     |
-| ----------------- | -------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| `createScratch`   | function | `(options?: ScratchOptions) => ScratchInterface` | Allocates an owned temporary directory with contained file operations.                      |
-| `createLoopback`  | function | `(server: Server) => Promise<LoopbackInterface>` | Starts a server on an ephemeral IPv4 loopback port.                                         |
-| `createCookieJar` | function | `() => CookieJarInterface`                       | Creates a cookie jar that records a real response's cookies and replays them as one header. |
+| Name              | Kind     | Signature                                                             | Summary                                                                                     |
+| ----------------- | -------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `createScratch`   | function | `(options?: ScratchOptions) => ScratchInterface`                      | Allocates an owned temporary directory with contained file operations.                      |
+| `Loopback`        | class    | `new (server: Server, options: LoopbackOptions) => LoopbackInterface` | Owns the bound origin, assigned port, and shutdown promise behind a loopback projection.    |
+| `createLoopback`  | function | `(server: Server) => Promise<LoopbackInterface>`                      | Starts a server on an ephemeral IPv4 loopback port.                                         |
+| `createCookieJar` | function | `() => CookieJarInterface`                                            | Creates a cookie jar that records a real response's cookies and replays them as one header. |
 
 A refused `ScratchOptions` key leaves nothing behind, by two different mechanisms. `parent` and
 `prefix` are checked before `mkdtempSync` runs, so a refused value allocates nothing. `files` is
@@ -1541,6 +1547,26 @@ adopted.release()
 | --------- | ------- | ----------------------------------------------------------------------------------- |
 | `narrate` | `void`  | Processes one progress event and writes any resulting live output or diagnostics.   |
 | `destroy` | `void`  | Clears any active heartbeat timer and interactive status line, releasing resources. |
+
+#### `ProgressReporter`
+
+`ProgressReporter` implements Vitest's own `Reporter`, a foreign interface, so it carries its own
+table of the hooks it answers.
+
+| Method                  | Returns | Summary                                                                                                   |
+| ----------------------- | ------- | --------------------------------------------------------------------------------------------------------- |
+| `onInit`                | `void`  | Binds the reporter to one Vitest run, activating it only when no earlier progress reporter holds the run. |
+| `onTestModuleQueued`    | `void`  | Registers the run's cancel listener when a module is queued.                                              |
+| `onTestRunStart`        | `void`  | Records the run's start with each specification's project and module.                                     |
+| `onTestModuleCollected` | `void`  | Records the cases one collected module plans, with its collection errors.                                 |
+| `onTestCaseReady`       | `void`  | Records that one planned case is ready to run.                                                            |
+| `onTestCaseAnnotate`    | `void`  | Records one case annotation as a span.                                                                    |
+| `onHookStart`           | `void`  | Opens a span for a `beforeAll` or `afterAll` hook.                                                        |
+| `onHookEnd`             | `void`  | Closes the span of a `beforeAll` or `afterAll` hook with its duration.                                    |
+| `onUserConsoleLog`      | `void`  | Records a test's console output, and the journey traces among it as spans.                                |
+| `onTestCaseResult`      | `void`  | Records one planned case's final state, timing, retries, and errors.                                      |
+| `onTestModuleEnd`       | `void`  | Records one module's final state, duration, and hook errors.                                              |
+| `onTestRunEnd`          | `void`  | Records the run's end with its reason and unhandled errors, and releases the narrator.                    |
 
 #### `LoopbackInterface`
 
@@ -3494,14 +3520,14 @@ import { readInventory } from '@orkestrel/test/server'
 const root = resolveRoot(import.meta)
 
 Object.keys(readInventory(root, ['src/core'], { extensions: ['.ts'] }))
-// ['src/core/Production.ts', 'src/core/Teardown.ts', 'src/core/constants.ts', 'src/core/factories.ts', 'src/core/helpers.ts',
+// ['src/core/Teardown.ts', 'src/core/constants.ts', 'src/core/factories.ts', 'src/core/helpers.ts',
 //  'src/core/index.ts', 'src/core/matrices/constants.ts', 'src/core/matrices/helpers.ts', 'src/core/matrices/index.ts',
 //  'src/core/matrices/parsers.ts', 'src/core/matrices/types.ts', 'src/core/types.ts', 'src/core/validators.ts']
 
 // A named file is included whatever `extensions` says, so one call takes the root files a suite
 // needs and the source tree it walks.
 Object.keys(readInventory(root, ['package.json', 'src/core'], { extensions: ['.ts'] }))
-// ['package.json', 'src/core/Production.ts', 'src/core/Teardown.ts', 'src/core/constants.ts', 'src/core/factories.ts', 'src/core/helpers.ts',
+// ['package.json', 'src/core/Teardown.ts', 'src/core/constants.ts', 'src/core/factories.ts', 'src/core/helpers.ts',
 //  'src/core/index.ts', 'src/core/matrices/constants.ts', 'src/core/matrices/helpers.ts', 'src/core/matrices/index.ts',
 //  'src/core/matrices/parsers.ts', 'src/core/matrices/types.ts', 'src/core/types.ts', 'src/core/validators.ts']
 
@@ -3511,7 +3537,7 @@ Object.keys(
 		exclude: ['src/core/index.ts'],
 	}),
 )
-// ['src/core/Production.ts', 'src/core/Teardown.ts', 'src/core/constants.ts', 'src/core/factories.ts', 'src/core/helpers.ts',
+// ['src/core/Teardown.ts', 'src/core/constants.ts', 'src/core/factories.ts', 'src/core/helpers.ts',
 //  'src/core/matrices/constants.ts', 'src/core/matrices/helpers.ts', 'src/core/matrices/index.ts',
 //  'src/core/matrices/parsers.ts', 'src/core/matrices/types.ts', 'src/core/types.ts', 'src/core/validators.ts']
 
@@ -3519,7 +3545,7 @@ Object.keys(
 Object.keys(
 	readInventory(root, ['src'], { extensions: ['.ts'], exclude: ['src/server', 'src/browser'] }),
 )
-// ['src/core/Production.ts', 'src/core/Teardown.ts', 'src/core/constants.ts', 'src/core/factories.ts', 'src/core/helpers.ts',
+// ['src/core/Teardown.ts', 'src/core/constants.ts', 'src/core/factories.ts', 'src/core/helpers.ts',
 //  'src/core/index.ts', 'src/core/matrices/constants.ts', 'src/core/matrices/helpers.ts', 'src/core/matrices/index.ts',
 //  'src/core/matrices/parsers.ts', 'src/core/matrices/types.ts', 'src/core/types.ts', 'src/core/validators.ts']
 
