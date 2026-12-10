@@ -6,6 +6,7 @@ import type {
 	PhaseEventMap,
 	PhaseInterface,
 	PhaseMountOptions,
+	PhaseOptions,
 	PhaseSnapshot,
 	PhaseUpdate,
 	TaskDefinition,
@@ -193,9 +194,11 @@ export class Phase implements PhaseInterface {
 			{
 				workflow: requiredOption(isWorkflowInterface),
 				escalate: requiredOption(isFunction),
-				options: optionalOption(isObject),
+				// The consumer bag and the registry are read once here and carried from `resolved`, so a
+				// getter-bearing mount cannot swap either after its check.
+				options: optionalOption((value): value is PhaseOptions => isObject(value)),
 				bail: optionalOption(isBoolean),
-				functions: optionalOption(isObject),
+				functions: optionalOption((value): value is WorkflowRegistry => isObject(value)),
 				silence: optionalOption(isFiniteNumber, {
 					normalize: (value) => requireTimerBound(value, 'silence'),
 				}),
@@ -205,7 +208,7 @@ export class Phase implements PhaseInterface {
 				refuse: (fault) => buildWorkflowOptionError('SCHEDULE', 'new Phase', fault),
 			},
 		)
-		const { options, functions } = mount
+		const { options, functions } = resolved
 		const on = options?.on
 		const error = options?.error
 		const tasks = options?.tasks
@@ -220,7 +223,8 @@ export class Phase implements PhaseInterface {
 		const handlers = new Map<string, WorkflowFunction | undefined>()
 		for (const task of snapshot.tasks) {
 			if (task.behavior !== undefined && !handlers.has(task.behavior)) {
-				handlers.set(task.behavior, functions?.[task.behavior])
+				const candidate = functions?.[task.behavior]
+				handlers.set(task.behavior, isFunction(candidate) ? candidate : undefined)
 			}
 		}
 		// The effective per-phase policy: the explicit workflow `bail` override when supplied (a
@@ -589,9 +593,9 @@ export class Phase implements PhaseInterface {
 	// `timeout`) then resolves its handler once against the retained registry for this live mint.
 	#mint(definition: TaskDefinition): Task {
 		const snapshot = taskDefinitionToSnapshot(definition)
-		const handler =
+		const candidate =
 			snapshot.behavior === undefined ? undefined : this.#functions?.[snapshot.behavior]
-		return this.#create(snapshot, undefined, handler)
+		return this.#create(snapshot, undefined, isFunction(candidate) ? candidate : undefined)
 	}
 
 	// The live tasks' statuses, in positional order — the input to `derivePhaseStatus`.

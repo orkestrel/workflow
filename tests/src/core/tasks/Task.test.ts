@@ -135,6 +135,48 @@ describe('Task — direct construction option ownership', () => {
 	})
 })
 
+describe('Task — mount bag single reads', () => {
+	it('reads each checked mount field once, so a getter cannot swap a value after its check', () => {
+		const source = requireWorkflowTask(createWorkflow(buildSingleTaskWorkflow()))
+		const steps = createRecorder<readonly []>()
+		const reads: string[] = []
+		const mount: TaskMountOptions = {
+			phase: source.phase,
+			escalate: steps.handler,
+			options: { metadata: { source: 'mount' } },
+			handler: returnWorkflowValue,
+			silence: 25,
+		}
+		// The first read of each field returns the checked value; every later read returns an invalid one.
+		Object.defineProperties(
+			mount,
+			Object.fromEntries(
+				Object.entries(mount).map(([key, value]) => [
+					key,
+					{
+						enumerable: true,
+						get: () => {
+							reads.push(key)
+							return reads.filter((read) => read === key).length === 1 ? value : 'swapped'
+						},
+					},
+				]),
+			),
+		)
+
+		const task = new Task(source.snapshot(), mount)
+		task.start()
+
+		expect([...reads].sort()).toEqual(['escalate', 'handler', 'options', 'phase', 'silence'])
+		expect(reads.filter((read) => read === 'handler')).toHaveLength(1)
+		expect(task.handler).toBe(returnWorkflowValue)
+		expect(task.phase).toBe(source.phase)
+		expect(task.snapshot().metadata).toEqual({ source: 'mount' })
+		expect(task.silence).toBe(25)
+		expect(steps.count).toBe(1)
+	})
+})
+
 describe('Task — constructor refusals and derived lineage', () => {
 	it.for<readonly [string, (mount: TaskMountOptions) => unknown]>([
 		['no bag', () => undefined],
@@ -142,6 +184,15 @@ describe('Task — constructor refusals and derived lineage', () => {
 		['a missing escalate', ({ phase }) => ({ phase })],
 		['a non-function escalate', ({ phase }) => ({ phase, escalate: 'no' })],
 		['a non-object phase', ({ escalate }) => ({ phase: 'no', escalate })],
+		['a plain-object phase', ({ escalate }) => ({ phase: {}, escalate })],
+		[
+			'a phase without a workflow',
+			({ escalate, phase }) => ({ phase: { context: phase.context }, escalate }),
+		],
+		[
+			'a phase without a context',
+			({ escalate, phase }) => ({ phase: { workflow: phase.workflow }, escalate }),
+		],
 		['an undeclared key', (mount) => ({ ...mount, workflow: {} })],
 		['a non-object options', (mount) => ({ ...mount, options: 'no' })],
 		['a zero silence', (mount) => ({ ...mount, silence: 0 })],
@@ -169,6 +220,19 @@ describe('Task — constructor refusals and derived lineage', () => {
 		)
 
 		expect(isWorkflowError(error) && error.code).toBe('RESTORE')
+	})
+
+	it('refuses a non-callable handler with SCHEDULE on direct construction', () => {
+		const source = requireWorkflowTask(createWorkflow(buildSingleTaskWorkflow()))
+
+		const error = captureError(() =>
+			Reflect.construct(Task, [
+				source.snapshot(),
+				{ phase: source.phase, escalate: () => {}, handler: 'x' },
+			]),
+		)
+
+		expect(isWorkflowError(error) && error.code).toBe('SCHEDULE')
 	})
 
 	it('derives its workflow and lineage from the phase it mounts on', () => {

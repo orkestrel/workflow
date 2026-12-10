@@ -12,6 +12,7 @@ import type {
 	TaskFailure,
 	TaskInterface,
 	TaskMountOptions,
+	TaskOptions,
 	TaskResult,
 	TaskSnapshot,
 	TaskUpdate,
@@ -82,8 +83,11 @@ import { isLifecycleStatus } from '../validators.js'
  *   matching {@link import('../types.js').TaskDefinition} / {@link TaskSnapshot} field. `handler`
  *   is the runtime-only counterpart — `behavior` resolved once at construction against the
  *   workflow-level {@link import('../types.js').WorkflowOptions.functions} registry — and is
- *   never persisted; `undefined` when `behavior` is omitted or unregistered. Only omission is a
- *   deliberate no-op; unresolved named work is rejected before dispatch.
+ *   never persisted; `undefined` when `behavior` is omitted, unregistered, or registered with a
+ *   non-callable value (`Phase` normalizes such a value to `undefined`, and direct `Task`
+ *   construction refuses a non-callable `handler` with `SCHEDULE`), so `#handler` is a
+ *   `WorkflowFunction` or `undefined` at runtime. Only omission is a deliberate no-op;
+ *   unresolved named work is rejected before dispatch.
  *
  * @example
  * ```ts
@@ -172,12 +176,18 @@ export class Task implements TaskInterface {
 		const resolved = resolveOptionFields(
 			mount,
 			{
-				phase: requiredOption(isObject),
+				// The parent phase and the consumer bag are read once here and carried from `resolved`:
+				// each guard checks what the constructor then uses, so a getter-bearing mount cannot swap
+				// either after the check.
+				phase: requiredOption(
+					(value): value is PhaseInterface =>
+						isObject(value) && 'context' in value && 'workflow' in value,
+				),
 				escalate: requiredOption(isFunction),
-				options: optionalOption(isObject),
-				// A registry value is carried verbatim: a non-callable one restores for inspection and a run
-				// refuses it as non-drivable, so this field admits whatever the phase resolved.
-				handler: optionalOption((_value): _value is unknown => true),
+				options: optionalOption((value): value is TaskOptions => isObject(value)),
+				// `Phase` normalizes a non-callable registry value to `undefined` before it mints a task, so
+				// a non-callable `handler` here is a direct-construction fault and refuses with `SCHEDULE`.
+				handler: optionalOption((value): value is WorkflowFunction => isFunction(value)),
 				silence: optionalOption(isFiniteNumber, {
 					normalize: (value) => requireTimerBound(value, 'silence'),
 				}),
@@ -187,7 +197,7 @@ export class Task implements TaskInterface {
 				refuse: (fault) => buildWorkflowOptionError('SCHEDULE', 'new Task', fault),
 			},
 		)
-		const { phase, options, handler } = mount
+		const { phase, options, handler } = resolved
 		this.#context = buildTaskContext(phase.context, snapshot)
 		this.#phase = phase
 		this.#workflow = phase.workflow

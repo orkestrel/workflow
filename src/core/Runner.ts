@@ -359,9 +359,8 @@ export class Runner<TInput, TResult> implements RunnerInterface<TInput, TResult>
 		// distinguisher `#settle` reads to tell a graceful `stop`'s never-dispatched rejection
 		// (this branch never ran) from a genuine in-flight failure (this branch did run).
 		this.#dispatched.add(unit.id)
-		const controller = new Controller<TInput, TResult>({
+		const controller = new Controller<TInput, TResult>(unit.input, {
 			id: unit.id,
-			input: unit.input,
 			abort,
 			signal: context.signal,
 			spawn: (input) => this.#spawn(input, unit.id),

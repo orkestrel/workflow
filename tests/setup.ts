@@ -903,9 +903,8 @@ export function buildController<TInput, TResult>(
 ): WorkflowControllerFixture<TInput, TResult> {
 	const id = crypto.randomUUID()
 	const abort = createAbort()
-	const controller = new Controller<TInput, TResult>({
+	const controller = new Controller<TInput, TResult>(input, {
 		id,
-		input,
 		abort,
 		signal: abort.signal,
 		spawn,

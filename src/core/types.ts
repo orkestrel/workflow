@@ -826,8 +826,8 @@ export interface WorkflowOptions {
  *   bag a consumer supplies through {@link WorkflowOptions.phases}; it stays unchanged. This
  *   bag is the construction wiring a {@link WorkflowInterface} owns and a consumer never
  *   writes: the parent it navigates up to, the cascade step, and the workflow-level values the
- *   tree threads down. The consumer's bag rides whole under `options`, so the phase reads it
- *   exactly as it does today (each key once, a throwing accessor surfacing where it surfaces now).
+ *   tree threads down. The consumer's bag rides whole under `options`, so the phase reads each
+ *   of its keys once and a throwing accessor surfaces where it is read.
  * - **Positional contract.** `new Phase(snapshot, mount)` — the snapshot is the one primary
  *   input the phase cannot exist without; every other former positional value (including the
  *   former positional `bail`) is a key here.
@@ -879,7 +879,7 @@ export interface PhaseMountOptions {
  *   drift from the phase that mounts it. A fresh task is built
  *   from a pending snapshot, such as the one {@link import('./helpers.js').taskDefinitionToSnapshot} returns.
  * - **Metadata precedence.** `options.metadata` wins over the snapshot's `metadata` when present,
- *   as it does today.
+ *   and `options.metadata` is read once.
  * - **Short keys.** `escalate` is the upward step of the cascade (the task calls it after its own
  *   event, so the phase re-derives); `handler` is the runtime-only counterpart of the snapshot's
  *   `behavior`, resolved once by the phase against the workflow registry; `silence` is the
@@ -2553,12 +2553,15 @@ export interface ControllerInterface<TInput, TResult> {
 }
 
 /**
- * Declares the construction options for a {@link ControllerInterface} — the one options object
- * its constructor takes, so no positional value follows.
+ * Declares the construction options for a {@link ControllerInterface} — the options bag its
+ * constructor takes after the unit's positional `input`.
  *
  * @remarks
- * - **Positional contract.** `new Controller(options)` — the {@link RunnerInterface} builds one
+ * - **Positional contract.** `new Controller(input, options)` — the {@link RunnerInterface} builds one
  *   per unit it dispatches, and the handle cannot exist without any of these.
+ * - **Input outside the bag.** `input` is the unit's open payload, passed positionally rather than
+ *   as an option, so this bag holds only validated fields (`id`, `abort`, `signal`, `spawn`), each
+ *   read once.
  * - **Cancellation split.** `signal` is the queue attempt's signal, which any-combines the unit's
  *   own `abort`, the runner-level abort, and the per-attempt timeout; `abort` is the unit's own
  *   handle and the source of truth for `aborted` and `abort(reason)`.
@@ -2575,8 +2578,6 @@ export interface ControllerInterface<TInput, TResult> {
 export interface ControllerOptions<TInput, TResult> {
 	/** Holds the unit's identifier. */
 	readonly id: string
-	/** Holds the unit's work payload. */
-	readonly input: TInput
 	/** Holds the unit's own cancellation handle — the source of truth for `aborted` and `abort`. */
 	readonly abort: AbortInterface
 	/** Holds the queue attempt's signal — it fires on the unit abort, the runner abort, or the timeout. */

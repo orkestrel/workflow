@@ -5,7 +5,6 @@ import {
 	isFunction,
 	isNonEmptyString,
 	isObject,
-	optionalOption,
 	requiredOption,
 	resolveOptionFields,
 } from '@orkestrel/contract'
@@ -43,9 +42,8 @@ import { buildWorkflowOptionError, parkSignal } from './helpers.js'
  * import { Controller } from '@orkestrel/workflow'
  *
  * const abort = createAbort()
- * const controller = new Controller<string, number>({
+ * const controller = new Controller<string, number>('payload', {
  * 	id: 'unit',
- * 	input: 'payload',
  * 	abort,
  * 	signal: abort.signal,
  * 	spawn: async (input) => input.length,
@@ -67,31 +65,43 @@ export class Controller<TInput, TResult> implements ControllerInterface<TInput, 
 	/**
 	 * Builds the per-unit handle one runner handler receives.
 	 *
-	 * @param options - The unit's identity, input, cancellation, attempt signal, and spawn callback
+	 * @param input - The unit's work payload, stored as given (`undefined` included)
+	 * @param options - The unit's identity, cancellation, attempt signal, and spawn callback
 	 * @throws {WorkflowError} `SCHEDULE` when the bag or one of its fields is invalid
 	 */
-	constructor(options: ControllerOptions<TInput, TResult>) {
+	constructor(input: TInput, options: ControllerOptions<TInput, TResult>) {
 		const resolved = resolveOptionFields(
 			options,
 			{
 				id: requiredOption(isNonEmptyString),
-				// `input` is the unit's open payload (any `TInput`, `undefined` included): the field only
-				// admits the key, and the constructor carries the payload through from the bag unguarded.
-				input: optionalOption((_value): _value is unknown => true),
-				abort: requiredOption(isObject),
+				// The cancellation handle is read once here and carried from `resolved`: the guard checks
+				// the members the controller calls, so a getter-bearing bag cannot swap it after the check.
+				abort: requiredOption(
+					(value): value is AbortInterface =>
+						isObject(value) &&
+						'aborted' in value &&
+						'signal' in value &&
+						'abort' in value &&
+						isFunction(value.abort),
+				),
 				signal: requiredOption(isAbortSignal),
-				spawn: requiredOption(isFunction),
+				// A callback signature has no runtime check beyond callability, so the guard names the
+				// declared `spawn` type once and the constructor carries the checked value through.
+				spawn: requiredOption((value): value is ControllerOptions<TInput, TResult>['spawn'] =>
+					isFunction(value),
+				),
 			},
 			{
 				door: 'new Controller',
 				refuse: (fault) => buildWorkflowOptionError('SCHEDULE', 'new Controller', fault),
 			},
 		)
+		// `input` is the open payload, passed positionally outside the bag; every other field comes from `resolved`.
+		this.#input = input
 		this.#id = resolved.id
-		this.#input = options.input
-		this.#abort = options.abort
+		this.#abort = resolved.abort
 		this.#signal = resolved.signal
-		this.#spawn = options.spawn
+		this.#spawn = resolved.spawn
 	}
 
 	get id(): string {

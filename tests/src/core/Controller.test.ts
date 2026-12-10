@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createAbort } from '@orkestrel/abort'
 import { captureError, createRecorder, waitForDelay } from '@orkestrel/test'
+import type { ControllerOptions } from '@src/core'
 import { Controller, isWorkflowError } from '@src/core'
 import { buildController, rejectWorkflowSpawn } from '../../setup.js'
 
@@ -84,9 +85,8 @@ describe('Controller', () => {
 		const unit = createAbort()
 		const parent = createAbort()
 		const signal = AbortSignal.any([unit.signal, parent.signal])
-		const controller = new Controller<string, number>({
+		const controller = new Controller<string, number>('payload', {
 			id: crypto.randomUUID(),
-			input: 'payload',
 			abort: unit,
 			signal,
 			spawn: () => Promise.reject(new Error('no spawn')),
@@ -108,9 +108,8 @@ describe('Controller', () => {
 
 	it('carries an undefined input through without refusing it', () => {
 		const abort = createAbort()
-		const controller = new Controller<undefined, number>({
+		const controller = new Controller<undefined, number>(undefined, {
 			id: 'unit',
-			input: undefined,
 			abort,
 			signal: abort.signal,
 			spawn: () => Promise.resolve(1),
@@ -130,22 +129,170 @@ describe('Controller', () => {
 		const abort = createAbort()
 		const valid = {
 			id: 'unit',
-			input: 'payload',
 			abort,
 			signal: abort.signal,
 			spawn: rejectWorkflowSpawn,
 		}
 		const bag = override === undefined ? undefined : { ...valid, ...override }
 
-		const error = captureError(() => Reflect.construct(Controller, [bag]))
+		const error = captureError(() => Reflect.construct(Controller, ['payload', bag]))
 
 		expect(isWorkflowError(error) && error.code).toBe('SCHEDULE')
 	})
 
 	it('refuses an empty bag with SCHEDULE', () => {
-		const error = captureError(() => Reflect.construct(Controller, [{}]))
+		const error = captureError(() => Reflect.construct(Controller, ['payload', {}]))
 
 		expect(isWorkflowError(error) && error.code).toBe('SCHEDULE')
+	})
+
+	it.for<readonly [string, unknown]>([
+		['a plain object', {}],
+		[
+			'a non-callable abort member',
+			{ aborted: false, signal: new AbortController().signal, abort: 42 },
+		],
+		['a missing signal member', { aborted: false, abort: () => {} }],
+		['a missing aborted member', { signal: new AbortController().signal, abort: () => {} }],
+		['a string', 'no'],
+	])('refuses %s as the abort handle with SCHEDULE', ([, handle]) => {
+		const abort = createAbort()
+
+		const error = captureError(() =>
+			Reflect.construct(Controller, [
+				'payload',
+				{
+					id: 'unit',
+					abort: handle,
+					signal: abort.signal,
+					spawn: rejectWorkflowSpawn,
+				},
+			]),
+		)
+
+		expect(isWorkflowError(error) && error.code).toBe('SCHEDULE')
+	})
+
+	it('reads each checked bag field once, so a getter cannot swap a value after its check', async () => {
+		const unit = createAbort()
+		const reads: string[] = []
+		const options: ControllerOptions<string, number> = {
+			id: 'unit',
+			abort: unit,
+			signal: unit.signal,
+			spawn: rejectWorkflowSpawn,
+		}
+		// The first read of each field returns the checked value; every later read returns an invalid one.
+		Object.defineProperties(
+			options,
+			Object.fromEntries(
+				Object.entries(options).map(([key, value]) => [
+					key,
+					{
+						enumerable: true,
+						get: () => {
+							reads.push(key)
+							return reads.filter((read) => read === key).length === 1 ? value : 'swapped'
+						},
+					},
+				]),
+			),
+		)
+
+		const controller = new Controller<string, number>('payload', options)
+
+		expect([...reads].sort()).toEqual(['abort', 'id', 'signal', 'spawn'])
+		expect(controller.id).toBe('unit')
+		expect(controller.signal).toBe(unit.signal)
+		controller.abort()
+		expect(unit.aborted).toBe(true)
+		expect(controller.aborted).toBe(true)
+		await expect(controller.spawn('four')).rejects.toThrow('no spawn')
+	})
+
+	it('runs the id, abort, signal, and spawn getters strictly once each', () => {
+		const unit = createAbort()
+		const counts = { id: 0, abort: 0, signal: 0, spawn: 0 }
+		const options: ControllerOptions<string, number> = {
+			id: 'unit',
+			abort: unit,
+			signal: unit.signal,
+			spawn: rejectWorkflowSpawn,
+		}
+		Object.defineProperties(options, {
+			id: {
+				enumerable: true,
+				get: () => {
+					counts.id += 1
+					return 'unit'
+				},
+			},
+			abort: {
+				enumerable: true,
+				get: () => {
+					counts.abort += 1
+					return unit
+				},
+			},
+			signal: {
+				enumerable: true,
+				get: () => {
+					counts.signal += 1
+					return unit.signal
+				},
+			},
+			spawn: {
+				enumerable: true,
+				get: () => {
+					counts.spawn += 1
+					return rejectWorkflowSpawn
+				},
+			},
+		})
+
+		const controller = new Controller<string, number>('payload', options)
+		controller.abort()
+
+		expect(counts).toEqual({ id: 1, abort: 1, signal: 1, spawn: 1 })
+		expect(controller.id).toBe('unit')
+		expect(controller.signal).toBe(unit.signal)
+	})
+
+	it.for(['id', 'abort', 'signal', 'spawn'])(
+		'turns a throwing %s getter into a SCHEDULE error, never the raw one',
+		(key) => {
+			const unit = createAbort()
+			const fault = new Error('getter exploded')
+			const bag = { id: 'unit', abort: unit, signal: unit.signal, spawn: rejectWorkflowSpawn }
+			Object.defineProperty(bag, key, {
+				enumerable: true,
+				get: () => {
+					throw fault
+				},
+			})
+
+			const error = captureError(() => Reflect.construct(Controller, ['payload', bag]))
+
+			expect(error).not.toBe(fault)
+			expect(isWorkflowError(error) && error.code).toBe('SCHEDULE')
+		},
+	)
+
+	it('stores the positional input as the same reference, and accepts undefined', () => {
+		const input = { nested: { value: 1 } }
+		const unit = createAbort()
+		const options: ControllerOptions<typeof input | undefined, number> = {
+			id: 'unit',
+			abort: unit,
+			signal: unit.signal,
+			spawn: rejectWorkflowSpawn,
+		}
+
+		const held = new Controller<typeof input | undefined, number>(input, options)
+		const absent = new Controller<typeof input | undefined, number>(undefined, options)
+
+		expect(held.input).toBe(input)
+		expect(absent.input).toBeUndefined()
 	})
 
 	it('resolves multiple concurrent waits on a single abort', async () => {

@@ -104,6 +104,55 @@ describe('Phase — direct construction option ownership', () => {
 	})
 })
 
+describe('Phase — mount bag single reads', () => {
+	it('reads each checked mount field once, so a getter cannot swap a value after its check', () => {
+		const source = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(2)))
+		const steps = createRecorder<readonly []>()
+		const reads: string[] = []
+		const mount: PhaseMountOptions = {
+			workflow: source.workflow,
+			escalate: steps.handler,
+			options: { tasks: { t0: { metadata: { source: 'mount' } } } },
+			bail: true,
+			functions: { f: returnWorkflowValue },
+			silence: 25,
+		}
+		// The first read of each field returns the checked value; every later read returns an invalid one.
+		Object.defineProperties(
+			mount,
+			Object.fromEntries(
+				Object.entries(mount).map(([key, value]) => [
+					key,
+					{
+						enumerable: true,
+						get: () => {
+							reads.push(key)
+							return reads.filter((read) => read === key).length === 1 ? value : 'swapped'
+						},
+					},
+				]),
+			),
+		)
+
+		const phase = new Phase(source.snapshot(), mount)
+		phase.task('t0')?.start()
+
+		expect([...reads].sort()).toEqual([
+			'bail',
+			'escalate',
+			'functions',
+			'options',
+			'silence',
+			'workflow',
+		])
+		expect(phase.workflow).toBe(source.workflow)
+		expect(phase.bail).toBe(true)
+		expect(phase.task('t0')?.snapshot().metadata).toEqual({ source: 'mount' })
+		expect(phase.task('t0')?.silence).toBe(25)
+		expect(steps.count).toBe(1)
+	})
+})
+
 describe('Phase — constructor refusals', () => {
 	it.for<readonly [string, (mount: PhaseMountOptions) => unknown]>([
 		['no bag', () => undefined],
