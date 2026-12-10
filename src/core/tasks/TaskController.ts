@@ -3,12 +3,21 @@ import type {
 	TaskActivityInput,
 	TaskContext,
 	TaskControllerInterface,
+	TaskControllerOptions,
 	TaskInterface,
 	TaskResult,
 } from '../types.js'
 import type { JSONRecord, Result } from '@orkestrel/contract'
 import type { WorkflowError } from '../errors.js'
-import { isTerminalStatus } from '../helpers.js'
+import { isAbortSignal } from '@orkestrel/abort'
+import {
+	isFunction,
+	isObject,
+	isSafeInteger,
+	requiredOption,
+	resolveOptionFields,
+} from '@orkestrel/contract'
+import { buildWorkflowOptionError, isTerminalStatus } from '../helpers.js'
 
 /**
  * Implements the attempt-scoped handle a {@link import('./types.js').WorkflowFunction} receives.
@@ -32,6 +41,30 @@ import { isTerminalStatus } from '../helpers.js'
  *   by mutating the tree.
  * - **Event-free.** Like the runner `Controller`, the per-task handle carries no Emitter;
  *   observe the W-b entities' own emitters (`task.emitter` / `phase.emitter`) instead.
+ *
+ * @example
+ * ```ts
+ * import { createWorkflow, TaskController } from '@orkestrel/workflow'
+ *
+ * const workflow = createWorkflow({
+ * 	id: 'release',
+ * 	name: 'Release',
+ * 	phases: [{ id: 'build', name: 'Build', tasks: [{ id: 'compile', name: 'Compile' }] }],
+ * })
+ * const task = workflow.phase('build')?.task('compile')
+ * if (task !== undefined) {
+ * 	const handle = new TaskController({
+ * 		signal: new AbortController().signal,
+ * 		task,
+ * 		attempt: 1,
+ * 		results: () => workflow.results(),
+ * 		report: (input) => task.report(input),
+ * 		pulse: () => task.pulse(),
+ * 	})
+ * 	handle.attempt // 1
+ * 	handle.input // {}
+ * }
+ * ```
  */
 export class TaskController implements TaskControllerInterface {
 	// The folded attempt signal — the workflow abort, the run timeout, and the budget.
@@ -46,23 +79,39 @@ export class TaskController implements TaskControllerInterface {
 	// so the handle reaches up the tree without holding a back-reference to the workflow entity.
 	readonly #results: () => readonly TaskResult[]
 
-	constructor(
-		signal: AbortSignal,
-		input: JSONRecord,
-		task: TaskInterface,
-		attempt: number,
-		results: () => readonly TaskResult[],
-		report: (input: TaskActivityInput) => Result<TaskActivity, WorkflowError>,
-		pulse: () => boolean,
-	) {
-		this.#signal = signal
-		this.#input = input
+	/**
+	 * Builds the attempt-scoped handle one workflow function receives.
+	 *
+	 * @param options - The attempt's signal, task, ownership token, and runner-owned closures
+	 * @throws {WorkflowError} `SCHEDULE` when the bag or one of its fields is invalid
+	 */
+	constructor(options: TaskControllerOptions) {
+		const resolved = resolveOptionFields(
+			options,
+			{
+				signal: requiredOption(isAbortSignal),
+				task: requiredOption(isObject),
+				attempt: requiredOption((value): value is number => isSafeInteger(value) && value >= 1, {
+					limit: 'a positive safe integer',
+				}),
+				results: requiredOption(isFunction),
+				report: requiredOption(isFunction),
+				pulse: requiredOption(isFunction),
+			},
+			{
+				door: 'new TaskController',
+				refuse: (fault) => buildWorkflowOptionError('SCHEDULE', 'new TaskController', fault),
+			},
+		)
+		const { task } = options
+		this.#signal = resolved.signal
+		this.#input = task.snapshot().metadata
 		this.#task = task.context
-		this.#attempt = attempt
+		this.#attempt = resolved.attempt
 		this.#entity = task
-		this.#results = results
-		this.#report = report
-		this.#pulse = pulse
+		this.#results = options.results
+		this.#report = options.report
+		this.#pulse = options.pulse
 	}
 
 	get signal(): AbortSignal {

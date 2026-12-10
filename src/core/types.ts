@@ -1,3 +1,4 @@
+import type { AbortInterface } from '@orkestrel/abort'
 import type { BudgetInterface, TokenUsage } from '@orkestrel/budget'
 import type { JSONRecord, JSONValue, Result } from '@orkestrel/contract'
 import type { EmitterErrorHandler, EmitterHooks, EmitterInterface } from '@orkestrel/emitter'
@@ -816,6 +817,97 @@ export interface WorkflowOptions {
 	readonly silence?: number
 }
 
+/**
+ * Declares the mount options for a live {@link PhaseInterface} — the one options object its
+ * constructor takes after its {@link PhaseSnapshot}, binding the phase to the tree it joins.
+ *
+ * @remarks
+ * - **Why separate from {@link PhaseOptions}.** {@link PhaseOptions} is the public per-phase
+ *   bag a consumer supplies through {@link WorkflowOptions.phases}; it stays unchanged. This
+ *   bag is the construction wiring a {@link WorkflowInterface} owns and a consumer never
+ *   writes: the parent it navigates up to, the cascade step, and the workflow-level values the
+ *   tree threads down. The consumer's bag rides whole under `options`, so the phase reads it
+ *   exactly as it does today (each key once, a throwing accessor surfacing where it surfaces now).
+ * - **Positional contract.** `new Phase(snapshot, mount)` — the snapshot is the one primary
+ *   input the phase cannot exist without; every other former positional value (including the
+ *   former positional `bail`) is a key here.
+ * - **Short keys.** `escalate` is the upward step of the cascade (the phase calls it after it
+ *   re-derives, so the workflow re-derives next); `bail` is the explicit workflow failure-policy
+ *   override and wins over the snapshot's persisted per-phase `bail` when present; `functions` is
+ *   the workflow-level {@link WorkflowRegistry} each initial and later-minted task resolves its
+ *   `behavior` against; `silence` is the workflow-level default silence window handed to each task.
+ *
+ * - **Option resolution.** Construction resolves the bag through `resolveOptionFields`; the
+ *   consumer's `options` is declared as an optional non-null object (guarded with `isObject`),
+ *   never a group, so the bag is passed whole and each key is read once.
+ *
+ * @throws {@link WorkflowError} `SCHEDULE` — raised by the constructor when the bag or one of its
+ *   fields is invalid, or a silence value is out of range
+ * @throws {@link WorkflowError} `RESTORE` / `MUTATION` — propagated from task construction when a
+ *   task's metadata cannot be read safely or its `activity` is malformed, and `MUTATION` when two
+ *   tasks share one id
+ * @throws A throwing consumer getter on `options` other than `metadata` propagates unwrapped
+ */
+export interface PhaseMountOptions {
+	/** Holds the live parent {@link WorkflowInterface} the phase navigates up to. */
+	readonly workflow: WorkflowInterface
+	/** Holds the cascade step the phase calls after it re-derives, so the workflow re-derives next. */
+	readonly escalate: () => void
+	/** Holds the consumer's {@link PhaseOptions} for this phase (`on` / `error` / per-task `tasks`), read once. */
+	readonly options?: PhaseOptions
+	/** Overrides the snapshot's persisted per-phase `bail` — the workflow-level "re-run under one uniform policy" knob. */
+	readonly bail?: boolean
+	/** Holds the workflow-level {@link WorkflowRegistry} each task's `behavior` name resolves against. */
+	readonly functions?: WorkflowRegistry
+	/** Sets the workflow-level default silence window (`1..MAX_TIMER_MS`) handed to each task. */
+	readonly silence?: number
+}
+
+/**
+ * Declares the mount options for a live {@link TaskInterface} — the one options object its
+ * constructor takes after its {@link TaskSnapshot}, binding the task to the phase it joins.
+ *
+ * @remarks
+ * - **Why separate from {@link TaskOptions}.** {@link TaskOptions} is the public per-task bag a
+ *   consumer supplies through {@link PhaseOptions.tasks}; it stays unchanged and rides whole under
+ *   `options`. This bag is the construction wiring a {@link PhaseInterface} owns.
+ * - **Positional contract.** `new Task(snapshot, mount)` — the {@link TaskSnapshot} is the one
+ *   primary input and carries the task's identity and its whole restore state (`status`, `result`,
+ *   `metadata`, `attempts`, `behavior`, `retries`, `timeout`, `activity`), so none of those is a
+ *   separate argument. The task derives its {@link TaskContext} from `phase.context` and the
+ *   snapshot and reads its {@link WorkflowInterface} from `phase.workflow`, so the lineage cannot
+ *   drift from the phase that mounts it. A fresh task is built
+ *   from a pending snapshot, such as the one {@link import('./helpers.js').taskDefinitionToSnapshot} returns.
+ * - **Metadata precedence.** `options.metadata` wins over the snapshot's `metadata` when present,
+ *   as it does today.
+ * - **Short keys.** `escalate` is the upward step of the cascade (the task calls it after its own
+ *   event, so the phase re-derives); `handler` is the runtime-only counterpart of the snapshot's
+ *   `behavior`, resolved once by the phase against the workflow registry; `silence` is the
+ *   workflow-level default window that `options.silence` overrides for this one task.
+ * - **Option resolution.** Construction resolves the bag through `resolveOptionFields`; the
+ *   consumer's `options` is declared as an optional non-null object (guarded with `isObject`),
+ *   never a group, so it is passed whole and each key is read once.
+ *
+ * @throws {@link WorkflowError} `SCHEDULE` — raised by the constructor when the bag or one of its
+ *   fields is invalid, or the effective silence is out of range
+ * @throws {@link WorkflowError} `RESTORE` — raised when the effective metadata cannot be read or
+ *   cloned safely
+ * @throws {@link WorkflowError} `MUTATION` — raised when `snapshot.activity` is malformed
+ * @throws A throwing consumer getter on `options` other than `metadata` propagates unwrapped
+ */
+export interface TaskMountOptions {
+	/** Holds the live parent {@link PhaseInterface} the task navigates up to and whose `context` and `workflow` carry its lineage. */
+	readonly phase: PhaseInterface
+	/** Holds the cascade step the task calls after its own event, so the phase re-derives. */
+	readonly escalate: () => void
+	/** Holds the consumer's {@link TaskOptions} for this task (`on` / `error` / `metadata` / `silence`), read once. */
+	readonly options?: TaskOptions
+	/** Holds the runtime-only handler the phase resolved once for the snapshot's `behavior`; omitted for no handler. */
+	readonly handler?: WorkflowFunction
+	/** Sets the workflow-level default silence window (`1..MAX_TIMER_MS`) that `options.silence` overrides. */
+	readonly silence?: number
+}
+
 // === Entity interfaces (the live W-b state machines)
 //
 // Mutation authority is bottom-up and native: `add` / `remove` / `move` / `update`
@@ -1421,6 +1513,7 @@ export interface WorkflowInterface {
 export interface CollectionEntry<TPatch> {
 	readonly id: string
 	readonly status: LifecycleStatus
+	/** Applies an already validated patch to the entry. */
 	patch(value: TPatch): void
 }
 
@@ -1757,6 +1850,40 @@ export interface TaskControllerInterface {
 	wait(): Promise<void>
 	/** Lists every settled task's result across already-finished phases — the result tree, read-only. */
 	results(): readonly TaskResult[]
+}
+
+/**
+ * Declares the construction options for a {@link TaskControllerInterface} — the one options
+ * object its constructor takes, so no positional value follows.
+ *
+ * @remarks
+ * - **Positional contract.** `new TaskController(options)` — the handle cannot exist without any
+ *   of these, so there is no primary input to lift out of the bag.
+ * - **Closures are runner-owned.** `results`, `report`, and `pulse` are supplied by the
+ *   {@link WorkflowRunnerInterface} per attempt: `report` / `pulse` refuse after `signal` aborts or
+ *   a retry supersedes this handle, and `results` reads the live workflow's settled results on
+ *   demand, so the handle holds no back-reference to the workflow entity.
+ * - **Derived members.** The handle's `task` context is read from `task.context`, its `input`
+ *   from `task.snapshot().metadata`, and its `paused` / `wait` gates from `task.phase` and
+ *   `task.workflow`.
+ * - **Option resolution.** Construction resolves the bag through `resolveOptionFields`.
+ *
+ * @throws {@link WorkflowError} `SCHEDULE` — raised by the constructor when the bag or one of its
+ *   fields is invalid
+ */
+export interface TaskControllerOptions {
+	/** Holds the folded attempt signal — the per-attempt deadline, task stop/skip, workflow cancellation, or sibling fail-fast. */
+	readonly signal: AbortSignal
+	/** Holds the live {@link TaskInterface} the handle serves; its `context`, `phase`, and `workflow` back the handle. */
+	readonly task: TaskInterface
+	/** Holds the one-based persisted launch the handle represents. */
+	readonly attempt: number
+	/** Reads every settled task's result across the already-finished phases. */
+	readonly results: () => readonly TaskResult[]
+	/** Commits a complete activity replacement while this attempt still owns the task. */
+	readonly report: (input: TaskActivityInput) => Result<TaskActivity, WorkflowError>
+	/** Confirms liveness while this attempt still owns the task. */
+	readonly pulse: () => boolean
 }
 
 /**
@@ -2423,6 +2550,39 @@ export interface ControllerInterface<TInput, TResult> {
 	 * @param reason - An optional cancellation reason carried on the signal
 	 */
 	abort(reason?: unknown): void
+}
+
+/**
+ * Declares the construction options for a {@link ControllerInterface} — the one options object
+ * its constructor takes, so no positional value follows.
+ *
+ * @remarks
+ * - **Positional contract.** `new Controller(options)` — the {@link RunnerInterface} builds one
+ *   per unit it dispatches, and the handle cannot exist without any of these.
+ * - **Cancellation split.** `signal` is the queue attempt's signal, which any-combines the unit's
+ *   own `abort`, the runner-level abort, and the per-attempt timeout; `abort` is the unit's own
+ *   handle and the source of truth for `aborted` and `abort(reason)`.
+ * - **Spawn.** `spawn` is the runner's launch-a-sibling callback; it routes the sibling through the
+ *   same queue (see {@link ControllerInterface.spawn} for the inline-await deadlock caveat).
+ * - **Option resolution.** Construction resolves the bag through `resolveOptionFields`.
+ *
+ * @typeParam TInput - The unit's work input
+ * @typeParam TResult - The value a unit resolves
+ *
+ * @throws {@link WorkflowError} `SCHEDULE` — raised by the constructor when the bag or one of its
+ *   fields is invalid
+ */
+export interface ControllerOptions<TInput, TResult> {
+	/** Holds the unit's identifier. */
+	readonly id: string
+	/** Holds the unit's work payload. */
+	readonly input: TInput
+	/** Holds the unit's own cancellation handle — the source of truth for `aborted` and `abort`. */
+	readonly abort: AbortInterface
+	/** Holds the queue attempt's signal — it fires on the unit abort, the runner abort, or the timeout. */
+	readonly signal: AbortSignal
+	/** Launches a sibling unit through the same queue and resolves its result. */
+	readonly spawn: (input: TInput) => Promise<TResult>
 }
 
 /**

@@ -39,11 +39,13 @@ import { cloneWorkflowSnapshot } from '../cloners.js'
 export class InMemoryWorkflowStore implements WorkflowStoreInterface {
 	readonly #snapshots = new Map<string, WorkflowSnapshot>()
 
+	/** Resolves a copy of the persisted snapshot for `id`, or `undefined` if none is stored. */
 	get(id: string): Promise<WorkflowSnapshot | undefined> {
 		const snapshot = this.#snapshots.get(id)
 		return Promise.resolve(snapshot === undefined ? undefined : cloneWorkflowSnapshot(snapshot))
 	}
 
+	/** Inserts or replaces a copy of the snapshot under its own `id`. */
 	set(snapshot: WorkflowSnapshot): Promise<void> {
 		// Insert / replace under the snapshot's own id (no separate id param).
 		const owned = cloneWorkflowSnapshot(snapshot)
@@ -51,6 +53,7 @@ export class InMemoryWorkflowStore implements WorkflowStoreInterface {
 		return Promise.resolve()
 	}
 
+	/** Drops the snapshot stored under `id`; an absent id is a no-op. */
 	delete(id: string): Promise<void> {
 		// Drop by id; `Map.delete` of an absent id is already a no-op (no throw).
 		this.#snapshots.delete(id)

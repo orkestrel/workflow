@@ -12,6 +12,7 @@ import {
 	buildPhaseContext,
 	buildTaskContext,
 	buildWorkflowContext,
+	buildWorkflowOptionError,
 	canTransitionTask,
 	captureWorkflowOptions,
 	collectResults,
@@ -49,7 +50,8 @@ import {
 } from '@src/core'
 import { describe, expect, it } from 'vitest'
 import { isAbortSignal, linkSignal } from '@orkestrel/abort'
-import { FAULT_LIMIT, failure, repairValue, success } from '@orkestrel/contract'
+import type { OptionFault } from '@orkestrel/contract'
+import { FAULT_LIMIT, failure, optionFaultToError, repairValue, success } from '@orkestrel/contract'
 import { captureError, createRecorder, waitForDelay } from '@orkestrel/test'
 import {
 	createErrorRecorder,
@@ -1194,6 +1196,34 @@ describe('requireConcurrency — the one refusal of a throttle no queue can take
 			expect(isWorkflowError(error) && error.message).toContain('drop the key')
 		},
 	)
+})
+
+describe('buildWorkflowOptionError — the one translation of a constructor option fault', () => {
+	const FAULTS: readonly OptionFault[] = [
+		{ reason: 'missing', path: ['workflow'], key: 'workflow' },
+		{ reason: 'unknown', path: ['extra'], key: 'extra', known: ['workflow'] },
+		{ reason: 'invalid', path: ['silence'], key: 'silence', limit: 'a number', received: 'soon' },
+	]
+
+	it.for(FAULTS)(
+		'wraps a $reason fault as a WorkflowError carrying the code and the door',
+		(fault) => {
+			const error = buildWorkflowOptionError('SCHEDULE', 'new Phase', fault)
+
+			expect(isWorkflowError(error)).toBe(true)
+			expect(error.code).toBe('SCHEDULE')
+			expect(error.context).toEqual({ door: 'new Phase' })
+			expect(error.message).toBe(optionFaultToError(fault, 'new Phase').message)
+			expect(error.message).toContain('new Phase')
+		},
+	)
+
+	it('carries the code it is handed', () => {
+		const fault: OptionFault = { reason: 'missing', path: ['id'], key: 'id' }
+
+		expect(buildWorkflowOptionError('RESTORE', 'new Task', fault).code).toBe('RESTORE')
+		expect(buildWorkflowOptionError('SCHEDULE', 'new Task', fault).code).toBe('SCHEDULE')
+	})
 })
 
 describe('requireRunnable — what refuses a run before it claims the tree', () => {

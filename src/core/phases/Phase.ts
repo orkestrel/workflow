@@ -5,7 +5,7 @@ import type {
 	PhaseContext,
 	PhaseEventMap,
 	PhaseInterface,
-	PhaseOptions,
+	PhaseMountOptions,
 	PhaseSnapshot,
 	PhaseUpdate,
 	TaskDefinition,
@@ -19,7 +19,23 @@ import type {
 	WorkflowInterface,
 	WorkflowRegistry,
 } from '../types.js'
-import { failure, preview } from '@orkestrel/contract'
+import {
+	arrayOf,
+	failure,
+	isBoolean,
+	isFiniteNumber,
+	isFunction,
+	isNonEmptyString,
+	isNumber,
+	isObject,
+	isRecord,
+	isString,
+	optionalOption,
+	pickDefined,
+	preview,
+	requiredOption,
+	resolveOptionFields,
+} from '@orkestrel/contract'
 import { Emitter } from '@orkestrel/emitter'
 import { phaseUpdateContract, taskDefinitionContract } from '../contracts.js'
 import { WorkflowError } from '../errors.js'
@@ -27,14 +43,16 @@ import {
 	admitDefinition,
 	admitPatch,
 	buildPhaseContext,
-	buildTaskContext,
+	buildWorkflowOptionError,
 	derivePhaseStatus,
 	findFailure,
 	isTerminalStatus,
+	requireTimerBound,
 	taskDefinitionToSnapshot,
 } from '../helpers.js'
 import { Task } from '../tasks/Task.js'
 import { TaskManager } from '../tasks/TaskManager.js'
+import { isLifecycleStatus, isWorkflowInterface } from '../validators.js'
 
 /**
  * Implements the live derived state machine (W-b) for one phase — an observable whose
@@ -91,6 +109,19 @@ import { TaskManager } from '../tasks/TaskManager.js'
  *   own terminal forcing) always release a parked {@link wait} waiter, mirroring
  *   {@link import('../Workflow.js').Workflow.destroy}'s cascade — a permanently-ended phase
  *   has nothing left to pause for.
+ *
+ * @example
+ * ```ts
+ * import { createWorkflow, Phase } from '@orkestrel/workflow'
+ *
+ * const workflow = createWorkflow({ id: 'release', name: 'Release', phases: [] })
+ * const phase = new Phase(
+ * 	{ id: 'build', name: 'Build', status: 'pending', bail: false, tasks: [] },
+ * 	{ workflow, escalate: () => {} },
+ * )
+ * phase.status // 'pending'
+ * phase.workflow === workflow // true
+ * ```
  */
 export class Phase implements PhaseInterface {
 	readonly #id: string
@@ -127,25 +158,65 @@ export class Phase implements PhaseInterface {
 	// `resume` / `stop` / `skip`.
 	#gate: PromiseWithResolvers<void> | undefined
 
-	constructor(
-		snapshot: PhaseSnapshot,
-		workflow: WorkflowInterface,
-		escalate: () => void,
-		options?: PhaseOptions,
-		bail?: boolean,
-		functions?: WorkflowRegistry,
-		silence?: number,
-	) {
+	/**
+	 * Builds one live phase from its snapshot, wired to the workflow it joins.
+	 *
+	 * @param snapshot - The phase's persisted state, including its nested task snapshots
+	 * @param mount - The wiring: the parent workflow, the cascade step, and the values the tree threads down
+	 * @throws {WorkflowError} `RESTORE` when the snapshot is not a structurally valid phase snapshot, or
+	 *   when a task's metadata cannot be read safely
+	 * @throws {WorkflowError} `SCHEDULE` when the mount bag or one of its fields is invalid, or its
+	 *   `silence` is out of range
+	 * @throws {WorkflowError} `MUTATION` when a task's `activity` is malformed or two tasks share one id
+	 */
+	constructor(snapshot: PhaseSnapshot, mount: PhaseMountOptions) {
+		resolveOptionFields(
+			snapshot,
+			{
+				id: requiredOption(isNonEmptyString),
+				name: requiredOption(isNonEmptyString),
+				description: optionalOption(isString),
+				status: requiredOption(isLifecycleStatus),
+				override: optionalOption(isLifecycleStatus),
+				bail: requiredOption(isBoolean),
+				// A persisted out-of-range value restores for inspection and a run refuses it, so only the type is checked.
+				concurrency: optionalOption(isNumber),
+				tasks: requiredOption(arrayOf(isRecord)),
+			},
+			{
+				door: 'new Phase',
+				refuse: (fault) => buildWorkflowOptionError('RESTORE', 'new Phase', fault),
+			},
+		)
+		const resolved = resolveOptionFields(
+			mount,
+			{
+				workflow: requiredOption(isWorkflowInterface),
+				escalate: requiredOption(isFunction),
+				options: optionalOption(isObject),
+				bail: optionalOption(isBoolean),
+				functions: optionalOption(isObject),
+				silence: optionalOption(isFiniteNumber, {
+					normalize: (value) => requireTimerBound(value, 'silence'),
+				}),
+			},
+			{
+				door: 'new Phase',
+				refuse: (fault) => buildWorkflowOptionError('SCHEDULE', 'new Phase', fault),
+			},
+		)
+		const { options, functions } = mount
 		const on = options?.on
 		const error = options?.error
 		const tasks = options?.tasks
+		const bail = resolved.bail
 		this.#id = snapshot.id
 		this.#name = snapshot.name
 		this.#description = snapshot.description
-		this.#workflow = workflow
-		this.#escalateUp = escalate
+		this.#workflow = resolved.workflow
+		this.#escalateUp = resolved.escalate
 		this.#functions = functions
-		this.#silence = silence
+		this.#silence = resolved.silence
 		const handlers = new Map<string, WorkflowFunction | undefined>()
 		for (const task of snapshot.tasks) {
 			if (task.behavior !== undefined && !handlers.has(task.behavior)) {
@@ -506,24 +577,11 @@ export class Phase implements PhaseInterface {
 		options: TaskOptions | undefined,
 		handler: WorkflowFunction | undefined,
 	): Task {
-		const context = buildTaskContext(this.context, snapshot)
-		return new Task(
-			context,
-			this,
-			this.#workflow,
-			() => this.#recompute(),
-			options,
-			snapshot.status,
-			snapshot.result,
-			snapshot.behavior,
-			snapshot.retries,
-			snapshot.timeout,
-			snapshot.metadata,
-			snapshot.attempts,
-			snapshot.activity,
-			handler,
-			this.#silence,
-		)
+		return new Task(snapshot, {
+			phase: this,
+			escalate: this.#recompute.bind(this),
+			...pickDefined({ options, handler, silence: this.#silence }),
+		})
 	}
 
 	// mint a live task from a TaskDefinition for a live `add` — converts it to an initial

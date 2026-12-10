@@ -8,6 +8,7 @@ import type {
 	PhaseDefinition,
 	PhaseDerivation,
 	TaskControllerInterface,
+	TaskControllerOptions,
 	TaskDefinition,
 	WorkflowRunnerInterface,
 	WorkflowRunnerOptions,
@@ -234,9 +235,13 @@ export const BOUNDED_DIAGNOSTIC_CASES: ReadonlyArray<{
 		name: 'unreadable task metadata',
 		run: (w) => {
 			const task = requireDiagnosticTask(w)
-			return new Task(task.context, task.phase, w, () => {}, {
-				get metadata(): JSONRecord {
-					throw new Error('unreadable')
+			return new Task(task.snapshot(), {
+				phase: task.phase,
+				escalate: () => {},
+				options: {
+					get metadata(): JSONRecord {
+						throw new Error('unreadable')
+					},
 				},
 			})
 		},
@@ -245,7 +250,11 @@ export const BOUNDED_DIAGNOSTIC_CASES: ReadonlyArray<{
 		name: 'non-finite task metadata',
 		run: (w) => {
 			const task = requireDiagnosticTask(w)
-			return new Task(task.context, task.phase, w, () => {}, { metadata: { value: Number.NaN } })
+			return new Task(task.snapshot(), {
+				phase: task.phase,
+				escalate: () => {},
+				options: { metadata: { value: Number.NaN } },
+			})
 		},
 	},
 	{ name: 'snapshot storage key', run: (w) => cloneWorkflowSnapshot(w.snapshot(), 'other') },
@@ -420,7 +429,7 @@ export function buildAppendedWorkflow(phases: readonly PhaseDefinition[]): Workf
 	const workflow = createWorkflow({ id: 'w', name: 'W', phases: [] })
 	for (const phase of phases) {
 		workflow.phases.append(
-			new Phase(phaseDefinitionToSnapshot(phase, false), workflow, () => undefined),
+			new Phase(phaseDefinitionToSnapshot(phase, false), { workflow, escalate: () => undefined }),
 		)
 	}
 	return workflow
@@ -894,7 +903,13 @@ export function buildController<TInput, TResult>(
 ): WorkflowControllerFixture<TInput, TResult> {
 	const id = crypto.randomUUID()
 	const abort = createAbort()
-	const controller = new Controller<TInput, TResult>(id, input, abort, abort.signal, spawn)
+	const controller = new Controller<TInput, TResult>({
+		id,
+		input,
+		abort,
+		signal: abort.signal,
+		spawn,
+	})
 	return { controller, id }
 }
 
@@ -1092,21 +1107,34 @@ export function requireTask(
 	return requireValue(workflow.phase(phase)?.task(task), `expected task '${phase}/${task}'`)
 }
 
+/** Builds the construction options of a real TaskController over a live task. */
+export function buildTaskControllerOptions(
+	task: TaskInterface,
+	signal: AbortSignal,
+	results: () => readonly TaskResult[],
+): TaskControllerOptions {
+	return {
+		signal,
+		task,
+		attempt: Math.max(1, task.attempts),
+		results,
+		report: (input) => task.report(input),
+		pulse: () => task.pulse(),
+	}
+}
+
 /** Builds a real TaskController over a live task for direct handle tests. */
 export function createTaskControllerFixture(
 	task: TaskInterface,
 	signal: AbortSignal,
 	results: () => readonly TaskResult[],
 ): TaskController {
-	return new TaskController(
-		signal,
-		task.snapshot().metadata,
-		task,
-		task.attempts,
-		results,
-		(input) => task.report(input),
-		() => task.pulse(),
-	)
+	return new TaskController(buildTaskControllerOptions(task, signal, results))
+}
+
+/** Reads no settled results — the empty result tree a fixture handle reports. */
+export function readNoResults(): readonly TaskResult[] {
+	return []
 }
 
 /**

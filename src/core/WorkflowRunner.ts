@@ -644,15 +644,13 @@ export class WorkflowRunner implements WorkflowRunnerInterface {
 				return
 			}
 			if (task.status !== 'running') return
-			// The task's open `metadata` bag is on its snapshot (the live `TaskContext` carries only
-			// lineage), so read it from there — the task's input the handler may inspect.
-			const handle = new TaskController(
+			// The handle derives its `input` (the task's open `metadata` bag) from the task's snapshot.
+			const handle = new TaskController({
 				signal,
-				task.snapshot().metadata,
 				task,
 				attempt,
-				() => workflow.results(),
-				(input) =>
+				results: () => workflow.results(),
+				report: (input) =>
 					ownsAttempt(execution.owners, task, attempt) && !signal.aborted
 						? task.report(input)
 						: failure(
@@ -662,8 +660,9 @@ export class WorkflowRunner implements WorkflowRunnerInterface {
 									{ task: task.id, attempt },
 								),
 							),
-				() => ownsAttempt(execution.owners, task, attempt) && !signal.aborted && task.pulse(),
-			)
+				pulse: () =>
+					ownsAttempt(execution.owners, task, attempt) && !signal.aborted && task.pulse(),
+			})
 			const invocation = new TaskAttempt()
 			try {
 				// Invoke the task's own resolved handler directly. `undefined` is reachable here only

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { createAbort } from '@orkestrel/abort'
-import { createRecorder, waitForDelay } from '@orkestrel/test'
-import { Controller } from '../../../src/core/Controller.js'
-import { buildController } from '../../setup.js'
+import { captureError, createRecorder, waitForDelay } from '@orkestrel/test'
+import { Controller, isWorkflowError } from '@src/core'
+import { buildController, rejectWorkflowSpawn } from '../../setup.js'
 
 describe('Controller', () => {
 	it('reflects the unit id, input, signal, and aborted state', () => {
@@ -84,13 +84,13 @@ describe('Controller', () => {
 		const unit = createAbort()
 		const parent = createAbort()
 		const signal = AbortSignal.any([unit.signal, parent.signal])
-		const controller = new Controller<string, number>(
-			crypto.randomUUID(),
-			'payload',
-			unit,
+		const controller = new Controller<string, number>({
+			id: crypto.randomUUID(),
+			input: 'payload',
+			abort: unit,
 			signal,
-			() => Promise.reject(new Error('no spawn')),
-		)
+			spawn: () => Promise.reject(new Error('no spawn')),
+		})
 		const settled = createRecorder<readonly []>()
 		const waiting = controller.wait().then(() => settled.handler())
 		// Park across real macrotasks — neither signal has fired, so it must stay pending.
@@ -104,6 +104,48 @@ describe('Controller', () => {
 		// `wait` keyed off the combined `signal`, not the unit's own cancellation.
 		expect(controller.signal.aborted).toBe(true)
 		expect(controller.aborted).toBe(false)
+	})
+
+	it('carries an undefined input through without refusing it', () => {
+		const abort = createAbort()
+		const controller = new Controller<undefined, number>({
+			id: 'unit',
+			input: undefined,
+			abort,
+			signal: abort.signal,
+			spawn: () => Promise.resolve(1),
+		})
+		expect(controller.input).toBeUndefined()
+		expect(controller.id).toBe('unit')
+	})
+
+	it.for<readonly [string, Readonly<Record<string, unknown>> | undefined]>([
+		['no bag', undefined],
+		['an empty id', { id: '' }],
+		['a non-signal signal', { signal: {} }],
+		['a missing abort', { abort: undefined }],
+		['a non-function spawn', { spawn: 'no' }],
+		['an undeclared key', { extra: true }],
+	])('refuses %s with SCHEDULE', ([, override]) => {
+		const abort = createAbort()
+		const valid = {
+			id: 'unit',
+			input: 'payload',
+			abort,
+			signal: abort.signal,
+			spawn: rejectWorkflowSpawn,
+		}
+		const bag = override === undefined ? undefined : { ...valid, ...override }
+
+		const error = captureError(() => Reflect.construct(Controller, [bag]))
+
+		expect(isWorkflowError(error) && error.code).toBe('SCHEDULE')
+	})
+
+	it('refuses an empty bag with SCHEDULE', () => {
+		const error = captureError(() => Reflect.construct(Controller, [{}]))
+
+		expect(isWorkflowError(error) && error.code).toBe('SCHEDULE')
 	})
 
 	it('resolves multiple concurrent waits on a single abort', async () => {

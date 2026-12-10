@@ -11,7 +11,7 @@ import type {
 	TaskEventMap,
 	TaskFailure,
 	TaskInterface,
-	TaskOptions,
+	TaskMountOptions,
 	TaskResult,
 	TaskSnapshot,
 	TaskUpdate,
@@ -26,7 +26,16 @@ import {
 	failure,
 	preview,
 	isContractError,
+	isFiniteNumber,
+	isFunction,
+	isInteger,
+	isNonEmptyString,
+	isNumber,
+	isObject,
 	isString,
+	optionalOption,
+	requiredOption,
+	resolveOptionFields,
 	success,
 } from '@orkestrel/contract'
 import { Emitter } from '@orkestrel/emitter'
@@ -34,7 +43,15 @@ import { createTimeout } from '@orkestrel/timeout'
 import { cloneTaskActivity } from '../cloners.js'
 import { taskUpdateContract } from '../contracts.js'
 import { WorkflowError, isWorkflowError } from '../errors.js'
-import { admitPatch, buildTaskContext, canTransitionTask, resolveTaskSilence } from '../helpers.js'
+import {
+	admitPatch,
+	buildTaskContext,
+	buildWorkflowOptionError,
+	canTransitionTask,
+	requireTimerBound,
+	resolveTaskSilence,
+} from '../helpers.js'
+import { isLifecycleStatus } from '../validators.js'
 
 /**
  * Implements the live leaf state machine (W-b) for one task — an observable, guarded
@@ -52,7 +69,7 @@ import { admitPatch, buildTaskContext, canTransitionTask, resolveTaskSilence } f
  * - **Snapshot fidelity.** A leaf needs no override: `skipped` / `stopped` are explicit terminal
  *   statuses, and restore reinstates the leaf directly from {@link TaskSnapshot.status}.
  * - **The cascade.** Every status change records its boxed result (when any), fires the leaf's
- *   own event, then calls the parent phase's `#recompute` (injected at construction) so the
+ *   own event, then calls the mount's `escalate` step (injected at construction) so the
  *   transition propagates up (Task → Phase → Workflow re-derive). The own-event-before-cascade
  *   order means an observer sees the cause (this leaf changed) before the effect (the parents
  *   re-derive) — the project precedent (`Runner.#settle` emits its own `fail` before propagating).
@@ -67,6 +84,20 @@ import { admitPatch, buildTaskContext, canTransitionTask, resolveTaskSilence } f
  *   workflow-level {@link import('../types.js').WorkflowOptions.functions} registry — and is
  *   never persisted; `undefined` when `behavior` is omitted or unregistered. Only omission is a
  *   deliberate no-op; unresolved named work is rejected before dispatch.
+ *
+ * @example
+ * ```ts
+ * import { createWorkflow } from '@orkestrel/workflow'
+ *
+ * const workflow = createWorkflow({
+ * 	id: 'release',
+ * 	name: 'Release',
+ * 	phases: [{ id: 'build', name: 'Build', tasks: [{ id: 'compile', name: 'Compile' }] }],
+ * })
+ * const task = workflow.phase('build')?.task('compile')
+ * task?.status // 'pending'
+ * task?.workflow === workflow // true
+ * ```
  */
 export class Task implements TaskInterface {
 	readonly #context: TaskContext
@@ -74,7 +105,7 @@ export class Task implements TaskInterface {
 	readonly #workflow: WorkflowInterface
 	// Propagate a status change up to the parent phase (which re-derives, then escalates to the
 	// workflow) — injected by the parent so the leaf needs no back-reference plumbing of its own.
-	readonly #recompute: () => void
+	readonly #escalate: () => void
 	readonly #metadata: JSONRecord
 	// The push observation surface — owned, never inherited. The emitter isolates a
 	// listener throw (routing it to the `error` handler), so it can never escape into a
@@ -105,43 +136,78 @@ export class Task implements TaskInterface {
 	#gate: PromiseWithResolvers<void> | undefined
 	#timerSignal: AbortSignal | undefined
 
-	constructor(
-		context: TaskContext,
-		phase: PhaseInterface,
-		workflow: WorkflowInterface,
-		recompute: () => void,
-		options?: TaskOptions,
-		status: LifecycleStatus = 'pending',
-		result?: TaskResult,
-		behavior?: string,
-		retries?: number,
-		timeout?: number,
-		metadata: JSONRecord = {},
-		attempts = 0,
-		activity?: TaskActivity,
-		handler?: WorkflowFunction,
-		silence?: number,
-	) {
-		this.#context = buildTaskContext(context.phase, context)
+	/**
+	 * Builds one live task from its snapshot, wired to the phase it joins.
+	 *
+	 * @param snapshot - The task's identity and whole restore state
+	 * @param mount - The wiring: the parent phase, the cascade step, and the runtime-only values
+	 * @throws {WorkflowError} `RESTORE` when the snapshot is not a structurally valid task snapshot, or
+	 *   when the effective metadata cannot be read or cloned safely
+	 * @throws {WorkflowError} `SCHEDULE` when the mount bag or one of its fields is invalid, or the
+	 *   effective silence is out of range
+	 * @throws {WorkflowError} `MUTATION` when `snapshot.activity` is malformed
+	 */
+	constructor(snapshot: TaskSnapshot, mount: TaskMountOptions) {
+		resolveOptionFields(
+			snapshot,
+			{
+				id: requiredOption(isNonEmptyString),
+				name: requiredOption(isNonEmptyString),
+				description: optionalOption(isString),
+				status: requiredOption(isLifecycleStatus),
+				result: optionalOption(isObject),
+				metadata: requiredOption(isObject),
+				attempts: requiredOption(isInteger),
+				behavior: optionalOption(isString),
+				// A persisted out-of-range value restores for inspection and a run refuses it, so only the type is checked.
+				retries: optionalOption(isNumber),
+				timeout: optionalOption(isNumber),
+				activity: optionalOption(isObject),
+			},
+			{
+				door: 'new Task',
+				refuse: (fault) => buildWorkflowOptionError('RESTORE', 'new Task', fault),
+			},
+		)
+		const resolved = resolveOptionFields(
+			mount,
+			{
+				phase: requiredOption(isObject),
+				escalate: requiredOption(isFunction),
+				options: optionalOption(isObject),
+				// A registry value is carried verbatim: a non-callable one restores for inspection and a run
+				// refuses it as non-drivable, so this field admits whatever the phase resolved.
+				handler: optionalOption((_value): _value is unknown => true),
+				silence: optionalOption(isFiniteNumber, {
+					normalize: (value) => requireTimerBound(value, 'silence'),
+				}),
+			},
+			{
+				door: 'new Task',
+				refuse: (fault) => buildWorkflowOptionError('SCHEDULE', 'new Task', fault),
+			},
+		)
+		const { phase, options, handler } = mount
+		this.#context = buildTaskContext(phase.context, snapshot)
 		this.#phase = phase
-		this.#workflow = workflow
-		this.#recompute = recompute
+		this.#workflow = phase.workflow
+		this.#escalate = resolved.escalate
 		try {
 			const metadataOption = options?.metadata
-			this.#metadata = cloneJSONRecord(metadataOption ?? metadata)
+			this.#metadata = cloneJSONRecord(metadataOption ?? snapshot.metadata)
 		} catch (error) {
 			if (isContractError(error)) {
 				throw new WorkflowError(
 					'RESTORE',
-					`task ${preview(context.id)} metadata could not be read safely: ${error.message}`,
-					{ task: context.id },
+					`task ${preview(snapshot.id)} metadata could not be read safely: ${error.message}`,
+					{ task: snapshot.id },
 				)
 			}
 			throw new WorkflowError(
 				'RESTORE',
-				`task ${preview(context.id)} metadata could not be read safely`,
+				`task ${preview(snapshot.id)} metadata could not be read safely`,
 				{
-					task: context.id,
+					task: snapshot.id,
 				},
 			)
 		}
@@ -152,29 +218,30 @@ export class Task implements TaskInterface {
 			...(on === undefined ? {} : { on }),
 			...(listenerError === undefined ? {} : { error: listenerError }),
 		})
-		this.#status = status
+		this.#status = snapshot.status
 		// A RESTORE seeds the recorded outcome (present for a `completed` / `failed` leaf), so
 		// the result tree round-trips; a fresh leaf starts with none. A leaf's terminal status
 		// (`skipped` / `stopped`) already encodes a forced state, so the leaf needs no separate
 		// override field — the override round-trip lives on the derived Phase / Workflow nodes.
-		this.#result = result
-		this.#name = context.name
-		this.#description = context.description
+		this.#result = snapshot.result
+		this.#name = snapshot.name
+		this.#description = snapshot.description
 		// Carried verbatim from the TaskDefinition / TaskSnapshot (declarative, persisted).
-		this.#behavior = behavior
-		this.#retries = retries
-		this.#timeout = timeout
-		this.#attempts = attempts
+		this.#behavior = snapshot.behavior
+		this.#retries = snapshot.retries
+		this.#timeout = snapshot.timeout
+		this.#attempts = snapshot.attempts
 		// Resolved once by the caller (Phase) against the functions registry; stored as-is.
 		this.#handler = handler
 		this.#abort = createAbort()
-		this.#silence = resolveTaskSilence(silenceOption, silence)
+		this.#silence = resolveTaskSilence(silenceOption, resolved.silence)
 		this.#onSilence = this.#expire.bind(this)
 		this.#liveness =
 			this.#silence === undefined
 				? undefined
 				: createTimeout({ ms: this.#silence, signal: this.#abort.signal })
-		this.#activity = activity === undefined ? undefined : cloneTaskActivity(activity)
+		this.#activity =
+			snapshot.activity === undefined ? undefined : cloneTaskActivity(snapshot.activity)
 		this.#paused = false
 		this.#gate = undefined
 		this.#timerSignal = undefined
@@ -277,7 +344,7 @@ export class Task implements TaskInterface {
 		// Own event first, then the cascade — an observer sees the cause (this task started) before
 		// the effect (the phase / workflow re-derive), mirroring `Runner.#settle`.
 		this.#emitter.emit('start', this.id)
-		this.#recompute()
+		this.#escalate()
 	}
 
 	complete(value: JSONValue): void {
@@ -307,7 +374,7 @@ export class Task implements TaskInterface {
 		// so the leaf's own event fires before any parent's cascade event (cause before effect).
 		const result = this.#record('completed', Object.freeze({ success: true, value: outcome.value }))
 		this.#emitter.emit('complete', result)
-		this.#recompute()
+		this.#escalate()
 	}
 
 	fail(error: TaskFailure): void {
@@ -329,7 +396,7 @@ export class Task implements TaskInterface {
 			}),
 		)
 		this.#emitter.emit('fail', result)
-		this.#recompute()
+		this.#escalate()
 	}
 
 	skip(): void {
@@ -340,7 +407,7 @@ export class Task implements TaskInterface {
 		this.#finish()
 		this.#abort.abort()
 		this.#emitter.emit('skip')
-		this.#recompute()
+		this.#escalate()
 	}
 
 	stop(): void {
@@ -351,7 +418,7 @@ export class Task implements TaskInterface {
 		this.#finish()
 		this.#abort.abort()
 		this.#emitter.emit('stop')
-		this.#recompute()
+		this.#escalate()
 	}
 
 	report(input: TaskActivityInput): Result<TaskActivity, WorkflowError> {

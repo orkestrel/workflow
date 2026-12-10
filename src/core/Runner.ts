@@ -359,13 +359,13 @@ export class Runner<TInput, TResult> implements RunnerInterface<TInput, TResult>
 		// distinguisher `#settle` reads to tell a graceful `stop`'s never-dispatched rejection
 		// (this branch never ran) from a genuine in-flight failure (this branch did run).
 		this.#dispatched.add(unit.id)
-		const controller = new Controller<TInput, TResult>(
-			unit.id,
-			unit.input,
+		const controller = new Controller<TInput, TResult>({
+			id: unit.id,
+			input: unit.input,
 			abort,
-			context.signal,
-			(input) => this.#spawn(input, unit.id),
-		)
+			signal: context.signal,
+			spawn: (input) => this.#spawn(input, unit.id),
+		})
 		// Observe the unit beginning — the queue has dequeued it and is about to run its
 		// handler (mirrors the Queue's own `start`); after the invariant abort lookup, before
 		// the user handler runs, so a swallowed listener throw can't perturb the dispatch.

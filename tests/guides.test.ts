@@ -29,13 +29,11 @@ const MODULES = Object.freeze({
  * local, so it stays exported without being public. Naming it here is what makes that
  * intentional rather than forgotten — and the assertion that follows it fails when a name
  * here stops being stranded, so the list cannot rot.
+ *
+ * `class Task` stays out of the barrel because the published `@orkestrel/brief` owns the bare
+ * export name `Task`; it remains internal pending a `SURFACE_TRANSFERS` migration (`W-BRIEF`).
  */
-const INTERNAL: readonly string[] = Object.freeze([
-	'class Controller',
-	'class Phase',
-	'class Task',
-	'class TaskController',
-])
+const INTERNAL: readonly string[] = Object.freeze(['class Task'])
 
 await new GuideCommand({
 	root: new URL('../', import.meta.url),
@@ -126,6 +124,10 @@ await new GuideCommand({
 	describe.for(guideRows)('$entry.concept', ({ entry, guide, source, groups }) => {
 		it('uses only listed fence languages', () => {
 			expect(report.fences.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+
+		it('documents every behavioral declaration the source declares', () => {
+			expect(report.declarations.filter((finding) => finding.spec === entry.spec)).toEqual([])
 		})
 
 		it('extracts a non-empty documented surface', () => {

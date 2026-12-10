@@ -1,4 +1,10 @@
-import type { AuditFault, ContractInterface, JSONSchema, Result } from '@orkestrel/contract'
+import type {
+	AuditFault,
+	ContractInterface,
+	JSONSchema,
+	OptionFault,
+	Result,
+} from '@orkestrel/contract'
 import type {
 	ControllerInterface,
 	LifecycleStatus,
@@ -31,6 +37,7 @@ import {
 	isNonEmptyString,
 	isRecord,
 	isString,
+	optionFaultToError,
 	preview,
 	repairValue,
 	success,
@@ -599,6 +606,38 @@ export function admitDefinition<T>(
 	return failure(
 		new WorkflowError(code, describeWorkflowFaults(subject, contract.schema, faults), { faults }),
 	)
+}
+
+/**
+ * Translates one constructor option fault into the {@link WorkflowError} its door refuses with.
+ *
+ * @remarks
+ * The one `refuse` handler every entity constructor hands `resolveOptionFields`: the message is
+ * the contract's own rendering of the fault under the door name, and `context.door` names the
+ * constructor so a caller branches on `code` and reads the door from the context.
+ *
+ * @param code - The code the refusal carries
+ * @param door - The constructor the refusal names, such as `'new Phase'`
+ * @param fault - The option fault the resolver observed
+ * @returns The {@link WorkflowError} to throw
+ *
+ * @example
+ * ```ts
+ * const error = buildWorkflowOptionError('SCHEDULE', 'new Phase', {
+ * 	reason: 'missing',
+ * 	path: ['workflow'],
+ * 	key: 'workflow',
+ * })
+ * error.code // 'SCHEDULE'
+ * error.context?.door // 'new Phase'
+ * ```
+ */
+export function buildWorkflowOptionError(
+	code: WorkflowErrorCode,
+	door: string,
+	fault: OptionFault,
+): WorkflowError {
+	return new WorkflowError(code, optionFaultToError(fault, door).message, { door })
 }
 
 /**

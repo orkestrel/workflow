@@ -1,12 +1,21 @@
 import { INVALID_TASK_FAILURES, FALSY_TASK_VALUES } from '../../../setup.js'
-import type { TaskEventMap, TaskOptions } from '@src/core'
+import type { TaskEventMap, TaskMountOptions, TaskOptions } from '@src/core'
 import type { TaskEvent } from '../../../setup.js'
-import { MAX_TIMER_MS, createWorkflow, isWorkflowError, createRestoredWorkflow } from '@src/core'
+import {
+	MAX_TIMER_MS,
+	TaskController,
+	createWorkflow,
+	isWorkflowError,
+	createRestoredWorkflow,
+} from '@src/core'
+import { Task } from '../../../../src/core/tasks/Task.js'
 import { describe, expect, it } from 'vitest'
 import { captureError, createRecorder, createRecorders, waitForDelay } from '@orkestrel/test'
-import { Task } from '../../../../src/core/tasks/Task.js'
 import {
 	buildSingleTaskWorkflow,
+	buildTaskControllerOptions,
+	createTaskControllerFixture,
+	readNoResults,
 	requireWorkflowTask,
 	readWorkflowCode,
 	buildWorkflowClaim,
@@ -67,7 +76,7 @@ describe('Task — direct construction option ownership', () => {
 			},
 		})
 		const source = requireWorkflowTask(createWorkflow(buildSingleTaskWorkflow()))
-		const task = new Task(source.context, source.phase, source.workflow, () => {}, options)
+		const task = new Task(source.snapshot(), { phase: source.phase, escalate: () => {}, options })
 		task.emitter.on('start', () => {
 			throw failure
 		})
@@ -115,7 +124,7 @@ describe('Task — direct construction option ownership', () => {
 		const source = requireWorkflowTask(createWorkflow(buildSingleTaskWorkflow()))
 
 		const error = captureError(
-			() => new Task(source.context, source.phase, source.workflow, () => {}, options),
+			() => new Task(source.snapshot(), { phase: source.phase, escalate: () => {}, options }),
 		)
 
 		expect(reads).toEqual(['metadata'])
@@ -123,6 +132,110 @@ describe('Task — direct construction option ownership', () => {
 		expect(isWorkflowError(error) ? error.message : undefined).toContain(
 			'task "t" metadata could not be read safely',
 		)
+	})
+})
+
+describe('Task — constructor refusals and derived lineage', () => {
+	it.for<readonly [string, (mount: TaskMountOptions) => unknown]>([
+		['no bag', () => undefined],
+		['an empty bag', () => ({})],
+		['a missing escalate', ({ phase }) => ({ phase })],
+		['a non-function escalate', ({ phase }) => ({ phase, escalate: 'no' })],
+		['a non-object phase', ({ escalate }) => ({ phase: 'no', escalate })],
+		['an undeclared key', (mount) => ({ ...mount, workflow: {} })],
+		['a non-object options', (mount) => ({ ...mount, options: 'no' })],
+		['a zero silence', (mount) => ({ ...mount, silence: 0 })],
+	])('refuses %s with SCHEDULE', ([, build]) => {
+		const source = requireWorkflowTask(createWorkflow(buildSingleTaskWorkflow()))
+		const bag = build({ phase: source.phase, escalate: () => {} })
+
+		const error = captureError(() => Reflect.construct(Task, [source.snapshot(), bag]))
+
+		expect(isWorkflowError(error) && error.code).toBe('SCHEDULE')
+	})
+
+	it.for<readonly [string, Readonly<Record<string, unknown>> | undefined]>([
+		['no snapshot', undefined],
+		['an empty id', { id: '' }],
+		['an unknown status', { status: 'weird' }],
+		['a non-numeric attempts', { attempts: 'no' }],
+		['a missing metadata', { metadata: undefined }],
+	])('refuses %s with RESTORE', ([, override]) => {
+		const source = requireWorkflowTask(createWorkflow(buildSingleTaskWorkflow()))
+		const snapshot = override === undefined ? undefined : { ...source.snapshot(), ...override }
+
+		const error = captureError(() =>
+			Reflect.construct(Task, [snapshot, { phase: source.phase, escalate: () => {} }]),
+		)
+
+		expect(isWorkflowError(error) && error.code).toBe('RESTORE')
+	})
+
+	it('derives its workflow and lineage from the phase it mounts on', () => {
+		const source = requireWorkflowTask(createWorkflow(buildSingleTaskWorkflow()))
+
+		const task = new Task(source.snapshot(), { phase: source.phase, escalate: () => {} })
+
+		expect(task.workflow).toBe(source.phase.workflow)
+		expect(task.phase).toBe(source.phase)
+		expect(task.context.phase.workflow.id).toBe(source.phase.workflow.id)
+		expect(task.context.id).toBe(source.id)
+	})
+
+	it('calls the escalate step after each transition', () => {
+		const source = requireWorkflowTask(createWorkflow(buildSingleTaskWorkflow()))
+		const steps = new WorkflowObservation(0)
+		const task = new Task(source.snapshot(), {
+			phase: source.phase,
+			escalate: () => {
+				steps.value += 1
+			},
+		})
+
+		task.start()
+
+		expect(steps.value).toBe(1)
+	})
+})
+
+describe('TaskController — direct construction', () => {
+	it.for<readonly [string, Readonly<Record<string, unknown>> | undefined]>([
+		['no bag', undefined],
+		['a non-signal signal', { signal: {} }],
+		['a zero attempt', { attempt: 0 }],
+		['a fractional attempt', { attempt: 1.5 }],
+		['a non-object task', { task: 'no' }],
+		['a non-function results', { results: 'no' }],
+		['a non-function report', { report: 'no' }],
+		['a non-function pulse', { pulse: 'no' }],
+		['an undeclared key', { input: {} }],
+	])('refuses %s with SCHEDULE', ([, override]) => {
+		const task = requireWorkflowTask(createWorkflow(buildSingleTaskWorkflow()))
+		const valid = buildTaskControllerOptions(task, new AbortController().signal, readNoResults)
+		const bag = override === undefined ? undefined : { ...valid, ...override }
+
+		const error = captureError(() => Reflect.construct(TaskController, [bag]))
+
+		expect(isWorkflowError(error) && error.code).toBe('SCHEDULE')
+	})
+
+	it('refuses an empty bag with SCHEDULE', () => {
+		const error = captureError(() => Reflect.construct(TaskController, [{}]))
+
+		expect(isWorkflowError(error) && error.code).toBe('SCHEDULE')
+	})
+
+	it('derives its input from the task snapshot metadata', () => {
+		const workflow = createWorkflow(buildSingleTaskWorkflow(), {
+			phases: { p: { tasks: { t: { metadata: { a: 1 } } } } },
+		})
+		const task = requireWorkflowTask(workflow)
+
+		const handle = createTaskControllerFixture(task, new AbortController().signal, readNoResults)
+
+		expect(handle.input).toEqual(task.snapshot().metadata)
+		expect(handle.input).toEqual({ a: 1 })
+		expect(handle.task).toBe(task.context)
 	})
 })
 

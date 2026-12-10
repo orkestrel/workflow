@@ -1,4 +1,4 @@
-import type { PhaseEventMap, PhaseOptions } from '@src/core'
+import type { PhaseEventMap, PhaseMountOptions, PhaseOptions } from '@src/core'
 import type { PhaseEvent } from '../../../setup.js'
 import { createWorkflow, createRestoredWorkflow, isWorkflowError } from '@src/core'
 import { describe, expect, it } from 'vitest'
@@ -78,8 +78,11 @@ describe('Phase — direct construction option ownership', () => {
 			},
 		})
 		const source = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(2)))
-		const phase = new Phase(source.snapshot(), source.workflow, () => {}, options, undefined, {
-			f: () => null,
+		const phase = new Phase(source.snapshot(), {
+			workflow: source.workflow,
+			escalate: () => {},
+			options,
+			functions: { f: () => null },
 		})
 		phase.emitter.on('start', () => {
 			throw failure
@@ -98,6 +101,69 @@ describe('Phase — direct construction option ownership', () => {
 			task0Reads.value,
 			task1Reads.value,
 		]).toEqual([1, 1, 1, 1, 1])
+	})
+})
+
+describe('Phase — constructor refusals', () => {
+	it.for<readonly [string, (mount: PhaseMountOptions) => unknown]>([
+		['no bag', () => undefined],
+		['an empty bag', () => ({})],
+		['a missing escalate', ({ workflow }) => ({ workflow })],
+		['a non-function escalate', ({ workflow }) => ({ workflow, escalate: 'no' })],
+		['a non-workflow workflow', ({ escalate }) => ({ workflow: {}, escalate })],
+		['an undeclared key', (mount) => ({ ...mount, extra: true })],
+		['a non-object options', (mount) => ({ ...mount, options: 'no' })],
+		['a non-boolean bail', (mount) => ({ ...mount, bail: 'no' })],
+	])('refuses %s with SCHEDULE', ([, build]) => {
+		const source = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(1)))
+		const bag = build({ workflow: source.workflow, escalate: () => {} })
+
+		const error = captureError(() => Reflect.construct(Phase, [source.snapshot(), bag]))
+
+		expect(isWorkflowError(error) && error.code).toBe('SCHEDULE')
+	})
+
+	it.for(INVALID_TIMER_BOUNDS)(
+		'refuses a mount silence of %s with SCHEDULE even when the phase holds no task',
+		(silence) => {
+			const source = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(0)))
+
+			const error = captureError(
+				() =>
+					new Phase(source.snapshot(), { workflow: source.workflow, escalate: () => {}, silence }),
+			)
+
+			expect(isWorkflowError(error) && error.code).toBe('SCHEDULE')
+			expect(isWorkflowError(error) && error.message).toContain('silence')
+		},
+	)
+
+	it.for<readonly [string, Readonly<Record<string, unknown>> | undefined]>([
+		['no snapshot', undefined],
+		['an empty id', { id: '' }],
+		['an unknown status', { status: 'weird' }],
+		['a non-array tasks', { tasks: 'no' }],
+		['a non-record task entry', { tasks: [null] }],
+		['a non-boolean bail', { bail: 'no' }],
+	])('refuses %s with RESTORE before any task is mounted', ([, override]) => {
+		const source = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(1)))
+		const snapshot = override === undefined ? undefined : { ...source.snapshot(), ...override }
+
+		const error = captureError(() =>
+			Reflect.construct(Phase, [snapshot, { workflow: source.workflow, escalate: () => {} }]),
+		)
+
+		expect(isWorkflowError(error) && error.code).toBe('RESTORE')
+	})
+
+	it('restores a valid snapshot unchanged through the mount bag', () => {
+		const source = requireWorkflowPhase(createWorkflow(buildPhaseWorkflow(2)))
+		const snapshot = source.snapshot()
+
+		const phase = new Phase(snapshot, { workflow: source.workflow, escalate: () => {} })
+
+		expect(phase.snapshot()).toEqual(snapshot)
+		expect(phase.workflow).toBe(source.workflow)
 	})
 })
 

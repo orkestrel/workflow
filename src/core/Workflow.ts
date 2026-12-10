@@ -19,7 +19,7 @@ import type {
 	WorkflowSnapshot,
 } from './types.js'
 import { createAbort } from '@orkestrel/abort'
-import { failure, preview } from '@orkestrel/contract'
+import { failure, pickDefined, preview } from '@orkestrel/contract'
 import { Emitter } from '@orkestrel/emitter'
 import { cloneWorkflowSnapshot } from './cloners.js'
 import { phaseContract } from './contracts.js'
@@ -525,15 +525,16 @@ export class Workflow implements WorkflowInterface {
 	// (so the phase's own tasks resolve their `behavior` name into a runtime handler) and wiring it
 	// to recompute this workflow on a derived-status change.
 	#append(phase: PhaseSnapshot, options: PhaseOptions | undefined): void {
-		const created = new Phase(
-			phase,
-			this,
-			() => this.#recompute(),
-			options,
-			this.#bailOverride,
-			this.#functions,
-			this.#silence,
-		)
+		const created = new Phase(phase, {
+			workflow: this,
+			escalate: this.#recompute.bind(this),
+			...pickDefined({
+				options,
+				bail: this.#bailOverride,
+				functions: this.#functions,
+				silence: this.#silence,
+			}),
+		})
 		this.#phases.append(created)
 	}
 
@@ -544,15 +545,15 @@ export class Workflow implements WorkflowInterface {
 	// built/restored phase are wired identically — same recompute cascade, same emitter hooks,
 	// same handler resolution.
 	#mint(definition: PhaseDefinition): Phase {
-		return new Phase(
-			phaseDefinitionToSnapshot(definition, this.#bail),
-			this,
-			() => this.#recompute(),
-			undefined,
-			this.#bailOverride,
-			this.#functions,
-			this.#silence,
-		)
+		return new Phase(phaseDefinitionToSnapshot(definition, this.#bail), {
+			workflow: this,
+			escalate: this.#recompute.bind(this),
+			...pickDefined({
+				bail: this.#bailOverride,
+				functions: this.#functions,
+				silence: this.#silence,
+			}),
+		})
 	}
 
 	// Resolve the parked `wait()` gate (when one exists) and clear it — the shared release step
