@@ -68,7 +68,7 @@ import {
 	WORKFLOW_ERROR_CODES,
 } from './constants.js'
 import { isWorkflowError, WorkflowError } from './errors.js'
-import { isPhaseSnapshot, isTaskSnapshot } from './validators.js'
+import { isPhaseSnapshot, isSequence, isTaskSnapshot } from './validators.js'
 
 /**
  * Computes the lookup key of one lifecycle subject from its own enumerable string-keyed fields.
@@ -1029,15 +1029,16 @@ export function buildEntryId(run: string, sequence: number): string {
 }
 
 /**
- * Builds the read of one run's journal rows past a sequence, in ascending id order.
+ * Builds the read of one run's journal rows past the `after` bound, in ascending id order.
  *
  * @remarks
- * The two `id` bounds span the run's own ids, so a driver that answers a read natively serves it
- * from its primary-key index; the `run` condition drops a row of another run whose id shares the
- * prefix, such as a row of run `release:x` inside the range of run `release`.
+ * The two `id` bounds span the run's own ids, so a driver that answers a read natively searches
+ * its primary-key index from the lower bound; the `run` condition drops a row of another run whose
+ * id falls inside the bounds, such as a row of run `release:1` inside the range of run `release`.
  *
  * @param run - The run id to read
- * @param after - The last sequence already folded. Default: every entry of the run
+ * @param after - The `after` bound: the last sequence the caller holds, which the read skips.
+ * Default: every entry of the run
  * @returns The read, as the `QueryInput` type of `@orkestrel/database` declares it
  *
  * @example
@@ -1107,20 +1108,82 @@ export function admitJSONValue<T>(
 }
 
 /**
- * Checks whether the key columns of a journal row agree with the entry its opaque column holds.
+ * Admits a value through a guard as {@link admitJSONValue} does, returning the owned copy or
+ * throwing the refusal.
  *
- * @param row - The stored row
- * @param entry - The admitted entry of that row
- * @returns True if the row's `id`, `run`, and `sequence` columns equal the entry's fields; false
- * otherwise
+ * @typeParam T - The type the guard narrows to
+ * @param value - The value to admit, unchecked
+ * @param guard - The guard the copy must pass
+ * @param code - The code a refusal carries
+ * @param subject - The name a refusal gives the value, such as the `Journal entry` subject
+ * @returns The owned, deeply frozen copy
+ * @throws Thrown when the value is not plain JSON data or the guard rejects the copy, as a
+ * {@link WorkflowError} carrying `code`
  *
  * @example
  * ```ts
- * matchesEntryRow({ id: 'release:9', run: 'release', sequence: 9, entry }, entry) // false
+ * requireJSONValue({ id: 'release' }, isWorkflowSnapshot, 'INVARIANT', 'Workflow snapshot')
+ * // throws an `INVARIANT` WorkflowError: 'Workflow snapshot is malformed'
  * ```
  */
-export function matchesEntryRow(row: WorkflowEntryRow, entry: WorkflowEntry): boolean {
-	return row.id === entry.id && row.run === entry.run && row.sequence === entry.sequence
+export function requireJSONValue<T>(
+	value: unknown,
+	guard: Guard<T>,
+	code: WorkflowErrorCode,
+	subject: string,
+): T {
+	const admitted = admitJSONValue(value, guard, code, subject)
+	if (!admitted.success) throw admitted.error
+	return admitted.value
+}
+
+/**
+ * Finds the first key column of a journal row that disagrees with the entry its opaque column
+ * holds.
+ *
+ * @param row - The stored row
+ * @param entry - The admitted entry of that row
+ * @returns The name of the first of the `id`, `run`, and `sequence` columns whose value differs
+ * from the entry's field, or `undefined` when all three agree
+ *
+ * @example
+ * ```ts
+ * findEntryMismatch({ id: entry.id, run: 'release', sequence: 10, entry }, entry) // 'sequence'
+ * ```
+ */
+export function findEntryMismatch(
+	row: WorkflowEntryRow,
+	entry: WorkflowEntry,
+): Exclude<keyof WorkflowEntryRow, 'entry'> | undefined {
+	if (row.id !== entry.id) return 'id'
+	if (row.run !== entry.run) return 'run'
+	if (row.sequence !== entry.sequence) return 'sequence'
+	return undefined
+}
+
+/**
+ * Checks whether a primary key of the journal table is an entry id of one run, reading the key
+ * alone.
+ *
+ * @remarks
+ * A key belongs to the run when it equals the `buildEntryId` value of the run and the sequence its
+ * suffix spells, so a key of a run whose id extends this one, such as run `release:1` beside run
+ * `release`, never matches.
+ *
+ * @param key - The primary key to check
+ * @param run - The run id
+ * @returns True if `key` is the id of an entry of `run`; false otherwise
+ *
+ * @example
+ * ```ts
+ * matchesEntryKey('release:0000000000000009', 'release') // true
+ * matchesEntryKey('release:1:0000000000000009', 'release') // false
+ * ```
+ */
+export function matchesEntryKey(key: unknown, run: string): boolean {
+	if (!isString(key)) return false
+	const sequence = Number(key.slice(run.length + 1))
+	return isSequence(sequence) && buildEntryId(run, sequence) === key
 }
 
 /**
@@ -1183,6 +1246,36 @@ export function wrapJournalError(
 }
 
 /**
+ * Returns a store method's argument when a guard accepts it, or throws the `INVARIANT`
+ * {@link WorkflowError} that {@link buildArgumentError} builds.
+ *
+ * @typeParam T - The type the guard narrows to
+ * @param value - The argument, unchecked
+ * @param guard - The guard the argument must pass
+ * @param door - The method the refusal names, such as the `Journal store load` method
+ * @param argument - The name of the parameter
+ * @param expected - What the parameter takes, such as `a non-empty string`
+ * @returns The argument, narrowed by the guard
+ * @throws Thrown when the guard rejects the argument, as an `INVARIANT` {@link WorkflowError}
+ * carrying `door` and `argument` under `context`
+ *
+ * @example
+ * ```ts
+ * requireArgument('release', isNonEmptyString, 'Journal store load', 'run', 'a non-empty string') // 'release'
+ * ```
+ */
+export function requireArgument<T>(
+	value: unknown,
+	guard: Guard<T>,
+	door: string,
+	argument: string,
+	expected: string,
+): T {
+	if (!guard(value)) throw buildArgumentError(door, argument, value, expected)
+	return value
+}
+
+/**
  * Builds the `INVARIANT` {@link WorkflowError} a store rejects a malformed argument with.
  *
  * @param door - The method the refusal names, such as the `Journal store load` method
@@ -1214,7 +1307,7 @@ export function buildArgumentError(
  * refuses a stored row against the table contract.
  *
  * @param subject - The name of the store, such as the `Journal` subject
- * @param id - The run id or workflow id the read named
+ * @param id - The run id, which is the workflow id, that the read named
  * @param cause - The database refusal, which lists the row's faults
  * @returns The error, carrying the refusal as the `cause` property and `id` under `context`
  *
@@ -1232,23 +1325,31 @@ export function buildRowFaultError(subject: string, id: string, cause: unknown):
 }
 
 /**
- * Builds the `RESTORE` {@link WorkflowError} a database store rejects with when a row's key
- * disagrees with the value its opaque column holds.
+ * Builds the `RESTORE` {@link WorkflowError} a database store rejects with when one column of a
+ * row disagrees with the key the store read or with the value its opaque column holds.
  *
  * @param subject - The name of the store, such as the `Journal` subject
- * @param key - The row's primary key
- * @param stored - The id the admitted value carries
- * @returns The error, carrying `key` and `stored` under `context`
+ * @param key - The key the store read: the row's primary key
+ * @param column - The column that disagrees, such as the `run` column
+ * @param value - The disagreeing value: the field of the held value that the column contradicts,
+ * or the column's own value when it contradicts the key
+ * @returns The error, carrying `key`, `column`, and `value` under `context`
  *
  * @example
  * ```ts
- * buildRowMismatchError('Snapshot', 'release', 'hotfix').context // { key: 'release', stored: 'hotfix' }
+ * buildRowMismatchError('Journal', 'release:0000000000000009', 'run', 'release:1').message
+ * // 'Journal row "release:0000000000000009" disagrees on its run column with "release:1"'
  * ```
  */
-export function buildRowMismatchError(subject: string, key: string, stored: string): WorkflowError {
+export function buildRowMismatchError(
+	subject: string,
+	key: string,
+	column: string,
+	value: unknown,
+): WorkflowError {
 	return new WorkflowError(
-		`${subject} row ${preview(key)} disagrees with the value it holds, ${preview(stored)}`,
-		{ code: 'RESTORE', context: { key, stored } },
+		`${subject} row ${preview(key)} disagrees on its ${column} column with ${preview(value)}`,
+		{ code: 'RESTORE', context: { key, column, value } },
 	)
 }
 
