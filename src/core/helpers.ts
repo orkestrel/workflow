@@ -128,12 +128,11 @@ export function buildRuleError(
  * Projects a `TASK_TRANSITIONS` table rule into the {@link TransitionResult} it answers.
  *
  * @remarks
- * Reads the conclusion's `to` status and its `decision` answer, an `accepted` value or a
- * `refused` value.
+ * Reads the conclusion's `to` status and its `accepted` answer, a `yes` value or a `no` value.
  *
- * @param rule - A rule concluding the `to` and `decision` fields
+ * @param rule - A rule concluding the `to` and `accepted` fields
  * @returns The frozen answer, carrying the rule's `id` field
- * @throws Thrown when the conclusion names no status, no decision, or another key, as an
+ * @throws Thrown when the conclusion names no status, no `accepted` answer, or another key, as an
  * `INVARIANT` {@link WorkflowError}
  *
  * @example
@@ -144,15 +143,15 @@ export function buildRuleError(
 export function ruleToTransition(rule: Rule): TransitionResult {
 	const conclusions = extractConclusions(rule.conclusion)
 	const to = LIFECYCLE_STATUSES.find((status) => status === conclusions.to)
-	const decision = conclusions.decision
+	const accepted = conclusions.accepted
 	if (
 		to === undefined ||
-		(decision !== 'accepted' && decision !== 'refused') ||
+		(accepted !== 'yes' && accepted !== 'no') ||
 		Object.keys(conclusions).length !== 2
 	) {
 		throw buildRuleError(rule, conclusions, 'transition')
 	}
-	return Object.freeze({ accepted: decision === 'accepted', to, rule: rule.id })
+	return Object.freeze({ accepted: accepted === 'yes', to, rule: rule.id })
 }
 
 /**

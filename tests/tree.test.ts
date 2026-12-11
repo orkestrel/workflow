@@ -48,7 +48,7 @@ describe('lifecycle matrices', () => {
 			const answer = lifecycle.transition(subject)
 			return {
 				subject: { ...subject, retryable: subject.retryable ? 'yes' : 'no' },
-				observed: { to: answer.to, decision: answer.accepted ? 'accepted' : 'refused' },
+				observed: { to: answer.to, accepted: answer.accepted ? 'yes' : 'no' },
 				rule: answer.rule,
 			}
 		})

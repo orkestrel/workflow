@@ -397,7 +397,7 @@ describe('Lifecycle', () => {
 					[createAtom('from', 'equals', 'pending')],
 					createCompound('and', [
 						createAtom('to', 'equals', 'running'),
-						createAtom('decision', 'equals', 'accepted'),
+						createAtom('accepted', 'equals', 'yes'),
 					]),
 				),
 			])
@@ -440,7 +440,7 @@ describe('Lifecycle', () => {
 								met: ['taskLifecycle-2', 'planted'],
 								refusals: [
 									{ cause: 'conflict', rule: 'planted', key: 'to', actual: 'running' },
-									{ cause: 'conflict', rule: 'planted', key: 'decision', actual: 'accepted' },
+									{ cause: 'conflict', rule: 'planted', key: 'accepted', actual: 'yes' },
 								],
 								faults: [],
 							},

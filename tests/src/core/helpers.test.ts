@@ -167,14 +167,14 @@ describe('buildRuleError', () => {
 })
 
 describe('ruleToTransition', () => {
-	it('projects an accepted and a refused conclusion into frozen answers', () => {
+	it('projects a `yes` and a `no` accepted answer into frozen answers', () => {
 		const accepted = ruleToTransition(
 			createRule(
 				'accepted',
 				[createAtom('from', 'equals', 'pending')],
 				createCompound('and', [
 					createAtom('to', 'equals', 'running'),
-					createAtom('decision', 'equals', 'accepted'),
+					createAtom('accepted', 'equals', 'yes'),
 				]),
 			),
 		)
@@ -184,7 +184,7 @@ describe('ruleToTransition', () => {
 				[createAtom('from', 'equals', 'failed')],
 				createCompound('and', [
 					createAtom('to', 'equals', 'failed'),
-					createAtom('decision', 'equals', 'refused'),
+					createAtom('accepted', 'equals', 'no'),
 				]),
 			),
 		)
@@ -196,31 +196,31 @@ describe('ruleToTransition', () => {
 	})
 
 	it.for<[string, Expression, Readonly<Record<string, unknown>>]>([
-		['no decision', createAtom('to', 'equals', 'running'), { to: 'running' }],
+		['no accepted answer', createAtom('to', 'equals', 'running'), { to: 'running' }],
 		[
 			'an unknown status',
 			createCompound('and', [
 				createAtom('to', 'equals', 'paused'),
-				createAtom('decision', 'equals', 'accepted'),
+				createAtom('accepted', 'equals', 'yes'),
 			]),
-			{ to: 'paused', decision: 'accepted' },
+			{ to: 'paused', accepted: 'yes' },
 		],
 		[
-			'an unknown decision',
+			'an unknown accepted answer',
 			createCompound('and', [
 				createAtom('to', 'equals', 'running'),
-				createAtom('decision', 'equals', 'yes'),
+				createAtom('accepted', 'equals', 'refused'),
 			]),
-			{ to: 'running', decision: 'yes' },
+			{ to: 'running', accepted: 'refused' },
 		],
 		[
 			'an extra key',
 			createCompound('and', [
 				createAtom('to', 'equals', 'running'),
-				createAtom('decision', 'equals', 'accepted'),
+				createAtom('accepted', 'equals', 'yes'),
 				createAtom('origin', 'equals', 'handler'),
 			]),
-			{ to: 'running', decision: 'accepted', origin: 'handler' },
+			{ to: 'running', accepted: 'yes', origin: 'handler' },
 		],
 	])('throws an `INVARIANT` error for a conclusion with %s', ([, conclusion, conclusions]) => {
 		expect(() =>
