@@ -295,6 +295,12 @@ describe('isTaskActivityInput', () => {
 		expect(isTaskActivityInput({ constraints: [{ id: 'emit' }] })).toBe(false)
 		expect(isTaskActivityInput({ progress: { progress: 5, total: 2 } })).toBe(false)
 	})
+
+	it('rejects an operation and a constraint sharing one id', () => {
+		expect(
+			isTaskActivityInput({ operations: ACTIVITY.operations, constraints: ACTIVITY.operations }),
+		).toBe(false)
+	})
 })
 
 describe('isTaskActivity', () => {
@@ -304,6 +310,10 @@ describe('isTaskActivity', () => {
 		expect(isTaskActivity({ constraints: [], updated: 12 })).toBe(false)
 		expect(isTaskActivity({ operations: [], constraints: [] })).toBe(false)
 		expect(isTaskActivity({ ...ACTIVITY, updated: -1 })).toBe(false)
+	})
+
+	it('rejects an operation and a constraint sharing one id', () => {
+		expect(isTaskActivity({ ...ACTIVITY, constraints: ACTIVITY.operations })).toBe(false)
 	})
 })
 
