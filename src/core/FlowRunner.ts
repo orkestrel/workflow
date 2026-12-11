@@ -157,7 +157,10 @@ export class FlowRunner<TInput, TResult> implements FlowRunnerInterface<TInput, 
 			})
 		}
 		if (this.#ended()) {
-			throw new WorkflowError('Runner is stopped', { code: 'TRANSITION', context: { stopped: true } })
+			throw new WorkflowError('Runner is stopped', {
+				code: 'TRANSITION',
+				context: { stopped: true },
+			})
 		}
 		this.#phase = 'running'
 		for (const input of inputs) {

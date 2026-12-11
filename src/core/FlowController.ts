@@ -1,7 +1,12 @@
 import type { FlowControllerInterface, FlowControllerOptions } from './types.js'
 import type { AbortInterface } from '@orkestrel/abort'
 import { isAbortSignal } from '@orkestrel/abort'
-import { isFunction, isNonEmptyString, requiredOption, resolveOptionFields } from '@orkestrel/contract'
+import {
+	isFunction,
+	isNonEmptyString,
+	requiredOption,
+	resolveOptionFields,
+} from '@orkestrel/contract'
 import { buildWorkflowOptionError } from './helpers.js'
 import { isAbortHandle, isAttempt } from './validators.js'
 

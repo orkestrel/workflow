@@ -1,4 +1,8 @@
-import type { HostOperationFunction, HostOperationInterface, HostOperationOptions } from './types.js'
+import type {
+	HostOperationFunction,
+	HostOperationInterface,
+	HostOperationOptions,
+} from './types.js'
 import { createAbort, isAbortSignal, linkSignal } from '@orkestrel/abort'
 import { attempt, optionalOption, resolveOptionFields } from '@orkestrel/contract'
 import { WorkflowError } from './errors.js'
