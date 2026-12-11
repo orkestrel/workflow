@@ -30,6 +30,8 @@ Rebuild `@orkestrel/workflow` as a member of the reason package family. Hold eve
   - **R7 pause:** persist `pause` and `resume` as journal entries so a recovered run restores paused.
   - **R8 main:** never overwrite `main` until the package is stable and production ready; this branch is a trial.
   - **R10 precedence:** the fleet dossier the user attached on 2026-12-11 (`Cross-Machine Architecture & Fleet Dossier: @orkestrel/workflow Logic-vs-Runner Split`) holds precedence over every earlier input where they differ. `@orkestrel/toolbox` is an end consumer that follows the packages; it bounds no name, shape, or release order in this plan.
+  - **R11 `Task` and `brief`:** export `Task`. `@orkestrel/brief` is an end consumer of the reason-family packages, like `@orkestrel/toolbox`, and adjusts to them; design `@orkestrel/workflow` as if `@orkestrel/brief` does not exist.
+  - **R12 `agent`:** `@orkestrel/agent` adjusts to `@orkestrel/workflow` in its own campaign, with more care than a plain consumer because it builds on the generic runner. Rename the generic `Runner`, `Scheduler`, and `Controller` to whatever the design rules; `@orkestrel/agent` then writes `AgentRunner`, `AgentScheduler`, and `AgentController` on top, extending the workflow class or interface as the design rules. Ship no alias.
   - **R9 audit staffing:** audit strict compliance with `AGENTS.md`, the agents, the skills, and the rules, above all naming, wording, and structure. Opus audits `types.ts` and `constants.ts`. Each implementation unit takes scoped Sonnet compliance audits that read the full law for their scope before judging, with many Sonnet auditors across narrow scopes in place of one broad pass.
 
 ## Decisions
@@ -45,7 +47,7 @@ Rebuild `@orkestrel/workflow` as a member of the reason package family. Hold eve
 | K7 | The snapshot is a cache named by `sequence`. The run queue's `QueueStoreInterface` is the pending-work index. Each store keeps one access shape: the journal is bulk restore, the snapshot is point access. | `.claude/rules/architecture.md` § Stores |
 | K8 | Recovery runs one time, at `restore()`, and never polls. Delivery is at-least-once. A recovered running task takes the `fail` event with origin `recovery` through the lifecycle table. Attempts never replenish. | no polling law; 0.0.37 semantics as table data |
 | K9 | A caller injects the storage driver and the execution backend. `src/server` and `src/browser` hold scheduler host adapters only. A core adapter must use only the host globals that the `src:core` row of `.claude/rules/configuration.md` § Typechecking admits and none of its restricted worker globals. | environment law |
-| K10 | The generic `Runner`, `Scheduler`, and `Controller` keep their names and contracts. `@orkestrel/agent` imports `createRunner`, `createScheduler`, `RunnerInterface`, `ControllerInterface`, `SchedulerInterface`, and `SchedulerOptions`. | consumer census; no shims |
+| K10 | Superseded by R12. The generic `Runner`, `Scheduler`, and `Controller` were carried under their 0.0.37 names for `@orkestrel/agent`, which imports `createRunner`, `createScheduler`, `RunnerInterface`, `ControllerInterface`, `SchedulerInterface`, and `SchedulerOptions`. The `wf-trio` design rules their new names, their layering against `WorkflowRunner` and `TaskController`, and what `@orkestrel/agent` extends. | consumer census; R12 |
 | K11 | `createWorkflowStorage` binds the journal, snapshot, and run-queue job stores to one injected `DatabaseInterface` with the exported `WORKFLOW_TABLES` schema. | storage through one call without a face-owned driver |
 | K12 | A `WorkflowError` code `CLAIM` joins the closed code union with its guard and its distribution proof. The database journal store reads `CONFLICT` through `isDatabaseError` and rejects with `CLAIM`, so every journal store signals a lost claim the same way; the runner reads queue codes through the queue guard. | `.claude/rules/typescript.md` § Errors |
 | K13 | `pause` and `resume` are journal entries at `path: []` only; the snapshot carries `paused`; recovery restores the gate closed when the fold ends paused. Phase and task gates stay runtime-only. | R7; ratifier F2 |
@@ -55,7 +57,7 @@ Rebuild `@orkestrel/workflow` as a member of the reason package family. Hold eve
 | K17 | The runner takes its clock (`now`), `scheduler`, `owner`, and storage by injection and reads no host clock or random source except as the stated default, so a study replays a run from a fixed `now`, the in-memory driver, and a recorded scheduler with an identical journal. | dossier § 6 (`@prism` 2), § 9 host seam; R10 |
 | K18 | Snapshots hold JSON only and journal entries hold events, never trees. The runner clones with `cloneJSONValue` at a store's ingress and egress and never clones a whole snapshot per transition; binary handles stay out of snapshots behind opaque references. | dossier § 7.1; R10 |
 | K19 | Each table is deep-frozen so `matchesFrozenTree` caches it, and each definition and rule carries a `name`, so `@orkestrel/interpret` describes it with no adapter. `wf-logic` proves `Narrator` `describe`, `narrate`, `audit`, `explain`, and `verify` over the tables with `@orkestrel/interpret` as a development dependency and finds no gap. The `interpret` family entry stays D9. | dossier § 4.3; R3 |
-| K20 | The `Task` class stays out of the barrel while `@orkestrel/brief` owns that bare export; `TaskInterface` exports. R4 stands: the name becomes `@orkestrel/workflow`'s after `@orkestrel/brief` stops exporting it. | dossier § 4.4, `W-BRIEF`; R4 |
+| K20 | The `Task` class exports from the barrel beside `TaskInterface`. The `scaffold surface` collision with `@orkestrel/brief` is accepted and recorded; `@orkestrel/brief` renames. | R4; R11 |
 
 ## Supported hosts
 
@@ -80,9 +82,25 @@ Every other host is unclaimed. Record a reading that could not run as a limit na
 3. `Table.add` is exclusive within one handle on the in-memory, JSON, and SQLite drivers, and across two processes on SQLite (0 double wins in 300 keys). It is not exclusive across processes on the JSON driver (300 double wins in 300 keys).
 4. A process killed between `add` and its return can leave the row stored and unacknowledged (SQLite, 1 of 80); the `owner` token lets the restarted writer recognize its own entry.
 
+## Database campaign tenets
+
+The user named the database-family campaign as the source of quality and performance practice. Its tenets (database 0.0.23 to 0.0.26; the readings here come from 0.0.35) bind these units:
+
+- **DW3 and A-N1, `wf-stores`:** the engine's constraint answers the claim. The claim holds on the in-memory, SQLite, and IndexedDB drivers; the JSON driver is one process per file (§ Exclusions).
+- **DT2 and DT3, `wf-stores` and `wf-runner`:** a refused write scope is a retryable `DRIVER`, never a `CONFLICT`. No store retries on a timer and none sets a busy timeout; the runner owns the retry, bounded by one named constant, after a read of its own claim. A probe row on 0.0.35 reads `context.retryable` on the SQLite refusal.
+- **DW1 and DT4, `wf-stores`:** write several entries of one transition as one batch, all or none. The journal has rollback on rejection and no crash atomicity, so the `owner` token identifies a retried claim after a kill (claim 4).
+- **DR1 and DR2, `wf-stores`:** a read raises on a row that fails its contract and skips none. Each store states its rows-read bound (`N` entries of a run, `P` pending jobs) and a `StorageRecorder` test asserts it.
+- **DW4, `wf-stores`:** the JSON driver rewrites its whole document per write, so a journal on it is a stated limit. A journal bench reads growth at double the entries and reopens the stop when growth passes 2.5.
+- **DP1 and DP3, `wf-logic`:** the evaluator returns each decision as data, and the runner and the conformance tests call the one `Lifecycle`.
+- **A-V1 to A-V7, every unit:** red first on the untouched tree; mutate the deciding line of each table with the `orkestrel-falsify` mutation script and act on a survivor; one skeptical round per package, one fix round, one closure check, then stop.
+- **A-M1 to A-M3, `wf-logic` and `wf-stores`:** a bench no gate collects, with an assertion that can fail, a solo window, interleaved builds, and an identical-sides spread before any bar.
+- **DV5, `wf-verify`:** run each browser claim in a browser.
+- **DT5, `wf-runner`:** state where each restore ends its transaction; no yield sits inside one.
+
 ## Release bar
 
 - Release order comes from `wave.ts --plan`, never from this plan. `@orkestrel/agent` bumps and republishes with every package that depends on it at runtime.
+- A release blocks on: a journal entry stored twice for one run and sequence; a settled run re-executed without `CLAIM`; a recovery that runs a settled task again; a snapshot ahead of its journal; a leaked pool lease after abort, `bail`, a handler error, or `destroy`; a raw database, queue, or pool error escaping the package.
 - The `agent` migration needs a real-consumer census: indirect vocabulary, fixtures, exhaustive switches, and defaulted branches, then the built ESM and CJS entries loaded against the packed tarball.
 - `deferral.ts --check PATH --final`, the online `scaffold audit`, and a live `scaffold surface` pass before acceptance.
 
