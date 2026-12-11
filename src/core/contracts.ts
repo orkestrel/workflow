@@ -8,12 +8,12 @@ import type {
 import type { ContractInterface } from '@orkestrel/contract'
 import { createContract } from '@orkestrel/contract'
 import {
-	phaseShape,
+	phaseDefinitionShape,
 	phaseUpdateShape,
 	silenceShape,
 	taskDefinitionShape,
 	taskUpdateShape,
-	workflowShape,
+	workflowDefinitionShape,
 } from './shapers.js'
 
 /**
@@ -21,21 +21,23 @@ import {
  *
  * @example
  * ```ts
- * workflowContract.audit({ id: 'release', name: 'Release', phases: [], bails: true })
+ * workflowDefinitionContract.audit({ id: 'release', name: 'Release', phases: [], bails: true })
  * // [{ reason: 'extra', path: ['bails'] }]
  * ```
  */
-export const workflowContract: ContractInterface<WorkflowDefinition> = createContract(workflowShape)
+export const workflowDefinitionContract: ContractInterface<WorkflowDefinition> =
+	createContract(workflowDefinitionShape)
 
 /**
  * Holds the compiled {@link PhaseDefinition} contract a workflow `add` admits a phase through.
  *
  * @example
  * ```ts
- * phaseContract.is({ id: 'build', name: 'Build', tasks: [] }) // true
+ * phaseDefinitionContract.is({ id: 'build', name: 'Build', tasks: [] }) // true
  * ```
  */
-export const phaseContract: ContractInterface<PhaseDefinition> = createContract(phaseShape)
+export const phaseDefinitionContract: ContractInterface<PhaseDefinition> =
+	createContract(phaseDefinitionShape)
 
 /**
  * Holds the compiled {@link TaskDefinition} contract a phase `add` admits a task through.

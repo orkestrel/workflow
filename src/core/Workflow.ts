@@ -31,7 +31,7 @@ import {
 } from '@orkestrel/contract'
 import { Emitter } from '@orkestrel/emitter'
 import { cloneWorkflowSnapshot } from './cloners.js'
-import { phaseContract, silenceContract } from './contracts.js'
+import { phaseDefinitionContract, silenceContract } from './contracts.js'
 import { WorkflowError } from './errors.js'
 import {
 	admitDefinition,
@@ -264,7 +264,7 @@ export class Workflow implements WorkflowInterface {
 		const refused = this.#refuse([at])
 		if (refused !== undefined) return failure(refused)
 		const admitted = admitDefinition(
-			phaseContract,
+			phaseDefinitionContract,
 			definition,
 			'MUTATION',
 			`Phase definition for workflow ${preview(this.id)}`,

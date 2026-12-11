@@ -17,7 +17,7 @@ import {
 	requiredOption,
 	resolveOptionFields,
 } from '@orkestrel/contract'
-import { workflowContract } from './contracts.js'
+import { workflowDefinitionContract } from './contracts.js'
 import { WorkflowError } from './errors.js'
 import { admitDefinition, buildWorkflowOptionError, definitionToSnapshot } from './helpers.js'
 import { isClock, isLifecycle } from './validators.js'
@@ -99,7 +99,7 @@ export class WorkflowManager implements WorkflowManagerInterface {
 
 	add(definition: WorkflowDefinition): WorkflowInterface {
 		const admitted = admitDefinition(
-			workflowContract,
+			workflowDefinitionContract,
 			definition,
 			'SCHEDULE',
 			'Workflow definition',
