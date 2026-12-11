@@ -4,7 +4,7 @@ import { success } from '@orkestrel/contract'
 import { createRecorder, requireValue, waitForDelay } from '@orkestrel/test'
 import { createWorkflow, TaskController } from '@src/core'
 import { describe, expect, it } from 'vitest'
-import { LIFECYCLE_FIXTURE } from '../setup.js'
+import { LIFECYCLE_FIXTURE } from '../../setup.js'
 
 const DEFINITION = Object.freeze({
 	id: 'release',
