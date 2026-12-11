@@ -649,6 +649,31 @@ describe('WorkflowRunner', () => {
 		await runner.destroy()
 	})
 
+	it('stops a paused run when its budget is exhausted', async () => {
+		const starts = createRecorder<readonly [string]>()
+		const runner = createWorkflowRunner({
+			functions: { pass: () => 'done' },
+			on: { start: (workflow) => starts.handler(workflow.id) },
+		})
+		const workflow = createWorkflow(
+			{
+				id: 'paused-budget',
+				name: 'Paused budget',
+				phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'pass' }] }],
+			},
+			{ lifecycle: LIFECYCLE_FIXTURE },
+		)
+		workflow.pause()
+		const budget = createTokenBudget({ max: 1 })
+		const run = runner.execute(workflow, { budget })
+		await waitForCondition('the paused run started', () => starts.count === 1)
+		budget.consume({ prompt: 0, completion: 1, total: 1 })
+		const result = await run
+		expect(result.status).toBe('stopped')
+		expect(requireValue(workflow.phase('one')?.task('a')).status).toBe('stopped')
+		await runner.destroy()
+	})
+
 	it('runs phases in order and caps each phase at its concurrency', async () => {
 		const events = createRecorder<readonly [string]>()
 		const gate = createAbort()
@@ -1484,7 +1509,7 @@ describe('WorkflowRunner', () => {
 		await runner.destroy()
 	})
 
-	it('holds no lease and destroys its pool and emitter after destroy, idempotently', async () => {
+	it('destroys its pool and emitter after `destroy` and returns one barrier on each call', async () => {
 		const created = createRecorder<readonly []>()
 		const destroyed = createRecorder<readonly []>()
 		const finishes = createRecorder<readonly [unknown]>()
@@ -1778,40 +1803,45 @@ describe('WorkflowRunner', () => {
 		expect((await run).status).toBe('stopped')
 	})
 
-	it('lapses a silent task after its window and re-arms the window on a report', async () => {
-		const silences = createRecorder<readonly []>()
-		const readings = createRecorder<readonly [boolean]>()
-		const workflow = createWorkflow(
-			{
-				id: 'quiet',
-				name: 'Quiet',
-				phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'quiet' }] }],
-			},
-			{
-				lifecycle: LIFECYCLE_FIXTURE,
-				silence: 5,
-				phases: { one: { tasks: { a: { on: { silence: () => silences.handler() } } } } },
-			},
-		)
-		const task = requireValue(workflow.phase('one')?.task('a'))
-		const runner = createWorkflowRunner({
-			functions: {
-				quiet: async (controller) => {
-					await waitForCondition('the first window lapsed', () => silences.count === 1)
-					readings.handler(task.silent)
-					expect(controller.report({ note: 'alive' }).success).toBe(true)
-					readings.handler(task.silent)
-					await waitForCondition('the second window lapsed', () => silences.count === 2)
-					readings.handler(task.silent)
-					return 'done'
+	it.for<['report' | 'pulse']>([['report'], ['pulse']])(
+		'lapses a silent task after its window and re-arms the window on a `%s` call',
+		async ([verb]) => {
+			const silences = createRecorder<readonly []>()
+			const readings = createRecorder<readonly [boolean]>()
+			const workflow = createWorkflow(
+				{
+					id: 'quiet',
+					name: 'Quiet',
+					phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'quiet' }] }],
 				},
-			},
-		})
-		const result = await runner.execute(workflow)
-		expect(result.status).toBe('completed')
-		expect(readings.calls).toStrictEqual([[true], [false], [true]])
-		await runner.destroy()
-	})
+				{
+					lifecycle: LIFECYCLE_FIXTURE,
+					silence: 5,
+					phases: { one: { tasks: { a: { on: { silence: () => silences.handler() } } } } },
+				},
+			)
+			const task = requireValue(workflow.phase('one')?.task('a'))
+			const runner = createWorkflowRunner({
+				functions: {
+					quiet: async (controller) => {
+						await waitForCondition('the first window lapsed', () => silences.count === 1)
+						readings.handler(task.silent)
+						const committed =
+							verb === 'report' ? controller.report({ note: 'alive' }).success : controller.pulse()
+						expect(committed).toBe(true)
+						readings.handler(task.silent)
+						await waitForCondition('the second window lapsed', () => silences.count === 2)
+						readings.handler(task.silent)
+						return 'done'
+					},
+				},
+			})
+			const result = await runner.execute(workflow)
+			expect(result.status).toBe('completed')
+			expect(readings.calls).toStrictEqual([[true], [false], [true]])
+			await runner.destroy()
+		},
+	)
 
 	it('keeps the outcome of a handler that settled before a sibling bail aborts its task', async () => {
 		const gate = createAbort()
