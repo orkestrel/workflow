@@ -299,7 +299,7 @@ export function matchesKeys(value: object, keys: readonly string[]): boolean {
 }
 
 /**
- * Checks whether two contexts carry the same `id`, `name`, and `description`.
+ * Checks whether two contexts carry the same `id`, `name`, and `description` fields.
  *
  * @param left - The first context
  * @param right - The second context
@@ -577,8 +577,9 @@ export function buildTaskContext(phase: PhaseContext, node: WorkflowContext): Ta
  *
  * @param definition - The admitted definition
  * @param now - The time in milliseconds since the epoch that stamps `created` and `updated`
- * @param bail - The effective workflow failure policy. Default: the definition `bail`, else
- * `DEFAULT_BAIL`
+ * @param bail - If `true`, the first failure stops the workflow; if `false`, a failed task is
+ * recorded and the workflow completes. Default: the definition `bail` field, else the
+ * `DEFAULT_BAIL` constant
  * @returns The fresh snapshot
  *
  * @example
@@ -609,7 +610,8 @@ export function definitionToSnapshot(
  * Projects a {@link PhaseDefinition} to its all-`pending` {@link PhaseSnapshot}.
  *
  * @param definition - The admitted phase definition
- * @param bail - The workflow failure policy the phase inherits when it declares none
+ * @param bail - If `true`, the first failure stops a phase that declares no `bail` field; if
+ * `false`, such a phase records a failed task and completes
  * @returns The fresh phase snapshot
  *
  * @example
@@ -701,31 +703,13 @@ export function findFailure(results: readonly TaskResult[]): TaskResult | undefi
 }
 
 /**
- * Returns a copy of a positional list with one entry inserted.
- *
- * @typeParam T - The entry type
- * @param entries - The list, left unchanged
- * @param index - The insertion position, from `0` through the list length
- * @param entry - The entry to insert
- * @returns The new list
- *
- * @example
- * ```ts
- * insertEntry(['build', 'test'], 1, 'lint') // ['build', 'lint', 'test']
- * ```
- */
-export function insertEntry<T>(entries: readonly T[], index: number, entry: T): readonly T[] {
-	return entries.toSpliced(index, 0, entry)
-}
-
-/**
  * Returns a copy of a positional list with one entry moved.
  *
  * @typeParam T - The entry type
  * @param entries - The list, left unchanged
  * @param from - The position of the entry to move; an index outside the list moves nothing
  * @param to - The destination position in the list without the entry
- * @returns The new list
+ * @returns The list with the entry moved
  *
  * @example
  * ```ts

@@ -56,10 +56,10 @@ export const taskDefinitionShape = objectShape({
  *
  * @example
  * ```ts
- * createContract(phaseShape).is({ id: 'build', name: 'Build', tasks: [], concurrency: 0 }) // false
+ * createContract(phaseDefinitionShape).is({ id: 'build', name: 'Build', tasks: [], concurrency: 0 }) // false
  * ```
  */
-export const phaseShape = objectShape({
+export const phaseDefinitionShape = objectShape({
 	id: stringShape({ min: 1, description: 'The phase id, unique within its workflow.' }),
 	name: stringShape({ min: 1, description: 'The phase name a person reads.' }),
 	description: optionalShape(stringShape({ description: 'The optional phase prose.' })),
@@ -85,14 +85,14 @@ export const phaseShape = objectShape({
  *
  * @example
  * ```ts
- * createContract(workflowShape).is({ id: 'release', name: 'Release', phases: [] }) // true
+ * createContract(workflowDefinitionShape).is({ id: 'release', name: 'Release', phases: [] }) // true
  * ```
  */
-export const workflowShape = objectShape({
+export const workflowDefinitionShape = objectShape({
 	id: stringShape({ min: 1, description: 'The workflow id.' }),
 	name: stringShape({ min: 1, description: 'The workflow name a person reads.' }),
 	description: optionalShape(stringShape({ description: 'The optional workflow prose.' })),
-	phases: arrayShape(phaseShape, { description: 'The phases, which run in order.' }),
+	phases: arrayShape(phaseDefinitionShape, { description: 'The phases, which run in order.' }),
 	bail: optionalShape(
 		booleanShape({
 			description: 'The failure policy: true stops on the first failure; false completes anyway.',
@@ -122,7 +122,7 @@ export const taskUpdateShape = objectShape({
  * `concurrency`, and `bail` for a pending phase.
  *
  * @remarks
- * Each field carries the constraint of its {@link phaseShape} counterpart.
+ * Each field carries the constraint of its {@link phaseDefinitionShape} counterpart.
  *
  * @example
  * ```ts

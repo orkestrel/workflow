@@ -172,8 +172,9 @@ export function isTaskFailure(value: unknown): value is TaskFailure {
  *
  * @remarks
  * The `task.phase` context and the `phase` context name one phase, and every workflow context in
- * the lineage names one workflow. A `completed` status boxes a `Success` holding JSON, a `failed`
- * status boxes a `Failure` holding a {@link TaskFailure}, and any other status boxes nothing.
+ * the lineage names one workflow. A `completed` status boxes a value of the `Success` type holding
+ * JSON, a `failed` status boxes a value of the `Failure` type holding a {@link TaskFailure}, and
+ * any other status boxes nothing.
  *
  * @param value - The value to check
  * @returns True if `value` is a coherent task result; false otherwise

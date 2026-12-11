@@ -2,21 +2,22 @@ import type { CollectionEntryInterface, CollectionInterface } from './types.js'
 import type { ContractInterface, Result } from '@orkestrel/contract'
 import { failure, preview, success } from '@orkestrel/contract'
 import { WorkflowError } from './errors.js'
-import { admitPatch, insertEntry, moveEntry } from './helpers.js'
+import { admitPatch, moveEntry } from './helpers.js'
 
 /**
  * Represents the insertion-ordered store of entities keyed by `id` that the task and phase
  * managers delegate their gated mutations to.
  *
  * @remarks
- * The constructor takes the compiled contract `update` admits a patch through. `append` throws on
- * a repeated id; `add`, `remove`, `move`, and `update` return a `MUTATION` failure instead and
- * change nothing. `add` gates on the id and an integer index from `0` through `count`; `remove`,
- * `move`, and `update` gate on an existing `pending` target, `move` also on an integer index below
- * `count`. The owning entity gates on its own status first. The store emits no event.
+ * The constructor takes the compiled contract the `update` method admits a patch through. The
+ * `append` method throws on a repeated id; the `add`, `remove`, `move`, and `update` methods
+ * return a `MUTATION` failure instead and change nothing. The `add` method gates on the id and an
+ * integer index from 0 through the `count` property; the `remove`, `move`, and `update` methods
+ * gate on an existing `pending` target, and the `move` method also on an integer index below the
+ * `count` property. The owning entity gates on its own status first. The store emits no event.
  *
  * @typeParam TEntry - The stored entity
- * @typeParam TPatch - The declarative partial update `update` admits and applies
+ * @typeParam TPatch - The declarative partial update the `update` method admits and applies
  *
  * @example
  * ```ts
@@ -42,32 +43,32 @@ export class Collection<
 
 	append(entry: TEntry): void {
 		const id = entry.id
-		if (this.#entries.has(id)) throw this.#repeat(id)
+		if (this.#entries.has(id)) throw this.#buildRepeat(id)
 		this.#entries = new Map([...this.#entries, [id, entry]])
 	}
 
 	add(entry: TEntry, index: number = this.#entries.size): Result<TEntry, WorkflowError> {
 		const id = entry.id
-		if (this.#entries.has(id)) return failure(this.#repeat(id))
+		if (this.#entries.has(id)) return failure(this.#buildRepeat(id))
 		if (!Number.isInteger(index) || index < 0 || index > this.#entries.size) {
-			return failure(this.#bound(index))
+			return failure(this.#buildBound(index))
 		}
-		this.#entries = new Map(insertEntry([...this.#entries], index, [id, entry]))
+		this.#entries = new Map([...this.#entries].toSpliced(index, 0, [id, entry]))
 		return success(entry)
 	}
 
 	remove(id: string): Result<TEntry, WorkflowError> {
-		const target = this.#pending(id)
+		const target = this.#findPending(id)
 		if (!target.success) return target
 		this.#entries = new Map([...this.#entries].filter(([key]) => key !== id))
 		return target
 	}
 
 	move(id: string, index: number): Result<TEntry, WorkflowError> {
-		const target = this.#pending(id)
+		const target = this.#findPending(id)
 		if (!target.success) return target
 		if (!Number.isInteger(index) || index < 0 || index >= this.#entries.size) {
-			return failure(this.#bound(index))
+			return failure(this.#buildBound(index))
 		}
 		const from = [...this.#entries.keys()].indexOf(id)
 		this.#entries = new Map(moveEntry([...this.#entries], from, index))
@@ -75,7 +76,7 @@ export class Collection<
 	}
 
 	update(id: string, patch: TPatch): Result<TEntry, WorkflowError> {
-		const target = this.#pending(id)
+		const target = this.#findPending(id)
 		if (!target.success) return target
 		const admitted = admitPatch(this.#contract, patch, id)
 		if (!admitted.success) return admitted
@@ -91,8 +92,9 @@ export class Collection<
 		return [...this.#entries.values()]
 	}
 
-	// Boxes the target of `remove`, `move`, and `update`, or the refusal naming why it is no target.
-	#pending(id: string): Result<TEntry, WorkflowError> {
+	// Boxes the target of the `remove`, `move`, and `update` methods, or the refusal naming why it is
+	// no target.
+	#findPending(id: string): Result<TEntry, WorkflowError> {
 		const target = this.#entries.get(id)
 		if (target === undefined) {
 			return failure(
@@ -114,14 +116,14 @@ export class Collection<
 		return success(target)
 	}
 
-	#repeat(id: string): WorkflowError {
+	#buildRepeat(id: string): WorkflowError {
 		return new WorkflowError(`An entry already holds the id ${preview(id)}`, {
 			code: 'MUTATION',
 			context: { id },
 		})
 	}
 
-	#bound(index: number): WorkflowError {
+	#buildBound(index: number): WorkflowError {
 		return new WorkflowError(
 			`Index ${preview(index)} is outside the positions this change accepts`,
 			{ code: 'MUTATION', context: { index } },
