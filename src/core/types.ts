@@ -251,6 +251,8 @@ export interface PhaseUpdate {
  *   when {@link LifecycleInterface} is constructed.
  * - `CLAIM`: a journal entry's id was already stored, so another writer holds the run, or a
  *   settled run of the same workflow id still holds its rows.
+ * - `STORAGE`: a store read or write failed for a reason other than a lost claim; `cause` holds
+ *   the original error, so no database or queue error crosses the package boundary unwrapped.
  */
 export type WorkflowErrorCode =
 	| 'TRANSITION'
@@ -259,6 +261,7 @@ export type WorkflowErrorCode =
 	| 'SCHEDULE'
 	| 'INVARIANT'
 	| 'CLAIM'
+	| 'STORAGE'
 
 /**
  * Declares the options a {@link WorkflowError} takes after its message.
@@ -269,6 +272,8 @@ export type WorkflowErrorCode =
  */
 export interface WorkflowErrorOptions {
 	readonly code: WorkflowErrorCode
+	/** Holds the foreign error the runtime wraps, which `error.cause` then returns unchanged. */
+	readonly cause?: unknown
 	readonly context?: Readonly<Record<string, unknown>>
 }
 
@@ -1824,6 +1829,12 @@ export interface WorkflowRunnerOptions {
 	readonly lifecycle?: LifecycleInterface
 	readonly concurrency?: number
 	readonly owner?: string
+	/**
+	 * Reads the clock that stamps each journal entry, task `started`, and result `timestamp` in
+	 * milliseconds since the epoch. Default: `Date.now`; pass a fixed function to replay a run
+	 * deterministically.
+	 */
+	readonly now?: () => number
 	/** Refuses a pool on this form, so a pooled bag matches only the pooled overload. */
 	readonly pool?: never
 }

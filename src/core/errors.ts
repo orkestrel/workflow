@@ -8,7 +8,8 @@ import { holds, INTRINSICS, isFunction, isObject } from '@orkestrel/contract'
  * Each error carries a {@link WorkflowErrorCode} beside an optional `context` naming the node or
  * the parameter at fault; {@link WorkflowErrorCode} lists the codes.
  * A `catch` branches on `error.code` and never parses the message. The constructor takes the
- * message first, then one {@link WorkflowErrorOptions} object carrying `code` and `context`.
+ * message first, then one {@link WorkflowErrorOptions} object carrying `code`, `context`, and
+ * the `cause` of a foreign error the runtime wraps.
  *
  * @example
  * ```ts
@@ -23,7 +24,7 @@ export class WorkflowError extends Error {
 	readonly context?: Readonly<Record<string, unknown>>
 
 	constructor(message: string, options: WorkflowErrorOptions) {
-		super(message)
+		super(message, options.cause === undefined ? undefined : { cause: options.cause })
 		INTRINSICS.define(this, Symbol.for('@orkestrel/workflow.WorkflowError'), { value: this })
 		this.name = 'WorkflowError'
 		this.code = options.code
@@ -64,7 +65,8 @@ export function isWorkflowError(value: unknown): value is WorkflowError {
 				code === 'MUTATION' ||
 				code === 'SCHEDULE' ||
 				code === 'INVARIANT' ||
-				code === 'CLAIM') &&
+				code === 'CLAIM' ||
+				code === 'STORAGE') &&
 			(context === undefined || isObject(context) || isFunction(context))
 		)
 	})
