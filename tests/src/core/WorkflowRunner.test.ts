@@ -1531,25 +1531,35 @@ describe('WorkflowRunner', () => {
 		)
 	})
 
-	it('refuses a `storage` option without an `owner` token at the class door', async () => {
-		const storage = createInMemoryWorkflowStorage()
-		expect(
-			() =>
-				new WorkflowRunner({
-					pacer: createFlowPacer(),
-					functions: {},
-					lifecycle: LIFECYCLE_FIXTURE,
-					now: () => 1_000,
-					pool: { create: () => undefined },
-					storage,
+	it.for([
+		['with', { storage: createInMemoryWorkflowStorage() }],
+		['without', {}],
+	] as const)(
+		'refuses a bag without an `owner` token %s a `storage` option at the class door',
+		([, durability]) => {
+			expect(() =>
+				Reflect.construct(WorkflowRunner, [
+					{
+						pacer: createFlowPacer(),
+						functions: {},
+						lifecycle: LIFECYCLE_FIXTURE,
+						now: () => 1_000,
+						pool: { create: () => undefined },
+						...durability,
+					},
+				]),
+			).toThrow(
+				expect.objectContaining({
+					code: 'SCHEDULE',
+					message: expect.stringContaining('owner'),
+					context: { door: 'new WorkflowRunner' },
 				}),
-		).toThrow(
-			expect.objectContaining({
-				code: 'SCHEDULE',
-				message: expect.stringContaining('owner'),
-				context: { door: 'new WorkflowRunner' },
-			}),
-		)
+			)
+		},
+	)
+
+	it('journals every entry of a run under the `owner` token passed to the class door', async () => {
+		const storage = createInMemoryWorkflowStorage()
 		const runner = new WorkflowRunner({
 			pacer: createFlowPacer(),
 			functions: { pass: () => 'done' },
