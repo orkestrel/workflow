@@ -1,4 +1,5 @@
 import { createLifecycle, Lifecycle, TASK_TRANSITIONS } from '@src/core'
+import { createWorkflow, createWorkflowManager, Workflow, WorkflowManager } from '@src/core'
 import {
 	createFlowPacer,
 	createFlowRunner,
@@ -64,6 +65,105 @@ describe('createLifecycle', () => {
 	it('throws an `INVARIANT` error for an option it does not know', () => {
 		expect(() => Reflect.apply(createLifecycle, undefined, [{ tables: [] }])).toThrow(
 			expect.objectContaining({ name: 'WorkflowError', code: 'INVARIANT' }),
+		)
+	})
+})
+
+// === Entities
+
+describe('createWorkflow', () => {
+	it('returns a pending `Workflow` tree stamped by the injected clock', () => {
+		const workflow = createWorkflow(
+			{
+				id: 'release',
+				name: 'Release',
+				phases: [{ id: 'build', name: 'Build', tasks: [{ id: 'compile', name: 'Compile' }] }],
+			},
+			{ now: () => 7_000 },
+		)
+		expect(workflow).toBeInstanceOf(Workflow)
+		expect(workflow.status).toBe('pending')
+		expect(workflow.snapshot()).toMatchObject({ created: 7_000, updated: 7_000, bail: false })
+		workflow.phase('build')?.task('compile')?.start()
+		expect(workflow.status).toBe('running')
+	})
+
+	it('stamps `created` from `Date.now` when no clock is passed', () => {
+		const before = Date.now()
+		const workflow = createWorkflow({ id: 'release', name: 'Release', phases: [] })
+		const created = workflow.snapshot().created
+		expect(created).toBeGreaterThanOrEqual(before)
+		expect(created).toBeLessThanOrEqual(Date.now())
+	})
+
+	it('sets `bail` on the workflow and on every phase that declares none', () => {
+		const workflow = createWorkflow(
+			{
+				id: 'release',
+				name: 'Release',
+				phases: [
+					{ id: 'build', name: 'Build', tasks: [] },
+					{ id: 'ship', name: 'Ship', bail: false, tasks: [] },
+				],
+			},
+			{ bail: true },
+		)
+		expect(workflow.bail).toBe(true)
+		expect(workflow.phases.phases().map((phase) => phase.bail)).toStrictEqual([true, false])
+	})
+
+	it('throws a `SCHEDULE` error listing the faults and repeated ids of a refused definition', () => {
+		const malformed: unknown = {
+			id: 'release',
+			name: '',
+			phases: [
+				{ id: 'build', name: 'Build', tasks: [] },
+				{ id: 'build', name: 'Build again', tasks: [] },
+			],
+		}
+		expect(() => Reflect.apply(createWorkflow, undefined, [malformed])).toThrow(
+			expect.objectContaining({
+				code: 'SCHEDULE',
+				context: { faults: [expect.anything()], duplicates: [['phases', '1', 'id']] },
+			}),
+		)
+	})
+
+	it.for([
+		['an unknown key', { stray: true }],
+		['a malformed lifecycle', { lifecycle: { transition: Math.abs } }],
+		['a silence above the timeout bound', { silence: 2 ** 31 }],
+		['a clock that is not callable', { now: 7_000 }],
+	] as const)('throws a `SCHEDULE` error for options with %s', ([, options]) => {
+		expect(() =>
+			Reflect.apply(createWorkflow, undefined, [
+				{ id: 'release', name: 'Release', phases: [] },
+				options,
+			]),
+		).toThrow(expect.objectContaining({ name: 'WorkflowError', code: 'SCHEDULE' }))
+	})
+})
+
+describe('createWorkflowManager', () => {
+	it('returns an empty `WorkflowManager` whose trees read the injected clock', () => {
+		const manager = createWorkflowManager({ now: () => 9_000 })
+		expect(manager).toBeInstanceOf(WorkflowManager)
+		expect(manager.count).toBe(0)
+		const workflow = manager.add({ id: 'release', name: 'Release', phases: [] })
+		expect(workflow.snapshot().created).toBe(9_000)
+		expect(manager.workflows()).toStrictEqual([workflow])
+	})
+
+	it('builds defaults when called with no options', async () => {
+		const manager = createWorkflowManager()
+		const workflow = manager.add({ id: 'release', name: 'Release', phases: [] })
+		expect(workflow.status).toBe('pending')
+		expect(await manager.save('release')).toBe(false)
+	})
+
+	it('throws a `SCHEDULE` error for an unknown option', () => {
+		expect(() => Reflect.apply(createWorkflowManager, undefined, [{ stray: true }])).toThrow(
+			expect.objectContaining({ name: 'WorkflowError', code: 'SCHEDULE' }),
 		)
 	})
 })

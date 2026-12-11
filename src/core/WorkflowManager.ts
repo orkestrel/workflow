@@ -98,7 +98,12 @@ export class WorkflowManager implements WorkflowManagerInterface {
 	}
 
 	add(definition: WorkflowDefinition): WorkflowInterface {
-		const admitted = admitDefinition(workflowContract, definition, 'SCHEDULE', 'Workflow definition')
+		const admitted = admitDefinition(
+			workflowContract,
+			definition,
+			'SCHEDULE',
+			'Workflow definition',
+		)
 		if (!admitted.success) throw admitted.error
 		const workflow = new Workflow(definitionToSnapshot(admitted.value, this.#now()), {
 			lifecycle: this.#lifecycle,
@@ -183,17 +188,21 @@ export class WorkflowManager implements WorkflowManagerInterface {
 	): Promise<WorkflowInterface | undefined> {
 		try {
 			const stored = await store.get(id)
-			if (this.#generation !== generation || this.#mutations.get(id) !== mutation) {
-				return this.#resolve(id, generation)
-			}
+			if (!this.#owns(id, mutation, generation)) return this.#resolve(id, generation)
 			if (stored === undefined) return undefined
+			// Snapshot traversal can reenter the manager, so ownership is read again after it.
 			const restored = attempt(() => this.#restore(id, stored))
+			if (!this.#owns(id, mutation, generation)) return this.#resolve(id, generation)
 			if (!restored.success) throw restored.error
 			this.#workflows.set(id, restored.value)
 			return restored.value
 		} finally {
 			this.#release(id, lease)
 		}
+	}
+
+	#owns(id: string, mutation: symbol | undefined, generation: symbol): boolean {
+		return this.#generation === generation && this.#mutations.get(id) === mutation
 	}
 
 	#restore(id: string, snapshot: WorkflowSnapshot): WorkflowInterface {

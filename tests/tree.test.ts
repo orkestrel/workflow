@@ -989,6 +989,79 @@ describe('substrate import set', () => {
 	})
 })
 
+// === Entities
+
+describe('entity import set', () => {
+	const sourceDirectory = new URL('../src/core/', import.meta.url)
+	const ENTITY_MODULES = [
+		'Task.ts',
+		'Phase.ts',
+		'Workflow.ts',
+		'TaskManager.ts',
+		'PhaseManager.ts',
+		'WorkflowManager.ts',
+	]
+	const KIND_MODULES = [
+		'types.ts',
+		'constants.ts',
+		'errors.ts',
+		'helpers.ts',
+		'validators.ts',
+		'shapers.ts',
+		'contracts.ts',
+		'cloners.ts',
+		'Collection.ts',
+	]
+	const ALLOWED_PACKAGES = ['@orkestrel/contract', '@orkestrel/emitter']
+
+	it('imports only the contract and emitter packages, the kind files, and its own modules', () => {
+		const moduleEntries = ENTITY_MODULES.map((path) => ({
+			path,
+			text: readFileSync(new URL(path, sourceDirectory), 'utf8'),
+		}))
+		const plantedEntries = [
+			{
+				path: 'planted.ts',
+				text: "import type { AbortHandle } from '@orkestrel/abort'\nimport { createTimeout } from '@orkestrel/timeout'\nimport { createQueue } from '@orkestrel/queue'\nimport type { PoolOptions } from '@orkestrel/pool'\nimport { createWorker } from '@orkestrel/worker'\nimport { createDatabase } from '@orkestrel/database'\nimport { FlowRunner } from './FlowRunner.js'\nimport { createHostOperation } from './factories.js'\nimport { Lifecycle } from './Lifecycle.js'\nimport { Emitter } from '@orkestrel/emitter'\nimport { Collection } from './Collection.js'\nimport { Task } from './Task.js'\n",
+			},
+		]
+		const [findings, control] = [moduleEntries, plantedEntries].map((entries) =>
+			entries.flatMap((entry) =>
+				scanImports(entry.text).flatMap((finding) => {
+					const local = finding.specifier.startsWith('./')
+					const file = finding.specifier.slice(2).replace(/\.js$/u, '.ts')
+					const permitted = local
+						? ENTITY_MODULES.includes(file) || KIND_MODULES.includes(file)
+						: ALLOWED_PACKAGES.includes(finding.specifier)
+					return permitted ? [] : [`${entry.path} ${finding.specifier}`]
+				}),
+			),
+		)
+		expect(findings).toStrictEqual([])
+		expect(control).toStrictEqual([
+			'planted.ts @orkestrel/abort',
+			'planted.ts @orkestrel/timeout',
+			'planted.ts @orkestrel/queue',
+			'planted.ts @orkestrel/pool',
+			'planted.ts @orkestrel/worker',
+			'planted.ts @orkestrel/database',
+			'planted.ts ./FlowRunner.js',
+			'planted.ts ./factories.js',
+			'planted.ts ./Lifecycle.js',
+		])
+		expect(moduleEntries.map((entry) => scanImports(entry.text).length)).not.toContain(0)
+	})
+
+	it('reads no host global in an entity module', () => {
+		const [findings, control] = [
+			ENTITY_MODULES.map((path) => readFileSync(new URL(path, sourceDirectory), 'utf8')),
+			['const stamp = Date.now()\nconst handle = setTimeout(() => undefined, 5)\n'],
+		].map((texts) => texts.flatMap((text) => scanHostGlobals(text)))
+		expect(findings).toStrictEqual([])
+		expect(control).toStrictEqual(['Date', 'setTimeout'])
+	})
+})
+
 describe('lifecycle readback', () => {
 	const glossary = {
 		labels: {

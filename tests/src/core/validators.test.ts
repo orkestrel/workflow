@@ -421,10 +421,9 @@ describe('isWorkflowSnapshot', () => {
 
 describe('isLifecycle', () => {
 	it('accepts a built evaluator and an object carrying the four decision functions', () => {
-		const decide = (): undefined => undefined
 		expect(isLifecycle(createLifecycle())).toBe(true)
 		expect(
-			isLifecycle({ transition: decide, derive: decide, admit: decide, settle: decide }),
+			isLifecycle({ transition: Math.abs, derive: Math.abs, admit: Math.abs, settle: Math.abs }),
 		).toBe(true)
 	})
 

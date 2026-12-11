@@ -217,7 +217,7 @@ describe('Task', () => {
 		task.start()
 		const before = task.activity
 		const malformed: unknown = { note: 7 }
-		const refused = Reflect.apply(task.report, task, [malformed])
+		const refused: unknown = Reflect.apply(task.report, task, [malformed])
 		expect(refused).toMatchObject({ success: false, error: { code: 'MUTATION' } })
 		expect(task.activity).toBe(before)
 	})
@@ -390,17 +390,10 @@ describe('Task', () => {
 	] as const)('throws a `SCHEDULE` error for a mount with %s', ([, change]) => {
 		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE })
 		const phase = requireValue(workflow.phase('build'))
-		const mount: unknown = {
-			phase,
-			escalate: () => undefined,
-			lifecycle: LIFECYCLE,
-			now: () => 0,
-			...change,
-		}
 		const error = captureError(() =>
 			Reflect.construct(Task, [
 				taskDefinitionToSnapshot({ id: 'pack', name: 'Pack' }),
-				mount,
+				{ phase, escalate: () => undefined, lifecycle: LIFECYCLE, now: () => 0, ...change },
 			]),
 		)
 		expect(isWorkflowError(error) && error.code).toBe('SCHEDULE')

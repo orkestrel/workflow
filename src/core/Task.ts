@@ -172,7 +172,9 @@ export class Task implements TaskInterface {
 				context: { task: identity.id },
 			})
 		}
-		this.#emitter = new Emitter<TaskEventMap>(pickDefined({ on: options?.on, error: options?.error }))
+		this.#emitter = new Emitter<TaskEventMap>(
+			pickDefined({ on: options?.on, error: options?.error }),
+		)
 		this.#phase = resolved.phase
 		this.#escalate = resolved.escalate
 		this.#lifecycle = resolved.lifecycle

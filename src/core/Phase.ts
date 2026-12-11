@@ -140,9 +140,7 @@ export class Phase implements PhaseInterface {
 					(value): value is LifecycleStatus => value === 'skipped' || value === 'stopped',
 				),
 				bail: requiredOption(isBoolean),
-				concurrency: optionalOption(
-					(value): value is number => isSafeInteger(value) && value >= 1,
-				),
+				concurrency: optionalOption((value): value is number => isSafeInteger(value) && value >= 1),
 				// Each task snapshot is admitted by its own `Task` constructor.
 				tasks: requiredOption((value): value is readonly TaskSnapshot[] => isArray(value)),
 			},
@@ -176,7 +174,10 @@ export class Phase implements PhaseInterface {
 		if (status !== fields.status) {
 			throw new WorkflowError(
 				`Phase snapshot ${preview(fields.id)} records ${fields.status}, but its tasks derive ${status}`,
-				{ code: 'RESTORE', context: { phase: fields.id, recorded: fields.status, derived: status } },
+				{
+					code: 'RESTORE',
+					context: { phase: fields.id, recorded: fields.status, derived: status },
+				},
 			)
 		}
 		this.#status = status
@@ -213,9 +214,8 @@ export class Phase implements PhaseInterface {
 	get status(): LifecycleStatus {
 		return (
 			this.#override ??
-			this.#lifecycle.derive(
-				collectPhasePresence(this.#tasks.tasks().map((task) => task.status)),
-			).status
+			this.#lifecycle.derive(collectPhasePresence(this.#tasks.tasks().map((task) => task.status)))
+				.status
 		)
 	}
 
@@ -376,10 +376,13 @@ export class Phase implements PhaseInterface {
 	#refuse(): WorkflowError | undefined {
 		const status = this.status
 		if (status === 'pending') return undefined
-		return new WorkflowError(`Phase ${preview(this.#id)} is ${status}; only a pending phase changes`, {
-			code: 'MUTATION',
-			context: { phase: this.#id, status },
-		})
+		return new WorkflowError(
+			`Phase ${preview(this.#id)} is ${status}; only a pending phase changes`,
+			{
+				code: 'MUTATION',
+				context: { phase: this.#id, status },
+			},
+		)
 	}
 
 	#mint(snapshot: TaskSnapshot, options: TaskOptions | undefined): Task {

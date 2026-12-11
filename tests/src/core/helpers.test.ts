@@ -1,5 +1,5 @@
 import type { Expression } from '@orkestrel/reason'
-import type { TaskResult } from '@src/core'
+import type { PhaseSnapshot, TaskResult } from '@src/core'
 import {
 	admitDefinition,
 	admitPatch,
@@ -42,7 +42,7 @@ import {
 	matchesTerminal,
 	normalizeTaskFailure,
 } from '@src/core'
-import { failure, FAULT_TEXT_LIMIT } from '@orkestrel/contract'
+import { FAULT_TEXT_LIMIT } from '@orkestrel/contract'
 import { QueueError } from '@orkestrel/queue'
 import { createAtom, createCompound, createRule } from '@orkestrel/reason'
 import { describe, expect, it } from 'vitest'
@@ -1051,9 +1051,15 @@ describe('computeBoundary', () => {
 
 describe('matchesFrontier', () => {
 	const TASKS = [taskDefinitionToSnapshot({ id: 'compile', name: 'Compile' })]
-	const PENDING = { id: 'pending', name: 'Pending', status: 'pending', bail: false, tasks: TASKS }
-	const COMPLETED = { ...PENDING, id: 'completed', status: 'completed' }
-	const RUNNING = { ...PENDING, id: 'running', status: 'running' }
+	const PENDING: PhaseSnapshot = {
+		id: 'pending',
+		name: 'Pending',
+		status: 'pending',
+		bail: false,
+		tasks: TASKS,
+	}
+	const COMPLETED: PhaseSnapshot = { ...PENDING, id: 'completed', status: 'completed' }
+	const RUNNING: PhaseSnapshot = { ...PENDING, id: 'running', status: 'running' }
 
 	it('accepts phases that started in order', () => {
 		expect(matchesFrontier([COMPLETED, RUNNING, PENDING])).toBe(true)
@@ -1070,19 +1076,20 @@ describe('matchesFrontier', () => {
 		expect(
 			matchesFrontier([{ ...PENDING, status: 'skipped', override: 'skipped' }, COMPLETED]),
 		).toBe(true)
-		expect(matchesFrontier([PENDING, { ...COMPLETED, status: 'stopped', override: 'stopped' }])).toBe(
-			true,
-		)
+		expect(
+			matchesFrontier([PENDING, { ...COMPLETED, status: 'stopped', override: 'stopped' }]),
+		).toBe(true)
 	})
 
 	it('blocks after a failed phase only under `bail` true', () => {
-		const failed = { ...PENDING, status: 'failed' }
+		const failed: PhaseSnapshot = { ...PENDING, status: 'failed' }
 		expect(matchesFrontier([failed, RUNNING])).toBe(true)
 		expect(matchesFrontier([{ ...failed, bail: true }, RUNNING])).toBe(false)
 	})
 
 	it('refuses a second running phase', () => {
 		expect(matchesFrontier([RUNNING, { ...RUNNING, id: 'second', tasks: [] }])).toBe(false)
+		expect(matchesFrontier([{ ...RUNNING, id: 'first', tasks: [] }, RUNNING])).toBe(false)
 	})
 })
 
@@ -1110,7 +1117,12 @@ describe('buildTaskResult', () => {
 			id: 'compile',
 			name: 'Compile',
 		})
-		const result = buildTaskResult(context, 'failed', failure({ origin: 'handler', message: 'exit 2' }), 12)
+		const result = buildTaskResult(
+			context,
+			'failed',
+			{ success: false, error: { origin: 'handler', message: 'exit 2' } },
+			12,
+		)
 		expect(result).toStrictEqual({
 			task: context,
 			phase: context.phase,

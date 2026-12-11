@@ -335,7 +335,9 @@ export class Workflow implements WorkflowInterface {
 	}
 
 	#derive(): LifecycleStatus {
-		const phases = this.#phases.phases().map((phase) => ({ status: phase.status, bail: phase.bail }))
+		const phases = this.#phases
+			.phases()
+			.map((phase) => ({ status: phase.status, bail: phase.bail }))
 		return this.#lifecycle.derive(collectWorkflowPresence(phases)).status
 	}
 
