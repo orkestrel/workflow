@@ -346,6 +346,15 @@ describe('ruleToAdmission', () => {
 			{ admitted: 'maybe', stopped: 'no' },
 		],
 		[
+			'an unknown answer on a refusal',
+			createCompound('and', [
+				createAtom('admitted', 'equals', 'maybe'),
+				createAtom('stopped', 'equals', 'no'),
+				createAtom('code', 'equals', 'CLAIM'),
+			]),
+			{ admitted: 'maybe', stopped: 'no', code: 'CLAIM' },
+		],
+		[
 			'an unknown stop answer',
 			createCompound('and', [
 				createAtom('admitted', 'equals', 'yes'),
