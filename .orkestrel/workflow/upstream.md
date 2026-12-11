@@ -201,8 +201,8 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 
 ### UP13: the vendored brief guide still lists `Task`
 
-- **Finding.** `@orkestrel/brief` 0.0.32 renamed its `Task` to `Directive` and the live `npx scaffold surface` reads 0 recorded collisions. The installed `@orkestrel/scaffold` 0.0.162 still vendors the older brief guide (`dist/host/guides/brief.md`), so `npx scaffold surface --offline` exits 1 with "Task: brief, workflow".
-- **Trace back here.** `tests/policy.test.ts` (the `surface` assertion on `src/core/Task.ts`, the one known red), `plan.md` § State (2026-12-11 `wf-entities` and brief 0.0.32 lines).
+- **Finding.** `@orkestrel/brief` 0.0.32 renamed its `Task` to `Directive` and the live `npx scaffold surface` reads 0 recorded collisions. The installed `@orkestrel/scaffold` 0.0.162 still vendors the older brief guide (`dist/host/guides/brief.md`), so `npx scaffold surface --offline` exits 1 with "Task: brief, workflow" and, since the runner fix round, "isTask: brief, workflow" (the guard `isTask` in `src/core/validators.ts`, plan K1; the live run reads 0 collisions).
+- **Trace back here.** `tests/policy.test.ts` (the `surface` assertion on `src/core/Task.ts`, the one known red), `src/core/validators.ts` (`isTask`), `plan.md` § State (2026-12-11 `wf-entities` and brief 0.0.32 lines).
 - **Close by.** Release a scaffold that vendors the brief 0.0.32 guide.
 - **Then change here.** Bump the `@orkestrel/scaffold` development dependency and rerun the policy test; no `SURFACE_TRANSFERS` entry is needed.
 
