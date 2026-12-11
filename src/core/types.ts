@@ -1736,9 +1736,10 @@ export interface WorkflowResult {
 
 /**
  * Names a runner-owned durability boundary: the opening entry, an attempt's `start`, an
- * attempt's settlement, and the final snapshot.
+ * attempt's settlement, a change (a dispatch gate, a forced status, or a structural edit), and the
+ * final snapshot.
  */
-export type WorkflowCheckpoint = 'initial' | 'attempt' | 'settlement' | 'final'
+export type WorkflowCheckpoint = 'initial' | 'attempt' | 'settlement' | 'change' | 'final'
 
 /** Represents a normalized durability failure surfaced as run result data. */
 export interface WorkflowFault {
@@ -1790,13 +1791,16 @@ export interface WorkflowPersistenceInterface {
  *
  * @remarks
  * `workflow` is the live tree whose edits it records; `storage` holds the journal and the
- * snapshot cache; `owner` is the runner's writer token; `sequence` is the last stored sequence a
- * recovered run resumes after. Default: none, for a fresh run.
+ * snapshot cache; `owner` is the runner's writer token; `now` is the runner's injected clock, the
+ * only source of an entry's `timestamp`, so two runs over one fixed clock write one journal;
+ * `sequence` is the last stored sequence a recovered run resumes after. Default: none, for a fresh
+ * run.
  */
 export interface WorkflowPersistenceOptions {
 	readonly workflow: WorkflowInterface
 	readonly storage: WorkflowStorage
 	readonly owner: string
+	readonly now: () => number
 	readonly sequence?: number
 }
 

@@ -48,6 +48,7 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 | UP31 | `@orkestrel/budget` | `start()` replaces the signal, so one budget cannot serve two in-flight requests | info |
 | UP32 | `@orkestrel/pool` | `destroy` disposes a leased record along with idle ones, so a destroy count cannot show a lease leak | info |
 | UP33 | `@orkestrel/database` | a range read compiles its upper bound as `("id" <= ? OR "id" IS NULL)`, so SQLite searches the index from the lower bound to the end of the table | open |
+| UP34 | `@orkestrel/queue` | `restore()` swallows the promises of the entries it re-adds, and `stop`, `abort`, `clear`, `destroy`, and a settled entry remove the stored job, so a durable caller must re-enqueue by itself and read the job store once | info |
 
 ## `@orkestrel/contract`
 
@@ -144,6 +145,12 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 
 - **Finding.** `@orkestrel/pool` `destroy` disposes every record, leased or idle (`dist/src/core/index.js` line 339), so a test that compares the destroyed count with the created count cannot see a leaked lease. The runner tests read the pool's `acquire` and `release` hooks instead.
 - **Trace back here.** `tests/src/core/WorkflowRunner.test.ts` (the lease cases).
+- **Status.** `info`.
+
+### UP34: `Queue.restore` swallows entry promises and teardown removes stored jobs
+
+- **Finding.** `@orkestrel/queue` `restore()` re-adds each stored entry and swallows its promise, and `stop`, `abort`, `clear`, `destroy`, and a settled entry remove the stored job. The handler receives only the entry id. A durable caller therefore reads `jobs.load()` once, rebuilds each run from its own journal, and enqueues the id itself; `restore()` alone cannot report a recovered run's outcome, and a runner `destroy` empties the job store.
+- **Trace back here.** `src/core/WorkflowRunner.ts` (`restore` and `destroy`, after `wf-durable` lands) and `src/core/WorkflowPersistence.ts`.
 - **Status.** `info`.
 
 ## `@orkestrel/database` and the drivers
