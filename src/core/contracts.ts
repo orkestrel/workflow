@@ -10,6 +10,7 @@ import { createContract } from '@orkestrel/contract'
 import {
 	phaseShape,
 	phaseUpdateShape,
+	silenceShape,
 	taskDefinitionShape,
 	taskUpdateShape,
 	workflowShape,
@@ -66,3 +67,17 @@ export const taskUpdateContract: ContractInterface<TaskUpdate> = createContract(
  * ```
  */
 export const phaseUpdateContract: ContractInterface<PhaseUpdate> = createContract(phaseUpdateShape)
+
+// === Entities
+
+/**
+ * Holds the compiled silence-window contract a task, a phase, and a workflow admit their
+ * `silence` option through.
+ *
+ * @example
+ * ```ts
+ * silenceContract.is(30_000) // true
+ * silenceContract.is(1.5) // false
+ * ```
+ */
+export const silenceContract: ContractInterface<number> = createContract(silenceShape)

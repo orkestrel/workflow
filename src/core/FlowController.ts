@@ -15,15 +15,22 @@ import { isAbortHandle, isAttempt } from './validators.js'
  * and attempt number, and the control that spawns a sibling unit.
  *
  * @remarks
- * - **One per attempt.** A `FlowRunner` builds one `FlowController` for each attempt of each unit
- *   it dispatches; `id` stays the same across a unit's attempts and `attempt` counts from 1.
- * - **Signal.** `signal` is the queue attempt's signal, which fires on the unit's own abort, a
- *   runner abort, or the attempt's timeout. `aborted` and `abort` read and fire the unit's own
- *   abort handle, which the attempt signal includes, so `abort` also fires `signal`.
- * - **Spawn.** `spawn` hands the input to the runner, which routes the sibling through the same
- *   queue; the runner awaits the sibling whether or not the caller awaits the returned promise.
- * - **Refusal.** The constructor reads each bag field one time and throws a `SCHEDULE`
- *   {@link WorkflowError} for a missing, malformed, or unknown field.
+ * - **One per attempt.** A `FlowRunner` instance builds one `FlowController` instance for each
+ *   attempt of each unit it dispatches; the `id` field stays the same across a unit's attempts
+ *   and the `attempt` field counts from 1.
+ * - **Signal.** The `signal` field is the queue attempt's signal, which fires on the unit's own
+ *   abort, a runner abort, or the attempt's timeout. The `aborted` field and the `abort` method
+ *   read and fire the unit's own abort handle, which the attempt signal includes, so the `abort`
+ *   method also fires the `signal` field.
+ * - **Spawn.** The `spawn` method hands the input to the runner, which routes the sibling through
+ *   the same queue; the runner awaits the sibling whether or not the caller awaits the returned
+ *   promise.
+ * - **One read.** The constructor reads each bag field one time, so a getter cannot swap a value
+ *   after its check.
+ *
+ * @param options - The {@link FlowControllerOptions} bag
+ * @throws Thrown when a field is missing, malformed, or unknown, as a `SCHEDULE`
+ * {@link WorkflowError}
  *
  * @example
  * ```ts
@@ -54,8 +61,7 @@ export class FlowController<TInput, TResult> implements FlowControllerInterface<
 				id: requiredOption(isNonEmptyString),
 				abort: requiredOption(isAbortHandle),
 				signal: requiredOption(isAbortSignal),
-				// A callback carries no checkable signature beyond callability, so the guard names the
-				// declared `spawn` type once.
+				// A callback has no checkable signature beyond callability.
 				spawn: requiredOption((value): value is FlowControllerOptions<TInput, TResult>['spawn'] =>
 					isFunction(value),
 				),

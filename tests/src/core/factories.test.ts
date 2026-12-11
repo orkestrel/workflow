@@ -9,7 +9,6 @@ import {
 	HostOperation,
 } from '@src/core'
 import { createLogicalReasoner, createReason, isReasonError } from '@orkestrel/reason'
-import { createRecorder, waitForDelay } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 
 describe('createLifecycle', () => {
@@ -88,7 +87,7 @@ describe('createFlowRunner', () => {
 })
 
 describe('createFlowPacer', () => {
-	it('returns a `FlowPacer` instance whose yield resolves', async () => {
+	it('returns a `FlowPacer` instance whose `yield` method resolves', async () => {
 		const pacer = createFlowPacer()
 		expect(pacer).toBeInstanceOf(FlowPacer)
 		await expect(pacer.yield()).resolves.toBeUndefined()
@@ -124,19 +123,11 @@ describe('createHostDelay', () => {
 		expect(performance.now() - start).toBeGreaterThanOrEqual(14)
 	})
 
-	it('rejects with the exact caller reason and never resolves after the deadline', async () => {
+	it('rejects with the exact caller reason', async () => {
 		const controller = new AbortController()
-		const settled = createRecorder<readonly [string]>()
-		const pending = createHostDelay(30, { signal: controller.signal })
-		const observed = pending.then(
-			() => settled.handler('resolved'),
-			() => settled.handler('rejected'),
-		)
+		const pending = createHostDelay(5_000, { signal: controller.signal })
 		controller.abort('caller reason')
 		await expect(pending).rejects.toBe('caller reason')
-		await observed
-		await waitForDelay(40)
-		expect(settled.calls).toEqual([['rejected']])
 	})
 
 	it('rejects a malformed `signal` option with a `SCHEDULE` error', async () => {

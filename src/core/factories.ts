@@ -7,11 +7,35 @@ import type {
 	HostOperationOptions,
 	LifecycleInterface,
 	LifecycleOptions,
+	PhaseOptions,
+	WorkflowDefinition,
+	WorkflowEventMap,
+	WorkflowInterface,
+	WorkflowManagerInterface,
+	WorkflowManagerOptions,
+	WorkflowOptions,
+	WorkflowSnapshotStoreInterface,
 } from './types.js'
+import type { EmitterErrorHandler, EmitterHooks } from '@orkestrel/emitter'
+import {
+	defaultOption,
+	isBoolean,
+	isFunction,
+	isObject,
+	isRecord,
+	lazyOption,
+	optionalOption,
+	resolveOptions,
+} from '@orkestrel/contract'
+import { silenceContract, workflowContract } from './contracts.js'
 import { FlowPacer } from './FlowPacer.js'
 import { FlowRunner } from './FlowRunner.js'
+import { admitDefinition, buildWorkflowOptionError, definitionToSnapshot } from './helpers.js'
 import { HostOperation } from './HostOperation.js'
 import { Lifecycle } from './Lifecycle.js'
+import { isClock, isLifecycle } from './validators.js'
+import { Workflow } from './Workflow.js'
+import { WorkflowManager } from './WorkflowManager.js'
 
 /**
  * Creates a {@link LifecycleInterface} that evaluates the four lifecycle tables one time and
@@ -36,6 +60,104 @@ import { Lifecycle } from './Lifecycle.js'
  */
 export function createLifecycle(options?: LifecycleOptions): LifecycleInterface {
 	return new Lifecycle(options)
+}
+
+// === Entities
+
+/**
+ * Creates a live {@link WorkflowInterface} tree from a definition, every node `pending`.
+ *
+ * @remarks
+ * The definition is admitted whole through `workflowContract`. `bail` sets the workflow policy
+ * and the policy of every phase that declares none; a phase that declares its own keeps it.
+ * Default: the definition `bail`, else `DEFAULT_BAIL`. `lifecycle` defaults to one built
+ * evaluator the whole tree shares, and `now` to `Date.now`; every other option reaches the tree
+ * unchanged.
+ *
+ * @param definition - The {@link WorkflowDefinition} to build the tree from
+ * @param options - The {@link WorkflowOptions} bag
+ * @returns The live workflow
+ * @throws Thrown when the definition is refused, listing every fault under `context.faults` and
+ * every repeated id under `context.duplicates`, or when an option is malformed or unknown, as a
+ * `SCHEDULE` `WorkflowError` instance
+ *
+ * @example
+ * ```ts
+ * const workflow = createWorkflow(
+ * 	{
+ * 		id: 'release',
+ * 		name: 'Release',
+ * 		phases: [{ id: 'build', name: 'Build', tasks: [{ id: 'compile', name: 'Compile' }] }],
+ * 	},
+ * 	{ now: () => 1_700_000_000_000 },
+ * )
+ * workflow.phase('build')?.task('compile')?.start()
+ * workflow.status // 'running'
+ * ```
+ */
+export function createWorkflow(
+	definition: WorkflowDefinition,
+	options?: WorkflowOptions,
+): WorkflowInterface {
+	const resolved = resolveOptions(
+		options,
+		{
+			// A callback carries no checkable signature beyond callability, so each guard names its
+			// declared type once; the tree admits each nested bag.
+			on: optionalOption((value): value is EmitterHooks<WorkflowEventMap> => isObject(value)),
+			bail: optionalOption(isBoolean),
+			error: optionalOption((value): value is EmitterErrorHandler => isFunction(value)),
+			phases: optionalOption((value): value is Readonly<Record<string, PhaseOptions>> =>
+				isRecord(value),
+			),
+			silence: optionalOption((value): value is number => silenceContract.is(value)),
+			lifecycle: lazyOption(isLifecycle, () => new Lifecycle()),
+			now: defaultOption(isClock, Date.now),
+		},
+		{
+			door: 'createWorkflow',
+			refuse: (fault) => buildWorkflowOptionError('SCHEDULE', 'createWorkflow', fault),
+		},
+	)
+	const admitted = admitDefinition(workflowContract, definition, 'SCHEDULE', 'Workflow definition')
+	if (!admitted.success) throw admitted.error
+	const { bail, ...mount } = resolved
+	return new Workflow(definitionToSnapshot(admitted.value, mount.now(), bail), mount)
+}
+
+/**
+ * Creates a {@link WorkflowManagerInterface} registry whose trees share one evaluator and one
+ * clock.
+ *
+ * @remarks
+ * `store` backs `open` and `save`. Default: the manager is registry-only. `lifecycle` defaults to
+ * one built evaluator and `now` to `Date.now`.
+ *
+ * @param options - The {@link WorkflowManagerOptions} bag
+ * @returns The empty manager
+ * @throws Thrown when an option is malformed or unknown, as a `SCHEDULE` `WorkflowError` instance
+ *
+ * @example
+ * ```ts
+ * const manager = createWorkflowManager()
+ * const workflow = manager.add({ id: 'release', name: 'Release', phases: [] })
+ * manager.count // 1
+ * ```
+ */
+export function createWorkflowManager(options?: WorkflowManagerOptions): WorkflowManagerInterface {
+	const resolved = resolveOptions(
+		options,
+		{
+			store: optionalOption((value): value is WorkflowSnapshotStoreInterface => isObject(value)),
+			lifecycle: lazyOption(isLifecycle, () => new Lifecycle()),
+			now: defaultOption(isClock, Date.now),
+		},
+		{
+			door: 'createWorkflowManager',
+			refuse: (fault) => buildWorkflowOptionError('SCHEDULE', 'createWorkflowManager', fault),
+		},
+	)
+	return new WorkflowManager(resolved)
 }
 
 // === Generic substrate
@@ -63,8 +185,6 @@ export function createFlowRunner<TInput, TResult>(
 /**
  * Creates a portable {@link FlowPacerInterface} that paces work on the host's timer turns.
  *
- * @returns The pacer
- *
  * @example
  * ```ts
  * const pacer = createFlowPacer()
@@ -77,11 +197,11 @@ export function createFlowPacer(): FlowPacerInterface {
 }
 
 /**
- * Creates a {@link HostOperationInterface} over one cancellable host operation.
+ * Creates a {@link HostOperationInterface} over one abortable host operation.
  *
  * @param start - The function that arms the operation and returns its release
  * @param options - The {@link HostOperationOptions} bag
- * @returns The armed operation, whose `promise` settles one time
+ * @returns The armed operation, whose `promise` getter settles one time
  *
  * @example
  * ```ts
@@ -100,11 +220,11 @@ export function createHostOperation(
 }
 
 /**
- * Creates a cancellable host delay that resolves after `ms` milliseconds.
+ * Creates an abortable host delay that resolves after `ms` milliseconds.
  *
  * @remarks
- * The host timer receives `ms` as given. An abort of the `signal` option clears the timer and
- * rejects with the signal's exact reason.
+ * The host timer receives the `ms` argument as given. An abort of the `signal` option clears the
+ * timer and rejects with the signal's exact reason.
  *
  * @param ms - The delay in milliseconds
  * @param options - The {@link HostOperationOptions} bag

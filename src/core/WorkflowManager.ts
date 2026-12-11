@@ -1,0 +1,271 @@
+import type {
+	LifecycleInterface,
+	WorkflowDefinition,
+	WorkflowInterface,
+	WorkflowManagerInterface,
+	WorkflowManagerOptions,
+	WorkflowSnapshot,
+	WorkflowSnapshotStoreInterface,
+} from './types.js'
+import {
+	attempt,
+	isArray,
+	isFunction,
+	objectOf,
+	optionalOption,
+	preview,
+	requiredOption,
+	resolveOptionFields,
+} from '@orkestrel/contract'
+import { workflowContract } from './contracts.js'
+import { WorkflowError } from './errors.js'
+import { admitDefinition, buildWorkflowOptionError, definitionToSnapshot } from './helpers.js'
+import { isClock, isLifecycle } from './validators.js'
+import { Workflow } from './Workflow.js'
+
+/**
+ * Represents the store-backed registry of live workflows keyed by `id`, in insertion order.
+ *
+ * @remarks
+ * - **Registry.** `add` mints a tree from a definition over the manager's shared evaluator and
+ *   clock and overwrites an id already registered.
+ * - **Open and save.** `open` resolves a registered id or hydrates one snapshot from the store;
+ *   same-id misses share one read, and a later `add`, `remove`, or `clear` wins over an earlier
+ *   pending read. `save` captures a snapshot at invocation and writes same-id snapshots in
+ *   invocation order. Without a store, `open` resolves registered ids only and `save` resolves
+ *   `false`.
+ * - **Wiring.** `createWorkflowManager` applies the defaults, so the constructor requires
+ *   `lifecycle` and `now` and reads no host global.
+ *
+ * The manager emits no event.
+ *
+ * @param options - The {@link WorkflowManagerOptions} bag, with `lifecycle` and `now` present
+ * @throws Thrown when an option is malformed, unknown, or `lifecycle` or `now` is absent, as a
+ * `SCHEDULE` {@link WorkflowError}
+ *
+ * @example
+ * ```ts
+ * import { createLifecycle, WorkflowManager } from '@orkestrel/workflow'
+ *
+ * const manager = new WorkflowManager({ lifecycle: createLifecycle(), now: () => 0 })
+ * const workflow = manager.add({ id: 'release', name: 'Release', phases: [] })
+ * manager.workflow('release') === workflow // true
+ * ```
+ */
+export class WorkflowManager implements WorkflowManagerInterface {
+	readonly #store: WorkflowSnapshotStoreInterface | undefined
+	readonly #lifecycle: LifecycleInterface
+	readonly #now: () => number
+	readonly #workflows = new Map<string, WorkflowInterface>()
+	readonly #opens = new Map<string, Promise<WorkflowInterface | undefined>>()
+	readonly #saves = new Map<string, Promise<void>>()
+	readonly #mutations = new Map<string, symbol>()
+	readonly #additions = new Map<string, symbol>()
+	readonly #hydrations = new Map<string, Set<symbol>>()
+	#generation = Symbol('generation')
+
+	constructor(options?: WorkflowManagerOptions) {
+		const resolved = resolveOptionFields(
+			options,
+			{
+				// A store carries no checkable signature beyond its three callable members.
+				store: optionalOption((value): value is WorkflowSnapshotStoreInterface =>
+					objectOf({ get: isFunction, set: isFunction, delete: isFunction })(value),
+				),
+				lifecycle: requiredOption(isLifecycle),
+				now: requiredOption(isClock),
+			},
+			{
+				door: 'new WorkflowManager',
+				refuse: (fault) => buildWorkflowOptionError('SCHEDULE', 'new WorkflowManager', fault),
+			},
+		)
+		this.#store = resolved.store
+		this.#lifecycle = resolved.lifecycle
+		this.#now = resolved.now
+	}
+
+	get count(): number {
+		return this.#workflows.size
+	}
+
+	workflow(id: string): WorkflowInterface | undefined {
+		return this.#workflows.get(id)
+	}
+
+	workflows(): readonly WorkflowInterface[] {
+		return [...this.#workflows.values()]
+	}
+
+	add(definition: WorkflowDefinition): WorkflowInterface {
+		const admitted = admitDefinition(workflowContract, definition, 'SCHEDULE', 'Workflow definition')
+		if (!admitted.success) throw admitted.error
+		const workflow = new Workflow(definitionToSnapshot(admitted.value, this.#now()), {
+			lifecycle: this.#lifecycle,
+			now: this.#now,
+		})
+		const mutation = this.#invalidate(workflow.id)
+		if (mutation === undefined) this.#additions.delete(workflow.id)
+		else this.#additions.set(workflow.id, mutation)
+		this.#workflows.set(workflow.id, workflow)
+		return workflow
+	}
+
+	open(id: string): Promise<WorkflowInterface | undefined> {
+		const existing = this.#workflows.get(id)
+		if (existing !== undefined) return Promise.resolve(existing)
+		const store = this.#store
+		if (store === undefined) return Promise.resolve(undefined)
+		const pending = this.#opens.get(id)
+		if (pending !== undefined) return pending
+		const mutation = this.#mutations.get(id)
+		const generation = this.#generation
+		const lease = this.#retain(id)
+		const reservation = Promise.withResolvers<WorkflowInterface | undefined>()
+		const opening = reservation.promise
+		// Reserve the id before the store read can reenter the manager synchronously.
+		this.#opens.set(id, opening)
+		void this.#hydrate(id, mutation, generation, lease, store).then(
+			reservation.resolve,
+			reservation.reject,
+		)
+		void opening.then(
+			() => this.#close(id, opening),
+			() => this.#close(id, opening),
+		)
+		return opening
+	}
+
+	save(id: string): Promise<boolean> {
+		const workflow = this.#workflows.get(id)
+		const store = this.#store
+		if (store === undefined || workflow === undefined) return Promise.resolve(false)
+		const snapshot = workflow.snapshot()
+		const previous = this.#saves.get(id)
+		const reservation = Promise.withResolvers<void>()
+		const saving = reservation.promise
+		// Reserve the write order before the store write can reenter the manager synchronously.
+		this.#saves.set(id, saving)
+		void this.#persist(store, previous, snapshot).then(reservation.resolve, reservation.reject)
+		void saving.then(
+			() => this.#settle(id, saving),
+			() => this.#settle(id, saving),
+		)
+		return saving.then(() => true)
+	}
+
+	remove(): void
+	remove(ids: readonly string[]): boolean
+	remove(id: string): boolean
+	remove(ids?: string | readonly string[]): boolean | undefined {
+		if (ids === undefined) {
+			for (const id of [...this.#workflows.keys()]) this.#drop(id)
+			return undefined
+		}
+		if (isArray(ids)) return ids.map((id) => this.#drop(id)).every((removed) => removed)
+		return this.#drop(ids)
+	}
+
+	clear(): void {
+		this.#generation = Symbol('generation')
+		this.#mutations.clear()
+		this.#additions.clear()
+		this.#opens.clear()
+		this.#workflows.clear()
+	}
+
+	async #hydrate(
+		id: string,
+		mutation: symbol | undefined,
+		generation: symbol,
+		lease: symbol,
+		store: WorkflowSnapshotStoreInterface,
+	): Promise<WorkflowInterface | undefined> {
+		try {
+			const stored = await store.get(id)
+			if (this.#generation !== generation || this.#mutations.get(id) !== mutation) {
+				return this.#resolve(id, generation)
+			}
+			if (stored === undefined) return undefined
+			const restored = attempt(() => this.#restore(id, stored))
+			if (!restored.success) throw restored.error
+			this.#workflows.set(id, restored.value)
+			return restored.value
+		} finally {
+			this.#release(id, lease)
+		}
+	}
+
+	#restore(id: string, snapshot: WorkflowSnapshot): WorkflowInterface {
+		const workflow = new Workflow(snapshot, { lifecycle: this.#lifecycle, now: this.#now })
+		if (workflow.id === id) return workflow
+		throw new WorkflowError(
+			`Stored snapshot for ${preview(id)} names the workflow ${preview(workflow.id)}`,
+			{ code: 'RESTORE', context: { id, stored: workflow.id } },
+		)
+	}
+
+	// Answers a read that a later `add`, `remove`, or `clear` overtook: only a later `add` registers.
+	#resolve(id: string, generation: symbol): WorkflowInterface | undefined {
+		if (this.#generation !== generation) return undefined
+		const workflow = this.#workflows.get(id)
+		return workflow !== undefined && this.#additions.get(id) === this.#mutations.get(id)
+			? workflow
+			: undefined
+	}
+
+	async #persist(
+		store: WorkflowSnapshotStoreInterface,
+		previous: Promise<void> | undefined,
+		snapshot: WorkflowSnapshot,
+	): Promise<void> {
+		// The earlier caller owns its rejection; this write still reaches the store after it.
+		if (previous !== undefined) await previous.catch(() => undefined)
+		await store.set(snapshot)
+	}
+
+	#drop(id: string): boolean {
+		this.#invalidate(id)
+		this.#additions.delete(id)
+		return this.#workflows.delete(id)
+	}
+
+	// Marks the id changed while a read of it is in flight, so that read cannot register.
+	#invalidate(id: string): symbol | undefined {
+		this.#opens.delete(id)
+		if (!this.#hydrations.has(id)) {
+			this.#mutations.delete(id)
+			this.#additions.delete(id)
+			return undefined
+		}
+		const mutation = Symbol('mutation')
+		this.#mutations.set(id, mutation)
+		return mutation
+	}
+
+	#retain(id: string): symbol {
+		const lease = Symbol('lease')
+		const hydrations = this.#hydrations.get(id)
+		if (hydrations === undefined) this.#hydrations.set(id, new Set([lease]))
+		else hydrations.add(lease)
+		return lease
+	}
+
+	#close(id: string, opening: Promise<WorkflowInterface | undefined>): void {
+		if (this.#opens.get(id) === opening) this.#opens.delete(id)
+	}
+
+	#release(id: string, lease: symbol): void {
+		const hydrations = this.#hydrations.get(id)
+		if (hydrations === undefined) return
+		hydrations.delete(lease)
+		if (hydrations.size !== 0) return
+		this.#hydrations.delete(id)
+		this.#mutations.delete(id)
+		this.#additions.delete(id)
+	}
+
+	#settle(id: string, saving: Promise<void>): void {
+		if (this.#saves.get(id) === saving) this.#saves.delete(id)
+	}
+}

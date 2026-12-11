@@ -141,3 +141,25 @@ export const phaseUpdateShape = objectShape({
 	),
 	bail: optionalShape(booleanShape({ description: 'The phase failure policy.' })),
 })
+
+// === Entities
+
+/**
+ * Describes a silence window: an integer count of milliseconds from `1` through the
+ * `MAX_TIMEOUT_MS` constant of `@orkestrel/timeout`.
+ *
+ * @remarks
+ * The bound a task, a phase, and a workflow admit for the window the runner arms between two
+ * reports or pulses.
+ *
+ * @example
+ * ```ts
+ * createContract(silenceShape).is(30_000) // true
+ * createContract(silenceShape).is(0) // false
+ * ```
+ */
+export const silenceShape = integerShape({
+	min: 1,
+	max: MAX_TIMEOUT_MS,
+	description: 'The silence window in milliseconds between two reports or pulses.',
+})

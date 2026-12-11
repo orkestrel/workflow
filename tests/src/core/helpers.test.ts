@@ -32,7 +32,17 @@ import {
 	workflowContract,
 } from '@src/core'
 import { generateAttempts, wrapQueueError } from '@src/core'
-import { FAULT_TEXT_LIMIT } from '@orkestrel/contract'
+import {
+	buildTaskResult,
+	collectPhasePresence,
+	collectWorkflowPresence,
+	computeBoundary,
+	isTaskResult,
+	matchesFrontier,
+	matchesTerminal,
+	normalizeTaskFailure,
+} from '@src/core'
+import { failure, FAULT_TEXT_LIMIT } from '@orkestrel/contract'
 import { QueueError } from '@orkestrel/queue'
 import { createAtom, createCompound, createRule } from '@orkestrel/reason'
 import { describe, expect, it } from 'vitest'
@@ -930,6 +940,187 @@ describe('scanSnapshotContext', () => {
 		})
 		expect(scanSnapshotContext(snapshot)).toBeUndefined()
 		expect(scanSnapshotContext('release')).toBeUndefined()
+	})
+})
+
+// === Entities
+
+describe('matchesTerminal', () => {
+	it.each([
+		['pending', false],
+		['running', false],
+		['completed', true],
+		['failed', true],
+		['skipped', true],
+		['stopped', true],
+	] as const)('reads %s as terminal %s', (status, terminal) => {
+		expect(matchesTerminal(status)).toBe(terminal)
+	})
+})
+
+describe('collectPhasePresence', () => {
+	it('sets each flag a task holds and none for an empty phase', () => {
+		expect(collectPhasePresence([])).toStrictEqual({
+			level: 'phase',
+			started: false,
+			open: false,
+			failed: false,
+			stopped: false,
+			completed: false,
+		})
+		expect(collectPhasePresence(['completed', 'pending', 'failed'])).toStrictEqual({
+			level: 'phase',
+			started: true,
+			open: true,
+			failed: true,
+			stopped: false,
+			completed: true,
+		})
+		expect(collectPhasePresence(['stopped', 'skipped'])).toStrictEqual({
+			level: 'phase',
+			started: true,
+			open: false,
+			failed: false,
+			stopped: true,
+			completed: false,
+		})
+	})
+
+	it('reads presence and never a count', () => {
+		expect(collectPhasePresence(['running', 'running', 'completed'])).toStrictEqual(
+			collectPhasePresence(['completed', 'running']),
+		)
+	})
+})
+
+describe('collectWorkflowPresence', () => {
+	it('reads a failed phase as halted under `bail` true and as completed under `bail` false', () => {
+		expect(collectWorkflowPresence([{ status: 'failed', bail: true }])).toStrictEqual({
+			level: 'workflow',
+			halted: true,
+			started: true,
+			open: false,
+			stopped: false,
+			completed: false,
+		})
+		expect(
+			collectWorkflowPresence([
+				{ status: 'failed', bail: false },
+				{ status: 'pending', bail: true },
+			]),
+		).toStrictEqual({
+			level: 'workflow',
+			halted: false,
+			started: true,
+			open: true,
+			stopped: false,
+			completed: true,
+		})
+	})
+
+	it('sets the `stopped`, `running`, and `completed` flags from the status alone', () => {
+		expect(
+			collectWorkflowPresence([
+				{ status: 'stopped', bail: false },
+				{ status: 'running', bail: true },
+				{ status: 'completed', bail: true },
+			]),
+		).toStrictEqual({
+			level: 'workflow',
+			halted: false,
+			started: true,
+			open: true,
+			stopped: true,
+			completed: true,
+		})
+		expect(collectWorkflowPresence([]).started).toBe(false)
+	})
+})
+
+describe('computeBoundary', () => {
+	it.each([
+		[[], 0],
+		[['pending', 'pending'], 0],
+		[['completed', 'running', 'pending'], 2],
+		[['completed', 'pending', 'running', 'pending'], 3],
+		[['completed', 'skipped'], 2],
+	] as const)('places the pending suffix of %j at %s', (statuses, boundary) => {
+		expect(computeBoundary(statuses)).toBe(boundary)
+	})
+})
+
+describe('matchesFrontier', () => {
+	const TASKS = [taskDefinitionToSnapshot({ id: 'compile', name: 'Compile' })]
+	const PENDING = { id: 'pending', name: 'Pending', status: 'pending', bail: false, tasks: TASKS }
+	const COMPLETED = { ...PENDING, id: 'completed', status: 'completed' }
+	const RUNNING = { ...PENDING, id: 'running', status: 'running' }
+
+	it('accepts phases that started in order', () => {
+		expect(matchesFrontier([COMPLETED, RUNNING, PENDING])).toBe(true)
+		expect(matchesFrontier([])).toBe(true)
+	})
+
+	it('refuses a started phase after a pending phase with tasks', () => {
+		expect(matchesFrontier([PENDING, COMPLETED])).toBe(false)
+		expect(matchesFrontier([RUNNING, COMPLETED])).toBe(false)
+	})
+
+	it('lets a run pass a pending phase with no tasks and a forced phase', () => {
+		expect(matchesFrontier([{ ...PENDING, tasks: [] }, RUNNING])).toBe(true)
+		expect(
+			matchesFrontier([{ ...PENDING, status: 'skipped', override: 'skipped' }, COMPLETED]),
+		).toBe(true)
+		expect(matchesFrontier([PENDING, { ...COMPLETED, status: 'stopped', override: 'stopped' }])).toBe(
+			true,
+		)
+	})
+
+	it('blocks after a failed phase only under `bail` true', () => {
+		const failed = { ...PENDING, status: 'failed' }
+		expect(matchesFrontier([failed, RUNNING])).toBe(true)
+		expect(matchesFrontier([{ ...failed, bail: true }, RUNNING])).toBe(false)
+	})
+
+	it('refuses a second running phase', () => {
+		expect(matchesFrontier([RUNNING, { ...RUNNING, id: 'second', tasks: [] }])).toBe(false)
+	})
+})
+
+describe('normalizeTaskFailure', () => {
+	it('keeps a catalog origin and a non-empty message', () => {
+		expect(normalizeTaskFailure({ origin: 'timeout', message: 'Deadline passed' })).toStrictEqual({
+			origin: 'timeout',
+			message: 'Deadline passed',
+		})
+	})
+
+	it('replaces an unknown origin and an empty message', () => {
+		const normalized: unknown = Reflect.apply(normalizeTaskFailure, undefined, [
+			{ origin: 'crash', message: '' },
+		])
+		expect(normalized).toStrictEqual({ origin: 'handler', message: 'unknown failure' })
+		expect(normalizeTaskFailure({ origin: 'recovery', message: '' }).origin).toBe('recovery')
+	})
+})
+
+describe('buildTaskResult', () => {
+	it('stamps the task, phase, and workflow lineage beside the outcome and time', () => {
+		const workflow = { id: 'release', name: 'Release' }
+		const context = buildTaskContext(buildPhaseContext(workflow, { id: 'build', name: 'Build' }), {
+			id: 'compile',
+			name: 'Compile',
+		})
+		const result = buildTaskResult(context, 'failed', failure({ origin: 'handler', message: 'exit 2' }), 12)
+		expect(result).toStrictEqual({
+			task: context,
+			phase: context.phase,
+			workflow,
+			status: 'failed',
+			result: { success: false, error: { origin: 'handler', message: 'exit 2' } },
+			timestamp: 12,
+		})
+		expect(isTaskResult(result)).toBe(true)
+		expect(Object.isFrozen(result)).toBe(true)
 	})
 })
 

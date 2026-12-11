@@ -15,6 +15,7 @@ import {
 	isWorkflowSnapshot,
 } from '@src/core'
 import { isAbortHandle, isAttempt } from '@src/core'
+import { createLifecycle, isClock, isLifecycle } from '@src/core'
 import { createAbort } from '@orkestrel/abort'
 import { createLogicalReasoner, createReason } from '@orkestrel/reason'
 import { describe, expect, it } from 'vitest'
@@ -416,6 +417,38 @@ describe('isWorkflowSnapshot', () => {
 	})
 })
 
+// === Entities
+
+describe('isLifecycle', () => {
+	it('accepts a built evaluator and an object carrying the four decision functions', () => {
+		const decide = (): undefined => undefined
+		expect(isLifecycle(createLifecycle())).toBe(true)
+		expect(
+			isLifecycle({ transition: decide, derive: decide, admit: decide, settle: decide }),
+		).toBe(true)
+	})
+
+	it.each([
+		['a missing `settle` member', { transition: Math.abs, derive: Math.abs, admit: Math.abs }],
+		[
+			'a `derive` member that is no function',
+			{ transition: Math.abs, derive: 'phase', admit: Math.abs, settle: Math.abs },
+		],
+		['a string', 'lifecycle'],
+		['an undefined value', undefined],
+	])('rejects %s', (_label, value) => {
+		expect(isLifecycle(value)).toBe(false)
+	})
+})
+
+describe('isClock', () => {
+	it('accepts a function and rejects a number', () => {
+		expect(isClock(() => 12)).toBe(true)
+		expect(isClock(12)).toBe(false)
+		expect(isClock(undefined)).toBe(false)
+	})
+})
+
 // === Generic substrate
 
 describe('isAbortHandle', () => {
@@ -427,13 +460,18 @@ describe('isAbortHandle', () => {
 	it.for<[string, unknown]>([
 		['undefined', undefined],
 		['a string', 'abort'],
-		['a handle without `abort`', { aborted: false }],
-		['a handle with a string `abort`', { aborted: false, abort: 'abort' }],
-		['a handle without `aborted`', { abort: () => undefined }],
-		['a handle with a string `aborted`', { aborted: 'no', abort: () => undefined }],
-		['a revoked proxy', Proxy.revocable({}, {}).proxy],
+		['a handle without an `abort` method', { aborted: false }],
+		['a handle with a string `abort` member', { aborted: false, abort: 'abort' }],
+		['a handle without an `aborted` field', { abort: () => undefined }],
+		['a handle with a string `aborted` field', { aborted: 'no', abort: () => undefined }],
 	])('rejects %s', ([, value]) => {
 		expect(isAbortHandle(value)).toBe(false)
+	})
+
+	it('rejects a revoked proxy', () => {
+		const { proxy, revoke } = Proxy.revocable({}, {})
+		revoke()
+		expect(isAbortHandle(proxy)).toBe(false)
 	})
 
 	it('returns false when reading a member throws', () => {

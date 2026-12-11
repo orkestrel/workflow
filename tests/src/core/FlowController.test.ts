@@ -24,7 +24,7 @@ describe('FlowController', () => {
 		]).toStrictEqual(['unit', 'payload', abort.signal, 2, false])
 	})
 
-	it('fires the unit abort with the reason and flips `aborted`', () => {
+	it('fires the unit abort with the reason and flips the `aborted` field', () => {
 		const abort = createAbort()
 		const controller = new FlowController<string, number>('payload', {
 			id: 'unit',
@@ -39,7 +39,7 @@ describe('FlowController', () => {
 		expect(controller.signal.reason).toBe(reason)
 	})
 
-	it('reads `aborted` from the unit abort rather than the attempt signal', () => {
+	it('reads the `aborted` field from the unit abort rather than the attempt signal', () => {
 		const abort = createAbort()
 		const timer = new AbortController()
 		const controller = new FlowController<string, number>('payload', {
@@ -54,7 +54,7 @@ describe('FlowController', () => {
 		expect(controller.aborted).toBe(false)
 	})
 
-	it('delegates `spawn` to the injected callback and returns its promise', async () => {
+	it('delegates the `spawn` method to the injected callback and returns its promise', async () => {
 		const spawned = createRecorder<readonly [string]>()
 		const abort = createAbort()
 		const controller = new FlowController<string, number>('payload', {
@@ -71,7 +71,7 @@ describe('FlowController', () => {
 		expect(spawned.calls).toEqual([['sibling']])
 	})
 
-	it('stores the positional input as the same reference and accepts `undefined`', () => {
+	it('stores the positional input as the same reference and accepts an `undefined` input', () => {
 		const abort = createAbort()
 		const input = { nested: [1, 2] }
 		const stored = new FlowController(input, {
@@ -153,7 +153,7 @@ describe('FlowController', () => {
 		])
 	})
 
-	it('exposes exactly the members of `FlowControllerInterface` and no `wait` method', () => {
+	it('exposes exactly the members of the `FlowControllerInterface` interface and no `wait` method', () => {
 		const members = Object.getOwnPropertyNames(FlowController.prototype).toSorted()
 		expect(members).toEqual([
 			'abort',

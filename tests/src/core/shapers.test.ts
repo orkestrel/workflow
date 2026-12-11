@@ -1,6 +1,7 @@
 import {
 	phaseShape,
 	phaseUpdateShape,
+	silenceShape,
 	taskDefinitionShape,
 	taskUpdateShape,
 	workflowShape,
@@ -69,5 +70,17 @@ describe('phaseUpdateShape', () => {
 			'bail',
 		])
 		expect(schema.required ?? []).toStrictEqual([])
+	})
+})
+
+// === Entities
+
+describe('silenceShape', () => {
+	it('bounds the window to an integer from 1 through the `MAX_TIMEOUT_MS` constant', () => {
+		expect(compileSchema(silenceShape)).toMatchObject({
+			type: 'integer',
+			minimum: 1,
+			maximum: MAX_TIMEOUT_MS,
+		})
 	})
 })

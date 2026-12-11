@@ -1,24 +1,30 @@
 import type {
 	AdmissionResult,
 	DerivationResult,
+	LifecycleStatus,
 	PhaseContext,
 	PhaseDefinition,
+	PhaseDerivation,
+	PhasePresence,
 	PhaseSnapshot,
 	SettlementResult,
 	TaskContext,
 	TaskDefinition,
+	TaskFailure,
 	TaskResult,
 	TaskSnapshot,
 	TransitionResult,
 	WorkflowContext,
 	WorkflowDefinition,
 	WorkflowErrorCode,
+	WorkflowPresence,
 	WorkflowSnapshot,
 } from './types.js'
 import type {
 	AuditFault,
 	ContractInterface,
 	JSONSchema,
+	JSONValue,
 	OptionFault,
 	Result,
 } from '@orkestrel/contract'
@@ -732,6 +738,200 @@ export function moveEntry<T>(entries: readonly T[], from: number, to: number): r
 		: [...entries]
 }
 
+// === Entities
+
+/**
+ * Checks whether a {@link LifecycleStatus} is terminal: `completed`, `failed`, `skipped`, or
+ * `stopped`.
+ *
+ * @param status - The status of a task, a phase, or a workflow
+ * @returns True if no event moves a node out of `status`; false for `pending` and `running`
+ *
+ * @example
+ * ```ts
+ * matchesTerminal('skipped') // true
+ * matchesTerminal('running') // false
+ * ```
+ */
+export function matchesTerminal(status: LifecycleStatus): boolean {
+	return status !== 'pending' && status !== 'running'
+}
+
+/**
+ * Folds the statuses of a phase's tasks into the {@link PhasePresence} subject
+ * `STATUS_DERIVATIONS` reads.
+ *
+ * @remarks
+ * Each flag says whether at least one task holds that state, never how many do: `started` (a
+ * task left `pending`), `open` (a task is `pending` or `running`), `failed`, `stopped`, and
+ * `completed`. An empty list sets no flag but `level`.
+ *
+ * @param statuses - The tasks' statuses, in any order
+ * @returns The frozen phase presence subject
+ *
+ * @example
+ * ```ts
+ * collectPhasePresence(['completed', 'pending']).open // true
+ * ```
+ */
+export function collectPhasePresence(statuses: readonly LifecycleStatus[]): PhasePresence {
+	return Object.freeze({
+		level: 'phase',
+		started: statuses.some((status) => status !== 'pending'),
+		open: statuses.some((status) => !matchesTerminal(status)),
+		failed: statuses.includes('failed'),
+		stopped: statuses.includes('stopped'),
+		completed: statuses.includes('completed'),
+	})
+}
+
+/**
+ * Folds the statuses and effective `bail` policies of a workflow's phases into the
+ * {@link WorkflowPresence} subject `STATUS_DERIVATIONS` reads.
+ *
+ * @remarks
+ * A `failed` phase sets `halted` under `bail: true` and `completed` under `bail: false`; every
+ * other flag reads the status alone: `started` (a phase left `pending`), `open` (a phase is
+ * `pending` or `running`), `stopped`, and `completed`.
+ *
+ * @param phases - Each phase's status beside its effective `bail`, in any order
+ * @returns The frozen workflow presence subject
+ *
+ * @example
+ * ```ts
+ * collectWorkflowPresence([{ status: 'failed', bail: false }]).completed // true
+ * ```
+ */
+export function collectWorkflowPresence(phases: readonly PhaseDerivation[]): WorkflowPresence {
+	return Object.freeze({
+		level: 'workflow',
+		halted: phases.some((phase) => phase.status === 'failed' && phase.bail),
+		started: phases.some((phase) => phase.status !== 'pending'),
+		open: phases.some((phase) => !matchesTerminal(phase.status)),
+		stopped: phases.some((phase) => phase.status === 'stopped'),
+		completed: phases.some(
+			(phase) => phase.status === 'completed' || (phase.status === 'failed' && !phase.bail),
+		),
+	})
+}
+
+/**
+ * Computes where the pending suffix of a positional list begins: the contiguous trailing run of
+ * `pending` entries a structural edit can reach.
+ *
+ * @remarks
+ * A `pending` entry that precedes a started one sits outside the suffix, so a phase with no
+ * tasks that stayed `pending` while a later phase ran is never editable.
+ *
+ * @param statuses - The entries' statuses, in positional order
+ * @returns The index of the first entry of the suffix, or the list length when the last entry
+ * is not `pending`
+ *
+ * @example
+ * ```ts
+ * computeBoundary(['completed', 'pending', 'running', 'pending']) // 3
+ * computeBoundary(['pending', 'pending']) // 0
+ * ```
+ */
+export function computeBoundary(statuses: readonly LifecycleStatus[]): number {
+	return statuses.findLastIndex((status) => status !== 'pending') + 1
+}
+
+/**
+ * Checks whether the phases of a workflow snapshot stand in an order a run can reach.
+ *
+ * @remarks
+ * Phases run in order, so a started phase (`running`, `completed`, or `failed`) never follows a
+ * phase that still blocks the run: one with tasks that is `pending`, `running`, or `failed` under
+ * `bail: true`. A forced phase, one whose `override` is in force, neither blocks nor counts as
+ * started, and a phase with no tasks never blocks, because a run moves past it while it stays
+ * `pending`. At most one phase is `running`.
+ *
+ * @param phases - The phase snapshots, in positional order
+ * @returns True if the order is reachable; false otherwise
+ *
+ * @example
+ * ```ts
+ * matchesFrontier(workflow.snapshot().phases) // true
+ * ```
+ */
+export function matchesFrontier(phases: readonly PhaseSnapshot[]): boolean {
+	const blocking = phases.map(
+		(phase) =>
+			phase.override === undefined &&
+			phase.tasks.length > 0 &&
+			(phase.status === 'pending' ||
+				phase.status === 'running' ||
+				(phase.status === 'failed' && phase.bail)),
+	)
+	return (
+		phases.filter((phase) => phase.status === 'running').length <= 1 &&
+		phases.every(
+			(phase, index) =>
+				phase.override !== undefined ||
+				phase.status === 'pending' ||
+				phase.status === 'skipped' ||
+				phase.status === 'stopped' ||
+				!blocking.slice(0, index).includes(true),
+		)
+	)
+}
+
+/**
+ * Returns the persisted form of a task failure: an `origin` of the `TASK_FAILURE_ORIGINS`
+ * catalog, else `handler`, and a non-empty `message`, else `unknown failure`.
+ *
+ * @remarks
+ * Reads each field one time, so the stored failure passes {@link isTaskFailure} whatever the
+ * caller passed.
+ *
+ * @param error - The failure a runner reports
+ * @returns The frozen normalized failure
+ *
+ * @example
+ * ```ts
+ * normalizeTaskFailure({ origin: 'timeout', message: '' }) // { origin: 'timeout', message: 'unknown failure' }
+ * ```
+ */
+export function normalizeTaskFailure(error: TaskFailure): TaskFailure {
+	const { origin, message } = error
+	return Object.freeze({
+		origin: TASK_FAILURE_ORIGINS.find((value) => value === origin) ?? 'handler',
+		message: isString(message) && message.length > 0 ? message : 'unknown failure',
+	})
+}
+
+/**
+ * Builds the frozen {@link TaskResult} a task records when it settles, stamped with its full
+ * lineage.
+ *
+ * @param context - The task context, which carries the phase and the workflow lineage
+ * @param status - The status the task settled in
+ * @param outcome - The boxed outcome: a `Success` for `completed`, a `Failure` for `failed`
+ * @param timestamp - The time in milliseconds since the epoch the result was created
+ * @returns The result carrying the `task`, `phase`, and `workflow` contexts
+ *
+ * @example
+ * ```ts
+ * buildTaskResult(task.context, 'completed', success(null), 12).phase.id // the phase id
+ * ```
+ */
+export function buildTaskResult(
+	context: TaskContext,
+	status: LifecycleStatus,
+	outcome: Result<JSONValue, TaskFailure>,
+	timestamp: number,
+): TaskResult {
+	return Object.freeze({
+		task: context,
+		phase: context.phase,
+		workflow: context.phase.workflow,
+		status,
+		result: outcome,
+		timestamp,
+	})
+}
+
 // === Generic substrate
 
 /**
@@ -753,4 +953,23 @@ export function wrapQueueError(error: QueueError): WorkflowError {
 		cause: error,
 		context: { queue: error.code },
 	})
+}
+
+/**
+ * Generates the attempt numbers of one unit, counting from 1 without end.
+ *
+ * @remarks
+ * Each call returns an independent iterator, so one unit's reads never advance another's count.
+ *
+ * @returns An iterator whose successive reads yield 1, 2, 3, and so on
+ *
+ * @example
+ * ```ts
+ * const attempts = generateAttempts()
+ * attempts.next().value // 1
+ * attempts.next().value // 2
+ * ```
+ */
+export function* generateAttempts(): Generator<number, never, undefined> {
+	for (let count = 1; ; count += 1) yield count
 }

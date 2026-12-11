@@ -1,6 +1,7 @@
 import {
 	phaseContract,
 	phaseUpdateContract,
+	silenceContract,
 	taskDefinitionContract,
 	taskUpdateContract,
 	workflowContract,
@@ -90,5 +91,21 @@ describe('phaseUpdateContract', () => {
 		expect(phaseUpdateContract.is({ concurrency: 4, bail: true })).toBe(true)
 		expect(phaseUpdateContract.is({ concurrency: 0 })).toBe(false)
 		expect(phaseUpdateContract.is({ tasks: [] })).toBe(false)
+	})
+})
+
+// === Entities
+
+describe('silenceContract', () => {
+	it('admits the bounds of the window and refuses each value past them', () => {
+		expect([1, MAX_TIMEOUT_MS].map((value) => silenceContract.is(value))).toStrictEqual([
+			true,
+			true,
+		])
+		expect(
+			[0, MAX_TIMEOUT_MS + 1, 1.5, Number.NaN, '5', undefined].map((value) =>
+				silenceContract.is(value),
+			),
+		).toStrictEqual([false, false, false, false, false, false])
 	})
 })

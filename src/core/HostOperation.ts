@@ -18,14 +18,17 @@ import { buildWorkflowOptionError } from './helpers.js'
  *   never a synchronous throw. A signal that passes the guard but cannot be linked rejects the
  *   same way, with the link failure as `cause`.
  * - **Owned settlement.** A completion handle and a failure handle are linked to the optional
- *   caller signal before `start` runs, and the operation listens only on that owned composite, so
- *   a caller's listener methods are never called.
+ *   caller signal before the `start` function runs, and the operation listens only on that owned
+ *   composite, so a caller's listener methods are never called.
  * - **Race.** The first completion resolves, the first failure rejects with its exact value, and a
  *   caller abort rejects with the exact caller reason; every later settlement is ignored. An
  *   already-aborted signal arms nothing. A throwing `start` function rejects with the exact error.
- * - **Abort closure.** A failure or a caller abort calls the closure `start` returned, and so does
- *   a settlement that lands before `start` returns. A throw from the closure is swallowed and never
- *   replaces the settlement.
+ * - **Abort closure.** A failure or a caller abort calls the closure the `start` function
+ *   returned, and so does a settlement that lands before the `start` function returns. A throw
+ *   from the closure is swallowed and never replaces the settlement.
+ *
+ * @param options - The {@link HostOperationOptions} bag, whose refusal rejects the operation
+ * promise instead of throwing
  *
  * @example
  * ```ts
@@ -94,8 +97,7 @@ export class HostOperation implements HostOperationInterface {
 				},
 				{ once: true },
 			)
-			// The failure value is written before the failure handle fires, so the listener reads it;
-			// a later failure writes after the one-time listener already settled the promise.
+			// Writing the failure before firing its handle lets the one-time listener read it.
 			const armed = attempt(() =>
 				start(
 					() => completion.abort(),

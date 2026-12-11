@@ -1,4 +1,5 @@
 import type {
+	LifecycleInterface,
 	LifecycleStatus,
 	PhaseContext,
 	PhaseSnapshot,
@@ -533,6 +534,55 @@ export function isWorkflowSnapshot(value: unknown): value is WorkflowSnapshot {
 			)
 		)
 	})
+}
+
+// === Entities
+
+/**
+ * Checks whether a value carries the four function-valued members a tree calls on its shared
+ * evaluator: `transition`, `derive`, `admit`, and `settle`.
+ *
+ * @remarks
+ * Reads each member through the `Reflect.get` function, so a prototype method satisfies the
+ * check. A revoked proxy or a throwing accessor yields `false` rather than a throw.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a non-array object or function whose four decision members are
+ * functions; false otherwise
+ *
+ * @example
+ * ```ts
+ * isLifecycle(createLifecycle()) // true
+ * isLifecycle({ transition: () => undefined }) // false
+ * ```
+ */
+export function isLifecycle(value: unknown): value is LifecycleInterface {
+	return objectOf({
+		transition: isFunction,
+		derive: isFunction,
+		admit: isFunction,
+		settle: isFunction,
+	})(value)
+}
+
+/**
+ * Checks whether a value is a function a tree can read its clock through.
+ *
+ * @remarks
+ * A function carries no checkable return type, so the check stops at callability; a tree stamps
+ * whatever number the clock returns.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a function; false otherwise
+ *
+ * @example
+ * ```ts
+ * isClock(() => 1_700_000_000_000) // true
+ * isClock(1_700_000_000_000) // false
+ * ```
+ */
+export function isClock(value: unknown): value is () => number {
+	return isFunction(value)
 }
 
 // === Generic substrate

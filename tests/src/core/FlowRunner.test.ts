@@ -1,7 +1,14 @@
 import type { FlowRunnerEventMap } from '@src/core'
 import { attempt } from '@orkestrel/contract'
 import { isQueueError, QueueError } from '@orkestrel/queue'
-import { createRecorder, createRecorders, waitForAbort, waitForDelay } from '@orkestrel/test'
+import {
+	createRecorder,
+	createRecorders,
+	waitForAbort,
+	waitForCondition,
+	waitForDelay,
+	waitForEvent,
+} from '@orkestrel/test'
 import { createFlowRunner, FlowRunner, isWorkflowError } from '@src/core'
 import { describe, expect, it } from 'vitest'
 
@@ -19,7 +26,7 @@ describe('FlowRunner', () => {
 		expect(await runner.execute([1, 2, 3])).toEqual([10, 20, 30])
 	})
 
-	it('resolves an empty `inputs` to an empty array', async () => {
+	it('resolves an empty `inputs` array to an empty array', async () => {
 		const runner = createFlowRunner<number, number>({ handler: (controller) => controller.input })
 		expect(await runner.execute([])).toEqual([])
 	})
@@ -79,6 +86,7 @@ describe('FlowRunner', () => {
 
 	it('orders results by spawn order rather than completion order', async () => {
 		const gates = [1, 2, 3].map(() => Promise.withResolvers<void>())
+		const launches = createRecorder<readonly [string]>()
 		const runner = createFlowRunner<number, number>({
 			concurrency: 8,
 			handler: async (controller) => {
@@ -92,8 +100,9 @@ describe('FlowRunner', () => {
 				return controller.input
 			},
 		})
+		runner.emitter.on('launch', launches.handler)
 		const run = runner.execute([0])
-		await waitForDelay(10)
+		await waitForCondition('the parent and three children launched', () => launches.count === 4)
 		gates[2]?.resolve()
 		await waitForDelay(0)
 		gates[1]?.resolve()
@@ -102,9 +111,9 @@ describe('FlowRunner', () => {
 		expect(await run).toEqual([0, 1, 2, 3])
 	})
 
-	it('bounds in-flight handlers by `concurrency`', async () => {
+	it('bounds in-flight handlers by the `concurrency` option', async () => {
 		const gate = Promise.withResolvers<void>()
-		const counts = createRecorder<readonly [number]>()
+		const launches = createRecorder<readonly [string]>()
 		const runner = createFlowRunner<number, number>({
 			concurrency: 2,
 			handler: async (controller) => {
@@ -112,16 +121,18 @@ describe('FlowRunner', () => {
 				return controller.input
 			},
 		})
-		runner.emitter.on('launch', () => counts.handler(runner.count))
+		runner.emitter.on('launch', launches.handler)
 		const run = runner.execute([1, 2, 3, 4, 5])
-		await waitForDelay(10)
-		expect(counts.count).toBe(2)
+		await waitForCondition('two units launched', () => launches.count === 2)
+		// delay-control: no event marks a withheld dispatch, and one host turn flushes the queue
+		await waitForDelay(0)
+		expect(launches.count).toBe(2)
 		gate.resolve()
 		expect(await run).toEqual([1, 2, 3, 4, 5])
-		expect(counts.count).toBe(5)
+		expect(new Set(launches.calls.map(([id]) => id)).size).toBe(5)
 	})
 
-	it('preserves `undefined`, falsy, and object results at their declared index', async () => {
+	it('preserves `undefined` values, falsy values, and object results at their declared index', async () => {
 		const palette: readonly unknown[] = [0, '', false, null, undefined, { ok: true }]
 		const runner = createFlowRunner<number, unknown>({
 			concurrency: 6,
@@ -136,8 +147,9 @@ describe('FlowRunner', () => {
 		)
 	})
 
-	it('reports the launched and unsettled units through `count`', async () => {
+	it('reports the launched and unsettled units through the `count` getter', async () => {
 		const gate = Promise.withResolvers<void>()
+		const launches = createRecorder<readonly [string]>()
 		const runner = createFlowRunner<number, number>({
 			concurrency: 4,
 			handler: async (controller) => {
@@ -145,30 +157,17 @@ describe('FlowRunner', () => {
 				return controller.input
 			},
 		})
+		runner.emitter.on('launch', launches.handler)
 		expect([runner.count, runner.stopped]).toEqual([0, false])
 		const run = runner.execute([1, 2, 3])
-		await waitForDelay(10)
+		await waitForCondition('three units launched', () => launches.count === 3)
 		expect(runner.count).toBe(3)
 		gate.resolve()
 		await run
 		expect(runner.count).toBe(0)
 	})
 
-	it('re-runs a failing unit through the queue retries until it succeeds', async () => {
-		const runs = createRecorder<readonly [number]>()
-		const runner = createFlowRunner<number, number>({
-			retries: 2,
-			handler: (controller) => {
-				runs.handler(controller.attempt)
-				if (controller.attempt < 3) throw new Error('flaky')
-				return controller.input
-			},
-		})
-		expect(await runner.execute([7])).toEqual([7])
-		expect(runs.calls).toEqual([[1], [2], [3]])
-	})
-
-	it('applies per-entry retries from `entries` over the runner default', async () => {
+	it('applies per-entry retries from the `entries` resolver over the runner default', async () => {
 		const runs = createRecorder<readonly [string, number]>()
 		const runner = createFlowRunner<string, string>({
 			concurrency: 1,
@@ -247,7 +246,7 @@ describe('FlowRunner', () => {
 		])
 	})
 
-	it('cancels a spawned child before it runs when its parent throws at concurrency 1', async () => {
+	it('aborts a spawned child before it runs when its parent throws at concurrency 1', async () => {
 		const failure = new Error('sync boom')
 		const ran = createRecorder<readonly [number]>()
 		const runner = createFlowRunner<number, number>({
@@ -277,8 +276,10 @@ describe('FlowRunner', () => {
 				return controller.input
 			},
 		})
+		const launches = createRecorder<readonly [string]>()
+		runner.emitter.on('launch', launches.handler)
 		const run = runner.execute([1, 2, 3])
-		await waitForDelay(10)
+		await waitForCondition('three units launched', () => launches.count === 3)
 		const aborting = runner.abort('shutdown')
 		await expect(run).rejects.toBe('shutdown')
 		await aborting
@@ -294,8 +295,10 @@ describe('FlowRunner', () => {
 				return controller.input
 			},
 		})
+		const launches = createRecorder<readonly [string]>()
+		runner.emitter.on('launch', launches.handler)
 		const run = runner.execute([1, 2])
-		await waitForDelay(10)
+		await waitForCondition('two units launched', () => launches.count === 2)
 		const first = new Error('first')
 		const aborting = runner.abort(first)
 		expect(runner.abort(new Error('second'))).toBe(aborting)
@@ -311,8 +314,11 @@ describe('FlowRunner', () => {
 				return controller.input
 			},
 		})
+		const launched = waitForEvent((listener) => runner.emitter.once('launch', listener), 'launch')
 		const run = runner.execute([1]).then(settled.handler, settled.handler)
-		await waitForDelay(15)
+		await launched
+		// delay-control: no event marks a run that stays open, and one host turn flushes an early drain
+		await waitForDelay(0)
 		expect([settled.count, runner.count]).toEqual([0, 1])
 		const aborting = runner.abort()
 		await run
@@ -320,7 +326,7 @@ describe('FlowRunner', () => {
 		expect([settled.count, runner.count]).toEqual([1, 0])
 	})
 
-	it('rejects with the synthesized abort error when `destroy` runs mid-run', async () => {
+	it('rejects with the synthesized abort error when the `destroy` method runs mid-run', async () => {
 		const runner = createFlowRunner<number, number>({
 			concurrency: 4,
 			handler: async (controller) => {
@@ -328,8 +334,10 @@ describe('FlowRunner', () => {
 				return controller.input
 			},
 		})
+		const launches = createRecorder<readonly [string]>()
+		runner.emitter.on('launch', launches.handler)
 		const run = runner.execute([1, 2, 3])
-		await waitForDelay(10)
+		await waitForCondition('three units launched', () => launches.count === 3)
 		const destroying = runner.destroy()
 		const error: unknown = await run.catch((caught: unknown) => caught)
 		expect(error).toBeInstanceOf(Error)
@@ -338,7 +346,7 @@ describe('FlowRunner', () => {
 		expect([runner.stopped, runner.count, runner.emitter.destroyed]).toEqual([true, 0, true])
 	})
 
-	it('rejects a second `execute` with a `TRANSITION` error', async () => {
+	it('rejects a second `execute` call with a `TRANSITION` error', async () => {
 		const runner = createFlowRunner<number, number>({ handler: (controller) => controller.input })
 		await runner.execute([1])
 		const error: unknown = await runner.execute([2]).catch((caught: unknown) => caught)
@@ -346,7 +354,7 @@ describe('FlowRunner', () => {
 		expect(error).toMatchObject({ code: 'TRANSITION', message: 'Runner has already executed' })
 	})
 
-	it('rejects `execute` on a destroyed runner with a `TRANSITION` error', async () => {
+	it('rejects an `execute` call on a destroyed runner with a `TRANSITION` error', async () => {
 		const runner = createFlowRunner<number, number>({ handler: (controller) => controller.input })
 		const destroying = runner.destroy()
 		expect(runner.destroy()).toBe(destroying)
@@ -358,7 +366,7 @@ describe('FlowRunner', () => {
 		})
 	})
 
-	it('throws from a captured `spawn` after the run settles', async () => {
+	it('throws from a captured `spawn` method after the run settles', async () => {
 		const captured = createRecorder<readonly [(input: number) => Promise<number>]>()
 		const runner = createFlowRunner<number, number>({
 			handler: (controller) => {
@@ -371,7 +379,7 @@ describe('FlowRunner', () => {
 		expect(() => spawn?.(2)).toThrow('Spawn is unavailable outside an active run')
 	})
 
-	it('throws from a controller `spawn` after `stop` before creating observable work', async () => {
+	it('throws from a controller `spawn` method after a `stop` call before creating observable work', async () => {
 		const gate = Promise.withResolvers<void>()
 		const captured = createRecorder<readonly [(input: number) => Promise<number>]>()
 		const spawns = createRecorder<readonly [string, string | undefined]>()
@@ -383,8 +391,9 @@ describe('FlowRunner', () => {
 			},
 		})
 		runner.emitter.on('spawn', spawns.handler)
+		const launched = waitForEvent((listener) => runner.emitter.once('launch', listener), 'launch')
 		const run = runner.execute([1])
-		await waitForDelay(10)
+		await launched
 		const stopping = runner.stop()
 		expect(() => captured.calls[0]?.[0](2)).toThrow('Spawn is unavailable outside an active run')
 		expect([runner.count, spawns.count]).toEqual([1, 0])
@@ -395,7 +404,7 @@ describe('FlowRunner', () => {
 })
 
 describe('FlowRunner attempts', () => {
-	it('builds one controller per attempt with a stable `id` and attempts 1, 2, and 3', async () => {
+	it('builds one controller per attempt with a stable `id` field and attempts 1, 2, and 3', async () => {
 		const seen = createRecorder<readonly [string, number]>()
 		const runner = createFlowRunner<number, number>({
 			retries: 2,
@@ -464,7 +473,7 @@ describe('FlowRunner error attribution', () => {
 	it.each([
 		['a string', 'handler string'],
 		['a plain object', { command: 'handler object' }],
-		['`undefined`', undefined],
+		['an `undefined` value', undefined],
 	])('passes %s a handler throws through unchanged', async (_label, thrown) => {
 		const runner = createFlowRunner<number, number>({
 			handler: () => {
@@ -496,11 +505,29 @@ describe('FlowRunner error attribution', () => {
 				throw proxy
 			},
 		})
-		const rejection: unknown = await runner.execute([1]).then(
-			() => 'resolved',
-			(error: unknown) => error,
+		const rejections = createRecorder<readonly [boolean]>()
+		await runner.execute([1]).then(
+			() => rejections.handler(false),
+			(error: unknown) => rejections.handler(error === proxy),
 		)
-		expect(rejection === proxy).toBe(true)
+		expect(rejections.calls).toEqual([[true]])
+	})
+
+	it('passes a revoked proxy an `entries` resolver throws through as the same object', async () => {
+		const { proxy, revoke } = Proxy.revocable({}, {})
+		revoke()
+		const runner = createFlowRunner<number, number>({
+			entries: () => {
+				throw proxy
+			},
+			handler: (controller) => controller.input,
+		})
+		const rejections = createRecorder<readonly [boolean]>()
+		await runner.execute([1]).then(
+			() => rejections.handler(false),
+			(error: unknown) => rejections.handler(error === proxy),
+		)
+		expect(rejections.calls).toEqual([[true]])
 	})
 
 	it.each([
@@ -572,8 +599,9 @@ describe('FlowRunner error attribution', () => {
 				return controller.input
 			},
 		})
+		const launched = waitForEvent((listener) => runner.emitter.once('launch', listener), 'launch')
 		const run = runner.execute([1])
-		await waitForDelay(10)
+		await launched
 		const spawned = runner.spawn(2)
 		const aborting = runner.abort(reason)
 		await expect(spawned).rejects.toBe(reason)
@@ -581,7 +609,7 @@ describe('FlowRunner error attribution', () => {
 		await aborting
 	})
 
-	it('rejects a never-dispatched `spawn` promise with a `SCHEDULE` error after `stop` and resolves `execute`', async () => {
+	it('rejects a never-dispatched `spawn` promise with a `SCHEDULE` error after a `stop` call and resolves the `execute` call', async () => {
 		const gate = Promise.withResolvers<void>()
 		const runner = createFlowRunner<number, number>({
 			concurrency: 1,
@@ -590,8 +618,9 @@ describe('FlowRunner error attribution', () => {
 				return controller.input
 			},
 		})
+		const launched = waitForEvent((listener) => runner.emitter.once('launch', listener), 'launch')
 		const run = runner.execute([1])
-		await waitForDelay(10)
+		await launched
 		const spawned = runner.spawn(2)
 		const stopping = runner.stop()
 		gate.resolve()
@@ -601,54 +630,10 @@ describe('FlowRunner error attribution', () => {
 		await expect(run).resolves.toEqual([1])
 		await stopping
 	})
-
-	it('names the failing layer: handler verbatim, queue option `SCHEDULE`, abort reason verbatim, and attempts 1 to 3', async () => {
-		const handlerFailure = new Error('handler layer')
-		const handlerRun = createFlowRunner<number, number>({
-			handler: () => {
-				throw handlerFailure
-			},
-		})
-		const abortReason = { layer: 'abort' }
-		const abortRun = createFlowRunner<number, number>({
-			handler: async (controller) => {
-				controller.abort(abortReason)
-				await waitForAbort(controller.signal)
-				return controller.input
-			},
-		})
-		const tries = createRecorder<readonly [string, number]>()
-		const retryRun = createFlowRunner<number, number>({
-			retries: 2,
-			handler: (controller) => {
-				tries.handler(controller.id, controller.attempt)
-				if (controller.attempt < 3) throw new Error('fails twice')
-				return controller.input
-			},
-		})
-		const optionError: unknown = Reflect.get(
-			attempt(() => createFlowRunner({ handler: () => 0, retries: -1 })),
-			'error',
-		)
-		const [handlerError, abortError, results] = await Promise.all([
-			handlerRun.execute([1]).catch((error: unknown) => error),
-			abortRun.execute([1]).catch((error: unknown) => error),
-			retryRun.execute([9]),
-		])
-		expect(handlerError).toBe(handlerFailure)
-		expect(isWorkflowError(handlerError)).toBe(false)
-		expect(isWorkflowError(optionError)).toBe(true)
-		expect(optionError).toMatchObject({ code: 'SCHEDULE' })
-		expect(isQueueError(Reflect.get(Object(optionError), 'cause'))).toBe(true)
-		expect(abortError).toBe(abortReason)
-		expect(results).toEqual([9])
-		expect(tries.calls.map(([, count]) => count)).toEqual([1, 2, 3])
-		expect(new Set(tries.calls.map(([id]) => id)).size).toBe(1)
-	})
 })
 
 describe('FlowRunner emitter', () => {
-	it('emits `start` before any handler, then `launch` and `complete` per unit, then `finish`', async () => {
+	it('emits the `start` event before any handler, then `launch` and `complete` events per unit, then the `finish` event', async () => {
 		const order = createRecorder<readonly [string]>()
 		const runner = createFlowRunner<number, number>({
 			concurrency: 1,
@@ -679,7 +664,7 @@ describe('FlowRunner emitter', () => {
 		expect(new Set(ids.calls.map(([id]) => id)).size).toBe(2)
 	})
 
-	it('emits `start` and an empty `finish` for an empty run', async () => {
+	it('emits a `start` event and an empty `finish` event for an empty run', async () => {
 		const runner = createFlowRunner<number, number>({ handler: (controller) => controller.input })
 		const events = createRecorders<FlowRunnerEventMap<number>, (typeof FLOW_EVENTS)[number]>(
 			runner.emitter,
@@ -689,7 +674,7 @@ describe('FlowRunner emitter', () => {
 		expect([events.start.count, events.launch.count, events.finish.calls]).toEqual([1, 0, [[[]]]])
 	})
 
-	it('emits `spawn` with the child id and the parent id', async () => {
+	it('emits a `spawn` event with the child id and the parent id', async () => {
 		const parents = createRecorder<readonly [number, string]>()
 		const runner = createFlowRunner<number, number>({
 			concurrency: 4,
@@ -708,7 +693,7 @@ describe('FlowRunner emitter', () => {
 		expect([events.complete.count, events.finish.calls]).toEqual([2, [[[1, 101]]]])
 	})
 
-	it('emits `spawn` with an `undefined` parent for a live `spawn`', async () => {
+	it('emits a `spawn` event with an `undefined` parent for a live `spawn` call', async () => {
 		const gate = Promise.withResolvers<void>()
 		const runner = createFlowRunner<number, number>({
 			concurrency: 4,
@@ -719,8 +704,9 @@ describe('FlowRunner emitter', () => {
 		})
 		const spawns = createRecorder<readonly [string, string | undefined]>()
 		runner.emitter.on('spawn', spawns.handler)
+		const launched = waitForEvent((listener) => runner.emitter.once('launch', listener), 'launch')
 		const run = runner.execute([1])
-		await waitForDelay(10)
+		await launched
 		const spawned = runner.spawn(2)
 		expect(runner.count).toBe(2)
 		gate.resolve()
@@ -729,7 +715,7 @@ describe('FlowRunner emitter', () => {
 		expect(spawns.calls.map(([, parent]) => parent)).toEqual([undefined])
 	})
 
-	it('emits one `fail` then `abort` with the same error and no `finish` on a failure', async () => {
+	it('emits one `fail` event then one `abort` event with the same error and no `finish` event on a failure', async () => {
 		const failure = new Error('kaboom')
 		const runner = createFlowRunner<string, string>({
 			concurrency: 4,
@@ -749,7 +735,7 @@ describe('FlowRunner emitter', () => {
 		expect([events.abort.calls, events.finish.count]).toEqual([[[failure]], 0])
 	})
 
-	it('emits `abort` and no `fail` on a user abort mid-run', async () => {
+	it('emits an `abort` event and no `fail` event on a user abort mid-run', async () => {
 		const runner = createFlowRunner<number, number>({
 			concurrency: 4,
 			handler: async (controller) => {
@@ -762,7 +748,7 @@ describe('FlowRunner emitter', () => {
 			FLOW_EVENTS,
 		)
 		const run = runner.execute([1, 2])
-		await waitForDelay(10)
+		await waitForCondition('two units launched', () => events.launch.count === 2)
 		const reason = new Error('shutting down')
 		const aborting = runner.abort(reason)
 		await expect(run).rejects.toBe(reason)
@@ -838,25 +824,34 @@ describe('FlowRunner emitter', () => {
 })
 
 describe('FlowRunner spawn', () => {
-	it('returns `undefined` before `execute` starts', () => {
+	it('returns an `undefined` value before the `execute` call starts', () => {
 		const runner = createFlowRunner<number, number>({ handler: (controller) => controller.input })
 		expect(runner.spawn(1)).toBeUndefined()
 	})
 
-	it('returns `undefined` after the run drains', async () => {
+	it('returns an `undefined` value after the run drains', async () => {
 		const runner = createFlowRunner<number, number>({ handler: (controller) => controller.input })
 		await runner.execute([1])
 		expect(runner.spawn(2)).toBeUndefined()
 	})
 
-	it('returns `undefined` after `abort`, `stop`, and `destroy`', async () => {
-		const runners = [1, 2, 3].map(() =>
-			createFlowRunner<number, number>({ handler: (controller) => controller.input }),
-		)
-		const barriers = [runners[0]?.abort('stop'), runners[1]?.stop(), runners[2]?.destroy()]
-		expect(runners.map((runner) => runner.spawn(1))).toEqual([undefined, undefined, undefined])
-		await Promise.all(barriers)
-	})
+	it.each(['abort', 'stop', 'destroy'] as const)(
+		'returns an `undefined` value after a mid-run %s call',
+		async (verb) => {
+			const runner = createFlowRunner<number, number>({
+				handler: async (controller) => {
+					await waitForAbort(controller.signal)
+					return controller.input
+				},
+			})
+			const launched = waitForEvent((listener) => runner.emitter.once('launch', listener), 'launch')
+			const run = runner.execute([1]).catch(() => undefined)
+			await launched
+			const barrier = runner[verb]()
+			expect(runner.spawn(1)).toBeUndefined()
+			await Promise.all([barrier, runner.abort(), run])
+		},
+	)
 
 	it('orders a `start` listener spawn after every declared input', async () => {
 		const runner = createFlowRunner<number, number>({ handler: (controller) => controller.input })
@@ -879,13 +874,20 @@ describe('FlowRunner pause and resume', () => {
 				return controller.input
 			},
 		})
+		const launched = waitForEvent((listener) => runner.emitter.once('launch', listener), 'launch')
 		const run = runner.execute([1, 2, 3])
-		await waitForDelay(10)
+		await launched
 		runner.pause()
 		runner.pause()
 		expect(runner.paused).toBe(true)
+		const completed = waitForEvent(
+			(listener) => runner.emitter.once('complete', listener),
+			'complete',
+		)
 		gate.resolve()
-		await waitForDelay(10)
+		await completed
+		// delay-control: no event marks a withheld dispatch, and one host turn flushes the queue
+		await waitForDelay(0)
 		expect(dispatched.calls).toEqual([[1]])
 		runner.resume()
 		runner.resume()
@@ -894,7 +896,7 @@ describe('FlowRunner pause and resume', () => {
 		expect(dispatched.calls).toEqual([[1], [2], [3]])
 	})
 
-	it('ignores `pause` and `resume` after `stop`', async () => {
+	it('ignores `pause` and `resume` calls after a `stop` call', async () => {
 		const runner = createFlowRunner<number, number>({ handler: (controller) => controller.input })
 		const stopping = runner.stop()
 		runner.pause()
@@ -906,7 +908,7 @@ describe('FlowRunner pause and resume', () => {
 })
 
 describe('FlowRunner stop', () => {
-	it('resolves `execute` with the in-flight results and never runs the pending backlog', async () => {
+	it('resolves the `execute` call with the in-flight results and never runs the pending backlog', async () => {
 		const dispatched = createRecorder<readonly [number]>()
 		const gate = Promise.withResolvers<void>()
 		const runner = createFlowRunner<number, number>({
@@ -917,8 +919,9 @@ describe('FlowRunner stop', () => {
 				return controller.input
 			},
 		})
+		const launched = waitForEvent((listener) => runner.emitter.once('launch', listener), 'launch')
 		const run = runner.execute([1, 2, 3])
-		await waitForDelay(10)
+		await launched
 		const stopping = runner.stop()
 		expect(runner.stop()).toBe(stopping)
 		expect(runner.spawn(4)).toBeUndefined()
@@ -943,8 +946,9 @@ describe('FlowRunner stop', () => {
 				return controller.input
 			},
 		})
+		const launched = waitForEvent((listener) => runner.emitter.once('launch', listener), 'launch')
 		const run = runner.execute([1, 2, 3])
-		await waitForDelay(10)
+		await launched
 		const stopping = runner.stop()
 		gate.resolve()
 		await expect(run).resolves.toEqual([1])
@@ -952,10 +956,11 @@ describe('FlowRunner stop', () => {
 		expect([ran.calls, failures.count]).toEqual([[[1]], 0])
 	})
 
-	it('still fails fast when an in-flight unit fails after `stop`', async () => {
+	it('still fails fast when an in-flight unit fails after a `stop` call', async () => {
 		const release = Promise.withResolvers<void>()
 		const failure = new Error('failed after stop')
 		const aborted = createRecorder<readonly [boolean]>()
+		const launches = createRecorder<readonly [string]>()
 		const runner = createFlowRunner<string, string>({
 			concurrency: 2,
 			handler: async (controller) => {
@@ -968,8 +973,9 @@ describe('FlowRunner stop', () => {
 				return controller.input
 			},
 		})
+		runner.emitter.on('launch', launches.handler)
 		const run = runner.execute(['failure', 'sibling'])
-		await waitForDelay(10)
+		await waitForCondition('two units launched', () => launches.count === 2)
 		const stopping = runner.stop()
 		release.resolve()
 		await expect(run).rejects.toBe(failure)
@@ -1048,8 +1054,9 @@ describe('FlowRunner barriers', () => {
 				return controller.input
 			},
 		})
+		const launched = waitForEvent((listener) => runner.emitter.once('launch', listener), 'launch')
 		const run = runner.execute([1])
-		await waitForDelay(10)
+		await launched
 		const destroying = runner.destroy()
 		expect(runner.destroy()).toBe(destroying)
 		expect(runner.emitter.destroyed).toBe(false)
@@ -1095,10 +1102,12 @@ describe('FlowRunner barriers', () => {
 		})
 		const recursive = createRecorder<readonly [Promise<void>]>()
 		runner.emitter.on('abort', () => recursive.handler(runner.abort(new Error('ignored'))))
+		const launched = waitForEvent((listener) => runner.emitter.once('launch', listener), 'launch')
 		const run = runner.execute([1])
-		await waitForDelay(10)
+		await launched
 		const aborting = runner.abort(reason)
-		expect(recursive.calls).toEqual([[aborting]])
+		expect(recursive.count).toBe(1)
+		expect(recursive.calls[0]?.[0]).toBe(aborting)
 		await expect(run).rejects.toBe(reason)
 		await aborting
 	})
@@ -1113,7 +1122,7 @@ describe('FlowRunner barriers', () => {
 		expect(runner.emitter.destroyed).toBe(true)
 	})
 
-	it('escalates `stop` to `abort` to `destroy` with stable barriers and one exact failure', async () => {
+	it('escalates a `stop` call to an `abort` call to a `destroy` call with stable barriers and one exact failure', async () => {
 		const reason = { command: 'escalate' }
 		const runner = createFlowRunner<number, number>({
 			handler: async (controller) => {
@@ -1123,14 +1132,16 @@ describe('FlowRunner barriers', () => {
 		})
 		const aborts = createRecorder<readonly [unknown]>()
 		runner.emitter.on('abort', aborts.handler)
+		const launched = waitForEvent((listener) => runner.emitter.once('launch', listener), 'launch')
 		const run = runner.execute([1])
-		await waitForDelay(10)
+		await launched
 		const stopping = runner.stop()
 		const aborting = runner.abort(reason)
 		expect(runner.stop()).toBe(aborting)
 		expect(runner.abort(new Error('ignored later abort'))).toBe(aborting)
 		const destroying = runner.destroy()
-		expect([runner.destroy(), runner.stop()]).toEqual([destroying, destroying])
+		expect(runner.destroy()).toBe(destroying)
+		expect(runner.stop()).toBe(destroying)
 		await expect(run).rejects.toBe(reason)
 		await Promise.all([stopping, aborting, destroying])
 		expect(aborts.calls).toEqual([[reason]])
@@ -1139,18 +1150,52 @@ describe('FlowRunner barriers', () => {
 })
 
 describe('FlowRunner subclass', () => {
-	it('runs a subclass with an extra member and a wrapped error while the base reads neither override', async () => {
-		const reads = createRecorder<readonly []>()
-		const aborts = createRecorder<readonly [unknown]>()
+	it('runs a failing, stopped, and paused subclass run while the base calls none of its public members', async () => {
+		const calls = createRecorder<readonly [string]>()
 		class AgentRunner extends FlowRunner<number, number> {
-			get label(): string {
-				reads.handler()
-				return 'agent'
+			override get count(): number {
+				calls.handler('count')
+				return super.count
+			}
+
+			override get stopped(): boolean {
+				calls.handler('stopped')
+				return super.stopped
+			}
+
+			override get paused(): boolean {
+				calls.handler('paused')
+				return super.paused
+			}
+
+			override spawn(input: number): Promise<number> | undefined {
+				calls.handler('spawn')
+				return super.spawn(input)
 			}
 
 			override abort(reason?: unknown): Promise<void> {
-				aborts.handler(reason)
+				calls.handler('abort')
 				return super.abort(reason)
+			}
+
+			override pause(): void {
+				calls.handler('pause')
+				super.pause()
+			}
+
+			override resume(): void {
+				calls.handler('resume')
+				super.resume()
+			}
+
+			override stop(): Promise<void> {
+				calls.handler('stop')
+				return super.stop()
+			}
+
+			override destroy(): Promise<void> {
+				calls.handler('destroy')
+				return super.destroy()
 			}
 
 			override execute(inputs: readonly number[]): Promise<readonly number[]> {
@@ -1159,23 +1204,36 @@ describe('FlowRunner subclass', () => {
 				})
 			}
 		}
+		const release = Promise.withResolvers<void>()
 		const failure = new Error('handler failed')
 		const runner = new AgentRunner({
 			concurrency: 2,
-			handler: (controller) => {
-				if (controller.input === 2) throw failure
+			handler: async (controller) => {
+				if (controller.input === 1) {
+					await release.promise
+					throw failure
+				}
+				void controller.spawn(3)
+				await waitForAbort(controller.signal)
 				return controller.input
 			},
 		})
-		const rejection: unknown = await runner.execute([1, 2]).catch((error: unknown) => error)
-		expect(rejection).toMatchObject({ message: 'agent run failed', cause: failure })
-		expect([reads.count, aborts.count, runner.stopped]).toEqual([0, 0, true])
-		await runner.destroy()
-		expect([reads.count, aborts.count, runner.emitter.destroyed]).toEqual([0, 0, true])
-		expect(runner.label).toBe('agent')
+		const launches = createRecorder<readonly [string]>()
+		runner.emitter.on('launch', launches.handler)
+		const run = runner.execute([1, 2]).catch((error: unknown) => error)
+		await waitForCondition('two units launched', () => launches.count === 2)
+		FlowRunner.prototype.pause.call(runner)
+		FlowRunner.prototype.resume.call(runner)
+		FlowRunner.prototype.pause.call(runner)
+		const stopping = FlowRunner.prototype.stop.call(runner)
+		release.resolve()
+		expect(await run).toMatchObject({ message: 'agent run failed', cause: failure })
+		await stopping
+		await FlowRunner.prototype.destroy.call(runner)
+		expect([calls.calls, launches.count, runner.emitter.destroyed]).toEqual([[], 2, true])
 	})
 
-	it('exposes exactly the members of `FlowRunnerInterface`', () => {
+	it('exposes exactly the members of the `FlowRunnerInterface` interface', () => {
 		expect(Object.getOwnPropertyNames(FlowRunner.prototype).toSorted()).toEqual([
 			'abort',
 			'constructor',

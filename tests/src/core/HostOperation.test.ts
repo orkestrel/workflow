@@ -139,6 +139,46 @@ describe('HostOperation', () => {
 		expect(starts.count).toBe(0)
 	})
 
+	it('rejects a signal that passes the guard but cannot be linked with a `SCHEDULE` error carrying the link failure', async () => {
+		const controller = new AbortController()
+		Object.setPrototypeOf(controller.signal, null)
+		const starts = createRecorder<readonly []>()
+		const operation = new HostOperation(
+			() => {
+				starts.handler()
+				return () => undefined
+			},
+			{ signal: controller.signal },
+		)
+		const error: unknown = await operation.promise.catch((caught: unknown) => caught)
+		expect(isWorkflowError(error)).toBe(true)
+		expect(error).toMatchObject({ code: 'SCHEDULE', context: { door: 'new HostOperation' } })
+		expect(Reflect.get(Object(error), 'cause')).toBeInstanceOf(Error)
+		expect(starts.count).toBe(0)
+	})
+
+	it('never calls the listener methods of a caller signal', async () => {
+		const listens = createRecorder<readonly unknown[]>()
+		const completed = new AbortController()
+		const aborted = new AbortController()
+		for (const signal of [completed.signal, aborted.signal]) {
+			Object.defineProperty(signal, 'addEventListener', { value: listens.handler })
+			Object.defineProperty(signal, 'removeEventListener', { value: listens.handler })
+		}
+		const completion = new HostOperation(
+			(complete) => {
+				complete()
+				return () => undefined
+			},
+			{ signal: completed.signal },
+		)
+		const abortion = new HostOperation(() => () => undefined, { signal: aborted.signal })
+		aborted.abort('caller reason')
+		await expect(completion.promise).resolves.toBeUndefined()
+		await expect(abortion.promise).rejects.toBe('caller reason')
+		expect(listens.count).toBe(0)
+	})
+
 	it('accepts an absent bag and an absent signal', async () => {
 		const operations = [
 			new HostOperation((complete) => {
