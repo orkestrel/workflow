@@ -6,6 +6,7 @@ import {
 	isWorkflowError,
 	Phase,
 	phaseDefinitionToSnapshot,
+	Workflow,
 } from '@src/core'
 import { captureError, createRecorder, requireValue } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
@@ -209,6 +210,164 @@ describe('Phase', () => {
 			'format',
 			'pack',
 		])
+		const snapshot = workflow.snapshot()
+		expect(new Workflow(snapshot, { lifecycle: LIFECYCLE, now: () => 0 }).snapshot()).toEqual(
+			snapshot,
+		)
+	})
+
+	it('refuses `add` to a pending phase before the pending suffix and keeps the tree restorable', () => {
+		const workflow = createWorkflow(
+			{ ...RELEASE, phases: [{ id: 'docs', name: 'Docs', tasks: [] }, ...RELEASE.phases] },
+			{ lifecycle: LIFECYCLE },
+		)
+		const docs = requireValue(workflow.phase('docs'))
+		workflow.phase('build')?.task('compile')?.start()
+		expect(docs.add({ id: 'draft', name: 'Draft' })).toMatchObject({
+			success: false,
+			error: {
+				code: 'MUTATION',
+				message:
+					'Workflow "release" fixes phase "docs" at position 0, which precedes the pending suffix that begins at position 2',
+				context: { workflow: 'release', phase: 'docs', boundary: 2, positions: [0] },
+			},
+		})
+		expect(docs.tasks.count).toBe(0)
+		const snapshot = workflow.snapshot()
+		expect(new Workflow(snapshot, { lifecycle: LIFECYCLE, now: () => 0 }).snapshot()).toEqual(
+			snapshot,
+		)
+	})
+
+	it('refuses every task edit and `patch` on a pending phase that a forced later phase fixed in place', () => {
+		const workflow = createWorkflow(
+			{
+				...RELEASE,
+				phases: [
+					...RELEASE.phases,
+					{ id: 'ship', name: 'Ship', tasks: [{ id: 'publish', name: 'Publish' }] },
+				],
+			},
+			{ lifecycle: LIFECYCLE },
+		)
+		const build = requireValue(workflow.phase('build'))
+		workflow.phase('ship')?.skip()
+		expect(workflow.status).toBe('running')
+		const expected = {
+			success: false,
+			error: {
+				code: 'MUTATION',
+				context: { workflow: 'release', phase: 'build', boundary: 2, positions: [0] },
+			},
+		}
+		expect(build.add({ id: 'format', name: 'Format' })).toMatchObject(expected)
+		expect(build.remove('lint')).toMatchObject(expected)
+		expect(build.move('lint', 0)).toMatchObject(expected)
+		expect(build.update('lint', { name: 'Lint again' })).toMatchObject(expected)
+		expect(captureError(() => build.patch({ name: 'Late' }))).toMatchObject(expected.error)
+		expect(build.tasks.tasks().map((task) => [task.id, task.name])).toStrictEqual([
+			['compile', 'Compile'],
+			['lint', 'Lint'],
+		])
+		expect(build.name).toBe('Build')
+		const snapshot = workflow.snapshot()
+		expect(new Workflow(snapshot, { lifecycle: LIFECYCLE, now: () => 0 }).snapshot()).toEqual(
+			snapshot,
+		)
+	})
+
+	it('accepts every task edit and `patch` on a pending phase inside the pending suffix and keeps the tree restorable', () => {
+		const workflow = createWorkflow(
+			{
+				...RELEASE,
+				phases: [
+					...RELEASE.phases,
+					{
+						id: 'ship',
+						name: 'Ship',
+						tasks: [
+							{ id: 'publish', name: 'Publish' },
+							{ id: 'announce', name: 'Announce' },
+						],
+					},
+				],
+			},
+			{ lifecycle: LIFECYCLE },
+		)
+		const ship = requireValue(workflow.phase('ship'))
+		workflow.phase('build')?.task('compile')?.start()
+		expect(ship.add({ id: 'tag', name: 'Tag' }, 0).success).toBe(true)
+		expect(ship.remove('announce').success).toBe(true)
+		expect(ship.move('tag', 1).success).toBe(true)
+		expect(ship.update('publish', { name: 'Publish all' }).success).toBe(true)
+		ship.patch({ name: 'Ship it' })
+		expect(ship.tasks.tasks().map((task) => [task.id, task.name])).toStrictEqual([
+			['publish', 'Publish all'],
+			['tag', 'Tag'],
+		])
+		expect(ship.name).toBe('Ship it')
+		const snapshot = workflow.snapshot()
+		expect(new Workflow(snapshot, { lifecycle: LIFECYCLE, now: () => 0 }).snapshot()).toEqual(
+			snapshot,
+		)
+	})
+
+	it('accepts every task edit on a pending phase that its workflow no longer holds', () => {
+		const workflow = createWorkflow(
+			{
+				...RELEASE,
+				phases: [
+					...RELEASE.phases,
+					{ id: 'ship', name: 'Ship', tasks: [{ id: 'publish', name: 'Publish' }] },
+				],
+			},
+			{ lifecycle: LIFECYCLE },
+		)
+		const ship = requireValue(workflow.phase('ship'))
+		workflow.phase('build')?.task('compile')?.start()
+		expect(workflow.remove('ship').success).toBe(true)
+		expect(ship.add({ id: 'tag', name: 'Tag' }, 0).success).toBe(true)
+		expect(ship.tasks.tasks().map((task) => task.id)).toStrictEqual(['tag', 'publish'])
+	})
+
+	it.for([
+		['stopped', 'stop'],
+		['skipped', 'skip'],
+	] as const)('refuses every task edit on a pending phase of a %s workflow', ([status, settle]) => {
+		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE })
+		const build = requireValue(workflow.phase('build'))
+		workflow[settle]()
+		const expected = {
+			success: false,
+			error: { code: 'MUTATION', context: { workflow: 'release', phase: 'build', status } },
+		}
+		expect(build.status).toBe('pending')
+		expect(build.add({ id: 'format', name: 'Format' })).toMatchObject(expected)
+		expect(build.remove('lint')).toMatchObject(expected)
+		expect(build.move('lint', 0)).toMatchObject(expected)
+		expect(build.update('lint', { name: 'Lint again' })).toMatchObject(expected)
+		expect(build.tasks.count).toBe(2)
+	})
+
+	it('refuses `add` to a pending phase of a vacuously completed workflow and keeps the tree restorable', () => {
+		const workflow = createWorkflow(
+			{ id: 'draft', name: 'Draft', phases: [{ id: 'build', name: 'Build', tasks: [] }] },
+			{ lifecycle: LIFECYCLE },
+		)
+		const build = requireValue(workflow.phase('build'))
+		workflow.complete()
+		expect(build.add({ id: 'compile', name: 'Compile' })).toMatchObject({
+			success: false,
+			error: {
+				code: 'MUTATION',
+				message: 'Workflow "draft" is completed; its phase "build" takes no edit',
+				context: { workflow: 'draft', phase: 'build', status: 'completed' },
+			},
+		})
+		const snapshot = workflow.snapshot()
+		expect(new Workflow(snapshot, { lifecycle: LIFECYCLE, now: () => 0 }).snapshot()).toEqual(
+			snapshot,
+		)
 	})
 
 	it('refuses every edit while terminal', () => {

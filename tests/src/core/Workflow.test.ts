@@ -112,6 +112,55 @@ describe('Workflow', () => {
 		expect(completes.count).toBe(1)
 	})
 
+	it('carries the failed result of the phase that failed under `bail` on `fail`', () => {
+		const [build, test, ship] = RELEASE.phases
+		const workflow = createWorkflow(
+			{
+				...RELEASE,
+				phases: [
+					{ ...requireValue(build), bail: false },
+					{ ...requireValue(test), bail: true },
+					requireValue(ship),
+				],
+			},
+			{ lifecycle: LIFECYCLE },
+		)
+		const fails = createRecorder<readonly [result: unknown]>()
+		workflow.emitter.on('fail', fails.handler)
+		const compile = requireValue(workflow.phase('build')?.task('compile'))
+		const unit = requireValue(workflow.phase('test')?.task('unit'))
+		compile.start()
+		compile.fail({ origin: 'handler', message: 'exit 1' })
+		expect(workflow.status).toBe('running')
+		unit.start()
+		unit.fail({ origin: 'timeout', message: 'deadline passed' })
+		expect(workflow.status).toBe('failed')
+		expect(fails.calls).toStrictEqual([[unit.result]])
+	})
+
+	it('derives `completed`, stamps `updated`, and emits `remove` then `complete` when `remove` drops the last open phase', () => {
+		const clock = { value: 1_000 }
+		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE, now: () => clock.value })
+		const log = createRecorder<readonly [event: string]>()
+		workflow.emitter.on('remove', () => log.handler('remove'))
+		workflow.emitter.on('complete', () => log.handler('complete'))
+		for (const task of [
+			workflow.phase('build')?.task('compile'),
+			workflow.phase('test')?.task('unit'),
+		].map((each) => requireValue(each))) {
+			task.start()
+			task.complete(null)
+		}
+		expect(workflow.status).toBe('running')
+		clock.value = 2_000
+		expect(workflow.remove('ship').success).toBe(true)
+		expect(log.calls.flat()).toStrictEqual(['remove', 'complete'])
+		const snapshot = workflow.snapshot()
+		expect(snapshot).toMatchObject({ status: 'completed', updated: 2_000 })
+		const restored = new Workflow(snapshot, { lifecycle: LIFECYCLE, now: () => 0 })
+		expect(restored.snapshot()).toEqual(snapshot)
+	})
+
 	it('keeps a phase that declares `bail` when the definition sets none', () => {
 		const workflow = createWorkflow(
 			{
@@ -231,6 +280,35 @@ describe('Workflow', () => {
 			['ship', 'Ship'],
 			['test', 'Test all'],
 		])
+		const snapshot = workflow.snapshot()
+		expect(new Workflow(snapshot, { lifecycle: LIFECYCLE, now: () => 0 }).snapshot()).toEqual(
+			snapshot,
+		)
+	})
+
+	it('names the workflow, the edit, and each position outside the pending suffix in a refusal', () => {
+		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE })
+		const compile = requireValue(workflow.phase('build')?.task('compile'))
+		compile.start()
+		compile.complete(null)
+		workflow.phase('test')?.task('unit')?.start()
+		expect(workflow.add({ id: 'docs', name: 'Docs', tasks: [] }, 0)).toMatchObject({
+			error: {
+				message:
+					'Workflow "release" refuses the add: position 0 precedes the pending suffix, which begins at position 2',
+				context: { operation: 'add', boundary: 2, positions: [0] },
+			},
+		})
+		expect(workflow.move('build', 1)).toMatchObject({
+			error: {
+				message:
+					'Workflow "release" refuses the move: positions 0, 1 precede the pending suffix, which begins at position 2',
+				context: { operation: 'move', boundary: 2, positions: [0, 1] },
+			},
+		})
+		expect(workflow.move('build', 0)).toMatchObject({
+			error: { context: { positions: [0] } },
+		})
 	})
 
 	it('reads the pending suffix as the trailing run of pending phases', () => {
@@ -377,6 +455,23 @@ describe('Workflow', () => {
 			Reflect.construct(Workflow, [changed, { lifecycle: LIFECYCLE, now: () => 0 }]),
 		)
 		expect(isWorkflowError(error) && error.code).toBe('RESTORE')
+	})
+
+	it('names the workflow and the vacuous `completed` override in a refused snapshot over a tree that holds a task', () => {
+		const snapshot: WorkflowSnapshot = definitionToSnapshot(RELEASE, 0)
+		const error = captureError(
+			() =>
+				new Workflow(
+					{ ...snapshot, status: 'completed', override: 'completed' },
+					{ lifecycle: LIFECYCLE, now: () => 0 },
+				),
+		)
+		expect(error).toMatchObject({
+			code: 'RESTORE',
+			message:
+				'Workflow snapshot "release" records a completed override, which only a pending workflow with no task takes',
+			context: { workflow: 'release', override: 'completed', derived: 'pending' },
+		})
 	})
 
 	it('throws a `RESTORE` error for a started phase after a phase that blocks the run', () => {

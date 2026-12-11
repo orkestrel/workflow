@@ -4,7 +4,13 @@ import type {
 	WorkflowManagerInterface,
 	WorkflowSnapshot,
 } from '@src/core'
-import { createLifecycle, isWorkflowError, Workflow, WorkflowManager } from '@src/core'
+import {
+	createLifecycle,
+	isWorkflowError,
+	Workflow,
+	WorkflowError,
+	WorkflowManager,
+} from '@src/core'
 import { captureError, requireValue } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 
@@ -283,11 +289,122 @@ describe('WorkflowManager', () => {
 		expect(await missed).toBeUndefined()
 		const failed = manager.open('release')
 		requireValue(reads[1]).reject(fault)
-		await expect(failed).rejects.toBe(fault)
+		await expect(failed).rejects.toMatchObject({ code: 'STORAGE', cause: fault })
 		const retried = manager.open('release')
 		requireValue(reads[2]).resolve(SOURCE.add(RELEASE).snapshot())
 		expect(await retried).toBe(manager.workflow('release'))
 		expect(pending).toStrictEqual([])
+	})
+
+	it('drops a pending read of an unregistered id on `remove` with no argument', async () => {
+		const read = Promise.withResolvers<WorkflowSnapshot | undefined>()
+		const manager = new WorkflowManager({
+			store: {
+				get: () => read.promise,
+				set: () => Promise.resolve(),
+				delete: () => Promise.resolve(),
+			},
+			lifecycle: LIFECYCLE,
+			now: () => 0,
+		})
+		const opening = manager.open('release')
+		manager.remove()
+		read.resolve(SOURCE.add(RELEASE).snapshot())
+		expect(await opening).toBeUndefined()
+		expect(manager.workflow('release')).toBeUndefined()
+	})
+
+	it('resolves the winner of a later `add`, `remove`, or `clear` when the earlier store read rejects', async () => {
+		const reads = [
+			Promise.withResolvers<WorkflowSnapshot | undefined>(),
+			Promise.withResolvers<WorkflowSnapshot | undefined>(),
+			Promise.withResolvers<WorkflowSnapshot | undefined>(),
+		]
+		const pending = [...reads]
+		const manager = new WorkflowManager({
+			store: {
+				get: () => requireValue(pending.shift()).promise,
+				set: () => Promise.resolve(),
+				delete: () => Promise.resolve(),
+			},
+			lifecycle: LIFECYCLE,
+			now: () => 0,
+		})
+		const added = manager.open('release')
+		const winner = manager.add(RELEASE)
+		requireValue(reads[0]).reject(new Error('read failed'))
+		expect(await added).toBe(winner)
+		const removed = manager.open('draft')
+		manager.remove('draft')
+		requireValue(reads[1]).reject(new Error('read failed'))
+		expect(await removed).toBeUndefined()
+		const cleared = manager.open('ship')
+		manager.clear()
+		requireValue(reads[2]).reject(new Error('read failed'))
+		expect(await cleared).toBeUndefined()
+		expect(pending).toStrictEqual([])
+	})
+
+	it('rejects `open` with a `STORAGE` error carrying the store rejection and passes a `WorkflowError` through', async () => {
+		const { proxy, revoke } = Proxy.revocable({}, {})
+		revoke()
+		const plain = new Error('read failed')
+		const corrupt = new WorkflowError('row is corrupt', { code: 'RESTORE' })
+		const faults: unknown[] = [plain, proxy, corrupt]
+		const manager = new WorkflowManager({
+			store: {
+				get: () => Promise.reject(faults.shift()),
+				set: () => Promise.resolve(),
+				delete: () => Promise.resolve(),
+			},
+			lifecycle: LIFECYCLE,
+			now: () => 0,
+		})
+		const first = await manager.open('release').catch((error: unknown) => error)
+		const second = await manager.open('release').catch((error: unknown) => error)
+		const third = await manager.open('release').catch((error: unknown) => error)
+		expect(first).toMatchObject({
+			code: 'STORAGE',
+			cause: plain,
+			context: { id: 'release', operation: 'get' },
+		})
+		expect(isWorkflowError(second) && [second.code, Object.is(second.cause, proxy)]).toStrictEqual([
+			'STORAGE',
+			true,
+		])
+		expect(third).toBe(corrupt)
+		expect(manager.count).toBe(0)
+	})
+
+	it('rejects `save` with a `STORAGE` error carrying the store rejection and passes a `WorkflowError` through', async () => {
+		const { proxy, revoke } = Proxy.revocable({}, {})
+		revoke()
+		const plain = new Error('write failed')
+		const corrupt = new WorkflowError('row is corrupt', { code: 'RESTORE' })
+		const faults: unknown[] = [plain, proxy, corrupt]
+		const manager = new WorkflowManager({
+			store: {
+				get: () => Promise.resolve(undefined),
+				set: () => Promise.reject(faults.shift()),
+				delete: () => Promise.resolve(),
+			},
+			lifecycle: LIFECYCLE,
+			now: () => 0,
+		})
+		manager.add(RELEASE)
+		const first = await manager.save('release').catch((error: unknown) => error)
+		const second = await manager.save('release').catch((error: unknown) => error)
+		const third = await manager.save('release').catch((error: unknown) => error)
+		expect(first).toMatchObject({
+			code: 'STORAGE',
+			cause: plain,
+			context: { id: 'release', operation: 'set' },
+		})
+		expect(isWorkflowError(second) && [second.code, Object.is(second.cause, proxy)]).toStrictEqual([
+			'STORAGE',
+			true,
+		])
+		expect(third).toBe(corrupt)
 	})
 
 	it('rejects a stored snapshot that names another id with `RESTORE` and registers neither', async () => {
@@ -330,7 +447,7 @@ describe('WorkflowManager', () => {
 		expect(names).toStrictEqual(['First'])
 		const fault = new Error('write failed')
 		requireValue(writes[0]).reject(fault)
-		await expect(first).rejects.toBe(fault)
+		await expect(first).rejects.toMatchObject({ code: 'STORAGE', cause: fault })
 		expect(names).toStrictEqual(['First', 'Second'])
 		requireValue(writes[1]).resolve()
 		await expect(second).resolves.toBe(true)

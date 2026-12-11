@@ -6,19 +6,28 @@ import { phaseUpdateContract } from './contracts.js'
 
 /**
  * Represents the lean child manager of one workflow's live phases: the phase accessors over one
- * positional {@link Collection} admitting patches through `phaseUpdateContract`.
+ * positional {@link Collection} admitting patches through the `phaseUpdateContract` contract.
  *
  * @remarks
- * `append` is the build-time wiring path and throws a `MUTATION` {@link WorkflowError} on a
- * repeated id; `add`, `remove`, `move`, and `update` return a `MUTATION` failure and change
- * nothing. The owning workflow gates on the pending suffix first. The manager emits no event.
+ * The `append` method is the build-time wiring path and throws a `MUTATION` {@link WorkflowError}
+ * on a repeated id; the `add`, `remove`, `move`, and `update` methods return a `MUTATION` failure
+ * and change nothing. The owning workflow gates on the pending suffix first. The manager emits no
+ * event.
  *
  * @example
  * ```ts
- * const phases = new PhaseManager()
- * phases.append(phase)
- * phases.phase(phase.id) === phase // true
- * phases.count // 1
+ * import { createWorkflow } from '@orkestrel/workflow'
+ *
+ * const workflow = createWorkflow({
+ * 	id: 'release',
+ * 	name: 'Release',
+ * 	phases: [
+ * 		{ id: 'build', name: 'Build', tasks: [] },
+ * 		{ id: 'ship', name: 'Ship', tasks: [] },
+ * 	],
+ * })
+ * workflow.phases.phase('ship')?.name // 'Ship'
+ * workflow.phases.count // 2
  * ```
  */
 export class PhaseManager implements PhaseManagerInterface {

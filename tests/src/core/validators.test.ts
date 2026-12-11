@@ -15,7 +15,15 @@ import {
 	isWorkflowSnapshot,
 } from '@src/core'
 import { isAbortHandle, isAttempt } from '@src/core'
-import { createLifecycle, isClock, isLifecycle } from '@src/core'
+import {
+	createLifecycle,
+	createWorkflow,
+	isClock,
+	isLifecycle,
+	isPhase,
+	isSnapshotStore,
+	isWorkflow,
+} from '@src/core'
 import { createAbort } from '@orkestrel/abort'
 import { createLogicalReasoner, createReason } from '@orkestrel/reason'
 import { describe, expect, it } from 'vitest'
@@ -618,23 +626,190 @@ describe('isWorkflowSnapshot', () => {
 // === Entities
 
 describe('isLifecycle', () => {
-	it('accepts a built evaluator and an object carrying the four decision functions', () => {
+	it('accepts a built evaluator and an object carrying the definitions and four decision functions', () => {
 		expect(isLifecycle(createLifecycle())).toBe(true)
 		expect(
-			isLifecycle({ transition: Math.abs, derive: Math.abs, admit: Math.abs, settle: Math.abs }),
+			isLifecycle({
+				definitions: createLifecycle().definitions,
+				transition: Math.abs,
+				derive: Math.abs,
+				admit: Math.abs,
+				settle: Math.abs,
+			}),
+		).toBe(true)
+		expect(
+			isLifecycle({
+				definitions: [],
+				transition: Math.abs,
+				derive: Math.abs,
+				admit: Math.abs,
+				settle: Math.abs,
+			}),
 		).toBe(true)
 	})
 
 	it.each([
-		['a missing `settle` member', { transition: Math.abs, derive: Math.abs, admit: Math.abs }],
+		[
+			'a missing `settle` member',
+			{ definitions: [], transition: Math.abs, derive: Math.abs, admit: Math.abs },
+		],
 		[
 			'a `derive` member that is no function',
-			{ transition: Math.abs, derive: 'phase', admit: Math.abs, settle: Math.abs },
+			{ definitions: [], transition: Math.abs, derive: 'phase', admit: Math.abs, settle: Math.abs },
+		],
+		[
+			'a missing `definitions` member',
+			{ transition: Math.abs, derive: Math.abs, admit: Math.abs, settle: Math.abs },
+		],
+		[
+			'a `definitions` member that is no list',
+			{
+				definitions: {},
+				transition: Math.abs,
+				derive: Math.abs,
+				admit: Math.abs,
+				settle: Math.abs,
+			},
+		],
+		[
+			'a `definitions` entry that is no logical definition',
+			{
+				definitions: [{ reasoning: 'logical', id: 'eligibility' }],
+				transition: Math.abs,
+				derive: Math.abs,
+				admit: Math.abs,
+				settle: Math.abs,
+			},
 		],
 		['a string', 'lifecycle'],
 		['an undefined value', undefined],
 	])('rejects %s', (_label, value) => {
 		expect(isLifecycle(value)).toBe(false)
+	})
+})
+
+describe('isPhase', () => {
+	it('accepts a live phase', () => {
+		const workflow = createWorkflow({
+			id: 'release',
+			name: 'Release',
+			phases: [{ id: 'build', name: 'Build', tasks: [] }],
+		})
+		expect(isPhase(workflow.phase('build'))).toBe(true)
+		expect(isPhase({ context: PHASE_CONTEXT, workflow })).toBe(true)
+	})
+
+	it.for<[string, unknown]>([
+		['a missing `workflow` member', { context: PHASE_CONTEXT }],
+		['a `workflow` member that is no object', { context: PHASE_CONTEXT, workflow: 'release' }],
+		['a `context` member that is no phase context', { context: WORKFLOW_CONTEXT, workflow: {} }],
+		['a string', 'build'],
+		['an undefined value', undefined],
+	])('rejects %s', ([, value]) => {
+		expect(isPhase(value)).toBe(false)
+	})
+
+	it('rejects a revoked proxy', () => {
+		const { proxy, revoke } = Proxy.revocable({}, {})
+		revoke()
+		expect(isPhase(proxy)).toBe(false)
+	})
+
+	it('returns false when reading a member throws', () => {
+		const value = new Proxy(
+			{},
+			{
+				get: () => {
+					throw new Error('unreadable')
+				},
+			},
+		)
+		expect(isPhase(value)).toBe(false)
+	})
+})
+
+describe('isWorkflow', () => {
+	it('accepts a live workflow', () => {
+		const workflow = createWorkflow({ id: 'release', name: 'Release', phases: [] })
+		expect(isWorkflow(workflow)).toBe(true)
+		expect(
+			isWorkflow({ context: WORKFLOW_CONTEXT, status: 'running', phases: { phases: Math.abs } }),
+		).toBe(true)
+	})
+
+	it.for<[string, unknown]>([
+		['a missing `phases` member', { context: WORKFLOW_CONTEXT, status: 'pending' }],
+		[
+			'a `phases` member without a `phases` method',
+			{ context: WORKFLOW_CONTEXT, status: 'pending', phases: { count: 0 } },
+		],
+		[
+			'a `status` member outside the lifecycle vocabulary',
+			{ context: WORKFLOW_CONTEXT, status: 'paused', phases: { phases: Math.abs } },
+		],
+		[
+			'a `context` member that is no workflow context',
+			{ context: PHASE_CONTEXT, status: 'pending', phases: { phases: Math.abs } },
+		],
+		['a string', 'release'],
+		['an undefined value', undefined],
+	])('rejects %s', ([, value]) => {
+		expect(isWorkflow(value)).toBe(false)
+	})
+
+	it('rejects a revoked proxy', () => {
+		const { proxy, revoke } = Proxy.revocable({}, {})
+		revoke()
+		expect(isWorkflow(proxy)).toBe(false)
+	})
+
+	it('returns false when reading a member throws', () => {
+		const value = new Proxy(
+			{},
+			{
+				get: () => {
+					throw new Error('unreadable')
+				},
+			},
+		)
+		expect(isWorkflow(value)).toBe(false)
+	})
+})
+
+describe('isSnapshotStore', () => {
+	it('accepts an object and a prototype carrying the three callable store members', () => {
+		expect(isSnapshotStore({ get: Math.abs, set: Math.abs, delete: Math.abs })).toBe(true)
+		expect(isSnapshotStore(Object.create({ get: Math.abs, set: Math.abs, delete: Math.abs }))).toBe(
+			true,
+		)
+	})
+
+	it.for<[string, unknown]>([
+		['an empty object', {}],
+		['a missing `delete` member', { get: Math.abs, set: Math.abs }],
+		['a `set` member that is no function', { get: Math.abs, set: 'set', delete: Math.abs }],
+		['a string', 'store'],
+		['an undefined value', undefined],
+	])('rejects %s', ([, value]) => {
+		expect(isSnapshotStore(value)).toBe(false)
+	})
+
+	it('rejects a revoked proxy', () => {
+		const { proxy, revoke } = Proxy.revocable({}, {})
+		revoke()
+		expect(isSnapshotStore(proxy)).toBe(false)
+	})
+
+	it('returns false when reading a member throws', () => {
+		const value = new Proxy(
+			{},
+			{
+				get: () => {
+					throw new Error('unreadable')
+				},
+			},
+		)
+		expect(isSnapshotStore(value)).toBe(false)
 	})
 })
 

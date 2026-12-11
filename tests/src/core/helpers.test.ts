@@ -1298,7 +1298,7 @@ describe('wrapStoreError', () => {
 		const { proxy, revoke } = Proxy.revocable({}, {})
 		revoke()
 		const wrapped = wrapStoreError(proxy, 'release', 'get')
-		expect([wrapped.code, wrapped.cause]).toStrictEqual(['STORAGE', proxy])
+		expect([wrapped.code, Object.is(wrapped.cause, proxy)]).toStrictEqual(['STORAGE', true])
 	})
 })
 

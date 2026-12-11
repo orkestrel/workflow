@@ -166,6 +166,12 @@ describe('createWorkflowManager', () => {
 			expect.objectContaining({ name: 'WorkflowError', code: 'SCHEDULE' }),
 		)
 	})
+
+	it('throws a `SCHEDULE` error naming `createWorkflowManager` for a store without callable members', () => {
+		expect(() => Reflect.apply(createWorkflowManager, undefined, [{ store: {} }])).toThrow(
+			expect.objectContaining({ code: 'SCHEDULE', context: { door: 'createWorkflowManager' } }),
+		)
+	})
 })
 
 // === Generic substrate

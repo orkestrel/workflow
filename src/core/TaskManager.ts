@@ -6,19 +6,25 @@ import { taskUpdateContract } from './contracts.js'
 
 /**
  * Represents the lean child manager of one phase's live tasks: the task accessors over one
- * positional {@link Collection} admitting patches through `taskUpdateContract`.
+ * positional {@link Collection} admitting patches through the `taskUpdateContract` contract.
  *
  * @remarks
- * `append` is the build-time wiring path and throws a `MUTATION` {@link WorkflowError} on a
- * repeated id; `add`, `remove`, `move`, and `update` return a `MUTATION` failure and change
- * nothing. The owning phase gates on its own status first. The manager emits no event.
+ * The `append` method is the build-time wiring path and throws a `MUTATION` {@link WorkflowError}
+ * on a repeated id; the `add`, `remove`, `move`, and `update` methods return a `MUTATION` failure
+ * and change nothing. The owning phase gates each edit first. The manager emits no event.
  *
  * @example
  * ```ts
- * const tasks = new TaskManager()
- * tasks.append(task)
- * tasks.task(task.id) === task // true
- * tasks.count // 1
+ * import { createWorkflow } from '@orkestrel/workflow'
+ *
+ * const workflow = createWorkflow({
+ * 	id: 'release',
+ * 	name: 'Release',
+ * 	phases: [{ id: 'build', name: 'Build', tasks: [{ id: 'compile', name: 'Compile' }] }],
+ * })
+ * const tasks = workflow.phase('build')?.tasks
+ * tasks?.task('compile')?.name // 'Compile'
+ * tasks?.count // 1
  * ```
  */
 export class TaskManager implements TaskManagerInterface {

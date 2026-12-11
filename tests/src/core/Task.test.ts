@@ -172,13 +172,13 @@ describe('Task', () => {
 		expect(result.task.id).toBe('lint')
 	})
 
-	it('throws a `RESTORE` error for a completed value that is not plain JSON data and stays running', () => {
+	it('throws a `MUTATION` error for a completed value that is not plain JSON data and stays running', () => {
 		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE })
 		const task = requireValue(workflow.phase('build')?.task('lint'))
 		task.start()
 		const unclonable: unknown = { at: new Date(0) }
 		const error = captureError(() => Reflect.apply(task.complete, task, [unclonable]))
-		expect(isWorkflowError(error) && error.code).toBe('RESTORE')
+		expect(isWorkflowError(error) && error.code).toBe('MUTATION')
 		expect(task.status).toBe('running')
 		expect(task.result).toBeUndefined()
 	})

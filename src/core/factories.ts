@@ -14,7 +14,6 @@ import type {
 	WorkflowManagerInterface,
 	WorkflowManagerOptions,
 	WorkflowOptions,
-	WorkflowSnapshotStoreInterface,
 } from './types.js'
 import type { EmitterErrorHandler, EmitterHooks } from '@orkestrel/emitter'
 import {
@@ -33,7 +32,7 @@ import { FlowRunner } from './FlowRunner.js'
 import { admitDefinition, buildWorkflowOptionError, definitionToSnapshot } from './helpers.js'
 import { HostOperation } from './HostOperation.js'
 import { Lifecycle } from './Lifecycle.js'
-import { isClock, isLifecycle } from './validators.js'
+import { isClock, isLifecycle, isSnapshotStore } from './validators.js'
 import { Workflow } from './Workflow.js'
 import { WorkflowManager } from './WorkflowManager.js'
 
@@ -65,21 +64,22 @@ export function createLifecycle(options?: LifecycleOptions): LifecycleInterface 
 // === Entities
 
 /**
- * Creates a live {@link WorkflowInterface} tree from a definition, every node `pending`.
+ * Creates a live {@link WorkflowInterface} tree from a definition, every node in the `pending`
+ * status.
  *
  * @remarks
- * The definition is admitted whole through `workflowDefinitionContract`. `bail` sets the workflow policy
- * and the policy of every phase that declares none; a phase that declares its own keeps it.
- * Default: the definition `bail`, else `DEFAULT_BAIL`. `lifecycle` defaults to one built
- * evaluator the whole tree shares, and `now` to `Date.now`; every other option reaches the tree
- * unchanged.
+ * The definition is admitted whole through the `workflowDefinitionContract` contract. The `bail`
+ * option sets the workflow policy and the policy of every phase that declares none; a phase that
+ * declares its own keeps it. Default: the definition's `bail` field, else the `DEFAULT_BAIL`
+ * constant. The `lifecycle` option defaults to one built evaluator the whole tree shares, and the
+ * `now` option to the `Date.now` function; every other option reaches the tree unchanged.
  *
  * @param definition - The {@link WorkflowDefinition} to build the tree from
  * @param options - The {@link WorkflowOptions} bag
  * @returns The live workflow
- * @throws Thrown when the definition is refused, listing every fault under `context.faults` and
- * every repeated id under `context.duplicates`, or when an option is malformed or unknown, as a
- * `SCHEDULE` `WorkflowError` instance
+ * @throws Thrown when the definition is refused, listing every fault under the `context.faults`
+ * field and every repeated id under the `context.duplicates` field, or when an option is
+ * malformed or unknown, as a `SCHEDULE` `WorkflowError` instance
  *
  * @example
  * ```ts
@@ -102,15 +102,14 @@ export function createWorkflow(
 	const resolved = resolveOptions(
 		options,
 		{
-			// A callback carries no checkable signature beyond callability, so each guard names its
-			// declared type once; the tree admits each nested bag.
+			// A callback carries no checkable signature beyond callability; the tree admits each nested bag.
 			on: optionalOption((value): value is EmitterHooks<WorkflowEventMap> => isObject(value)),
 			bail: optionalOption(isBoolean),
 			error: optionalOption((value): value is EmitterErrorHandler => isFunction(value)),
 			phases: optionalOption((value): value is Readonly<Record<string, PhaseOptions>> =>
 				isRecord(value),
 			),
-			silence: optionalOption((value): value is number => silenceContract.is(value)),
+			silence: optionalOption(silenceContract.is),
 			lifecycle: lazyOption(isLifecycle, () => new Lifecycle()),
 			now: defaultOption(isClock, Date.now),
 		},
@@ -135,12 +134,15 @@ export function createWorkflow(
  * clock.
  *
  * @remarks
- * `store` backs `open` and `save`. Default: the manager is registry-only. `lifecycle` defaults to
- * one built evaluator and `now` to `Date.now`.
+ * The `store` option backs the `open` and `save` methods and must carry callable `get`, `set`,
+ * and `delete` members. Default: the manager is registry-only. The `lifecycle` option defaults to
+ * one built evaluator and the `now` option to the `Date.now` function; the factory passes the
+ * resolved bag to the `WorkflowManager` constructor.
  *
  * @param options - The {@link WorkflowManagerOptions} bag
  * @returns The empty manager
  * @throws Thrown when an option is malformed or unknown, as a `SCHEDULE` `WorkflowError` instance
+ * whose `context.door` field names the `createWorkflowManager` factory
  *
  * @example
  * ```ts
@@ -153,7 +155,7 @@ export function createWorkflowManager(options?: WorkflowManagerOptions): Workflo
 	const resolved = resolveOptions(
 		options,
 		{
-			store: optionalOption((value): value is WorkflowSnapshotStoreInterface => isObject(value)),
+			store: optionalOption(isSnapshotStore),
 			lifecycle: lazyOption(isLifecycle, () => new Lifecycle()),
 			now: defaultOption(isClock, Date.now),
 		},

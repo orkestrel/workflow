@@ -159,10 +159,7 @@ export class WorkflowManager implements WorkflowManagerInterface {
 		const saving = reservation.promise
 		// Reserve the write order before the store write can reenter the manager synchronously.
 		this.#saves.set(id, saving)
-		void this.#persist(store, previous, id, snapshot).then(
-			reservation.resolve,
-			reservation.reject,
-		)
+		void this.#persist(store, previous, id, snapshot).then(reservation.resolve, reservation.reject)
 		void saving.then(
 			() => this.#settle(id, saving),
 			() => this.#settle(id, saving),
