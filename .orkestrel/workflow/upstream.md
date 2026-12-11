@@ -28,6 +28,7 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 | UP11 | database-family campaign | its `.orkestrel` records are not on any reachable branch | open (you) |
 | UP12 | `@orkestrel/database` | the journal batch gap (DW1): ruled out, one transition is one entry | closed |
 | UP27 | `@orkestrel/database` | driver readings: `-0`, busy `open()`, full scans on range reads, JSON growth 2.58 | info |
+| UP28 | `@orkestrel/database` | a `CONFLICT` from a root operation during a transaction might read as a lost claim | open (probe owed) |
 | UP13 | `@orkestrel/scaffold` | the vendored brief guide still lists `Task`, so the offline policy test reads one red | waiting |
 | UP14 | `@orkestrel/scaffold` | `scaffold surface` reports a hard-linked file as "not readable text" | open |
 | UP15 | `@orkestrel/scaffold` | `scaffold surface` reads no name from `tests/setup.ts` | info |
@@ -143,6 +144,14 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 - **Trace back here.** `tests/src/core/stores/DatabaseWorkflowJournalStore.test.ts` (rows-read case), `tests/src/core/stores/DatabaseWorkflowJournalStore.bench.ts`, `tests/src/server/integration.test.ts`, `plan.md` § Database campaign tenets (DW4).
 - **Status.** `info`. The journal bench restates its bar against the driver's own growth (the store adds nothing beyond the driver) and the JSON growth stays a stated limit.
 
+### UP28: a transaction-scope `CONFLICT` might read as a lost claim
+
+- **Finding.** The journal store maps a `CONFLICT` from `Table.add` to `WorkflowError('CLAIM')` (plan K12). `guides/database.md` lines 1023 to 1024 and 1117 to 1118 say a root operation on the JSON driver, and a root table during an active transaction, also throw `CONFLICT`. If the error context cannot tell a duplicate key from a lost transaction scope, a lost scope reads as a lost claim and the runner then stops a run another writer does not hold.
+- **Evidence.** The `wf-audit-stores-classes` Unknown 1 (no probe run yet). A probe is owed: a root-table `add` during `database.transaction` on the JSON driver, reading `context` of the `CONFLICT`.
+- **Trace back here.** `src/core/stores/DatabaseWorkflowJournalStore.ts` (the `CONFLICT` branch of `save`) and `src/core/helpers.ts` `buildClaimError`.
+- **Close by.** Give the `CONFLICT` context a field that names the cause (duplicate key or transaction scope), or document that the store never opens a transaction on a root table.
+- **Then change here.** Map only the duplicate-key `CONFLICT` to `CLAIM`.
+
 ## `@orkestrel/scaffold`
 
 ### UP13: the vendored brief guide still lists `Task`
@@ -156,6 +165,7 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 
 - **Finding.** The surface reader refuses any file whose link count is not 1 (`node_modules/@orkestrel/scaffold/dist/src/server/index.js:1157`, `readFileHex`) and reports "Host manifest is not readable text at node_modules/@orkestrel/scaffold/dist/host/manifest.json". A probe tree built with `cp -al` hard-links that manifest and breaks every `scaffold surface` run in the repository until the tree is deleted. A symlinked `node_modules` fails Vite's physical-package-root check in browser mode, so a browser probe tree needs the hard-link copy, and the two instruments conflict.
 - **Evidence.** `wf-faces` (probe tree under `tmp/probes/faces`) and `wf-fix-entity-tests` deviation 1; the tree is deleted and the live reading is 0 collisions.
+- **Recurrence.** The hazard blocked the `scaffold surface` reading of three concurrent writers (`wf-fix-entity-tests`, `wf-stores`, and `wf-runner-core`) while another writer's probe tree existed. Until scaffold changes, a probe tree that hard-links `node_modules` must replace the manifest with a real copy (`cp --remove-destination`) and delete the tree after its last mutant.
 - **Close by.** Name the link count in the error message, or admit a hard-linked manifest, and state the probe-tree rule for browser mode.
 
 ### UP15: `scaffold surface` reads no name from `tests/setup.ts`

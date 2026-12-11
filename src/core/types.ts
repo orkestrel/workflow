@@ -1891,6 +1891,28 @@ export interface PooledWorkflowRunnerOptions<TResource> extends Omit<
 }
 
 /**
+ * Declares the parameter of the `WorkflowRunner` constructor: the options `createWorkflowRunner`
+ * resolves from either options form, with every default applied.
+ *
+ * @remarks
+ * `pacer`, `functions`, `lifecycle`, and `now` are required here, because
+ * `createWorkflowRunner` applies their defaults (`createFlowPacer()`, an empty registry, a built
+ * `Lifecycle`, and `Date.now`). `pool` is always present: the no-pool form passes a pool whose
+ * `create` returns `undefined`, so one run engine serves both forms.
+ *
+ * @typeParam TResource - The pooled resource each attempt leases
+ */
+export interface WorkflowRunnerMountOptions<TResource> extends Omit<
+	PooledWorkflowRunnerOptions<TResource>,
+	'pacer' | 'functions' | 'lifecycle' | 'now'
+> {
+	readonly pacer: FlowPacerInterface
+	readonly functions: WorkflowRegistry<TResource>
+	readonly lifecycle: LifecycleInterface
+	readonly now: () => number
+}
+
+/**
  * Declares the shell that runs a live {@link WorkflowInterface} tree: phases in order, tasks
  * concurrent through one queue per phase, every decision taken from {@link LifecycleInterface}.
  *

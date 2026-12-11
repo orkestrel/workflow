@@ -1,6 +1,7 @@
 import type { TaskControllerInterface, WorkflowDefinition } from '@src/core'
 import { createAbort } from '@orkestrel/abort'
-import { createBudget } from '@orkestrel/budget'
+import { createTokenBudget } from '@orkestrel/budget'
+import { pickDefined } from '@orkestrel/contract'
 import { isPoolError } from '@orkestrel/pool'
 import {
 	createRecorder,
@@ -330,10 +331,10 @@ describe('WorkflowRunner', () => {
 		await waitForDelay(5)
 		caller.abort('caller reason')
 		const timed = runner.execute({ ...definition, id: 'timed' }, { timeout: 10 })
-		const budget = createBudget<number>({ max: 1, consumer: (amount) => amount })
+		const budget = createTokenBudget({ max: 1 })
 		const charged = runner.execute({ ...definition, id: 'charged' }, { budget })
 		await waitForDelay(5)
-		budget.consume(1)
+		budget.consume({ prompt: 0, completion: 1, total: 1 })
 		const results = await Promise.all([signalled, timed, charged])
 		expect(results.map((result) => result.status)).toStrictEqual(['stopped', 'stopped', 'stopped'])
 		expect(
@@ -441,7 +442,7 @@ describe('WorkflowRunner', () => {
 			() => workflow.phase('one')?.task('a')?.status === 'completed',
 		)
 		await waitForDelay(20)
-		expect(starts.count).toBe(1)
+		expect([starts.count, workflow.phase('one')?.task('b')?.status]).toStrictEqual([1, 'pending'])
 		workflow.resume()
 		expect((await run).status).toBe('completed')
 		expect(starts.calls).toStrictEqual([['a'], ['b']])
@@ -615,7 +616,7 @@ describe('WorkflowRunner', () => {
 
 	it.for(SCHEDULE_REFUSALS)('rejects %s with SCHEDULE', async ([, definition, timeout]) => {
 		const runner = createWorkflowRunner()
-		await expect(runner.execute(definition, { timeout })).rejects.toMatchObject({
+		await expect(runner.execute(definition, pickDefined({ timeout }))).rejects.toMatchObject({
 			code: 'SCHEDULE',
 		})
 		await runner.destroy()
