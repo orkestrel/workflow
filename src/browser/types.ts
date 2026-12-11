@@ -6,7 +6,7 @@
  * The members transliterate the `Window` methods of the same names that the
  * {@link https://w3c.github.io/requestidlecallback/ | W3C Cooperative Scheduling of Background Tasks}
  * specification defines: `requestIdleCallback` takes a callback and returns a numeric handle,
- * and `cancelIdleCallback` takes that handle. {@link IdleScheduler} feature-detects the pair
+ * and `cancelIdleCallback` takes that handle. {@link IdlePacer} feature-detects the pair
  * through a guard (`isFunction`, never an `as`) and resolves to `undefined` when the API is
  * absent, so `yield` falls back to a macrotask.
  */

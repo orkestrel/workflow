@@ -2078,12 +2078,12 @@ export interface FlowPacerInterface {
 }
 
 /**
- * Declares the push observation surface of a {@link RunnerInterface}, the run lifecycle a
+ * Declares the push observation surface of a {@link FlowRunnerInterface}, the run lifecycle a
  * fire-and-forget observer subscribes to beside the eventual `execute` result.
  *
  * @remarks
- * Listener isolation is the emitter's: every event is emitted directly and a listener throw is
- * routed to the emitter's own `error` handler (the `error` option), never onto this domain map
+ * Listener isolation belongs to the emitter: every event is emitted directly and a listener throw
+ * routes to the emitter's own `error` handler (the `error` option), never onto this domain map
  * and never into the one-shot, fail-fast, spawn-tracking engine. Every emit sits after the
  * relevant unit-launch, settle, or drain transition, so a throwing observer cannot unbalance the
  * outstanding-unit count gate or skip fail-fast. Subscribe through `runner.emitter.on(...)`.
@@ -2091,59 +2091,49 @@ export interface FlowPacerInterface {
  * @typeParam TResult - The value a unit resolves; the `finish` payload is the run's ordered
  *   `readonly TResult[]`
  */
-export type RunnerEventMap<TResult> = {
-	/** Signals that `execute` began — emitted once at the top of a non-empty run. */
+export type FlowRunnerEventMap<TResult> = {
+	/** Signals that `execute` began, emitted once at the top of a non-empty run. */
 	readonly start: readonly []
-	/** Signals that a unit's handler began running — the unit's id (declared or spawned). */
+	/** Signals that a unit's handler began running, carrying the unit's id (declared or spawned). */
 	readonly unit: readonly [id: string]
-	/** Signals that a sub-unit was spawned — its id + the spawning parent's id (when known). */
+	/** Signals that a sibling unit was spawned, carrying its id and the spawning parent's id when known. */
 	readonly spawn: readonly [id: string, parent: string | undefined]
-	/** Signals that a unit completed successfully — its id (after its outcome was recorded). */
+	/** Signals that a unit completed successfully, carrying its id after its outcome was recorded. */
 	readonly settle: readonly [id: string]
-	/** Signals that a unit failed — its id + the error (always `unknown`). */
+	/** Signals that a unit failed, carrying its id and the error (always `unknown`). */
 	readonly fail: readonly [id: string, error: unknown]
-	/** Signals that the batch settled — the run's ordered results (the same array `execute` resolves). */
+	/** Signals that the batch settled, carrying the run's ordered results (the same array `execute` resolves). */
 	readonly finish: readonly [results: readonly TResult[]]
-	/** Signals that the run was aborted (fail-fast, a user `abort`, or `destroy`) — the cancel reason. */
+	/** Signals that the run was aborted (fail-fast, a user `abort`, or `destroy`), carrying the abort reason. */
 	readonly abort: readonly [reason: unknown]
 }
 
 /**
- * Declares the per-unit handle a {@link RunnerHandler} receives.
+ * Declares the per-unit handle a {@link FlowHandler} receives.
  *
  * @remarks
- * One `Controller` is built per unit the {@link RunnerInterface} runs (a declared
- * input or a spawned sibling). It exposes the running unit's identity, input, cancellation, and
+ * One `FlowController` is built per unit the {@link FlowRunnerInterface} runs (a declared
+ * input or a spawned sibling). It exposes the running unit's identity, input, abort signal, and
  * the controls to cooperate with the run:
- * - `id` — the unit's identifier (a random UUID).
- * - `input` — the unit's work input.
- * - `signal` — the unit's cancellation: fires on the unit's own `abort()`, a
- *   runner-level `abort` (the runner aborts every unit), or this attempt's timeout
- *   expiring (it reflects the underlying queue attempt's signal, which any-combines
- *   all three).
- * - `aborted` — whether the unit's cancellation has fired.
+ * - `id` is the unit's identifier (a random UUID).
+ * - `input` is the unit's work input.
+ * - `signal` fires on the unit's own `abort()`, a runner-level `abort` (the runner aborts every
+ *   unit), or this attempt's timeout expiring (it reflects the underlying queue attempt's signal,
+ *   which any-combines all three).
+ * - `aborted` reports whether the unit's signal has fired.
+ * - `attempt` is the one-based launch the handle represents.
  *
  * @typeParam TInput - The unit's work input
  * @typeParam TResult - The value a unit resolves
  */
-export interface ControllerInterface<TInput, TResult> {
+export interface FlowControllerInterface<TInput, TResult> {
 	readonly id: string
 	readonly input: TInput
 	/** Fires on the unit's own `abort()`, a runner-level abort, or this attempt's timeout. */
 	readonly signal: AbortSignal
 	readonly aborted: boolean
-	/**
-	 * Parks until this unit's `signal` aborts — a promise-parked wait, never a timer.
-	 *
-	 * @remarks
-	 * Resolves the moment the unit's `signal` fires (unit abort, runner abort, or
-	 * timeout) and resolves immediately if it has already fired. It registers a
-	 * one-shot `'abort'` listener and never polls — no `setTimeout`, no `delay`, no
-	 * busy-yield — so a parked unit consumes no CPU until it is cancelled.
-	 *
-	 * @returns A promise that resolves after the unit's `signal` aborts
-	 */
-	wait(): Promise<void>
+	/** Reports the one-based launch this handle represents. */
+	readonly attempt: number
 	/**
 	 * Adds a sibling unit to the run; returns its result promise.
 	 *
@@ -2155,130 +2145,112 @@ export interface ControllerInterface<TInput, TResult> {
 	 * outstanding-unit count, not a one-time snapshot), so a caller does not need to
 	 * await the returned promise to make the sibling run.
 	 *
-	 * **Deadlock caveat.** On a bounded-`concurrency` runner, do not `await` a
-	 * promise from `spawn` *inline* within a handler — the handler holds a queue
+	 * **Deadlock caveat.** On a bounded-`concurrency` runner, never `await` a
+	 * promise from `spawn` inline within a handler: the handler holds a queue
 	 * slot while it awaits, and if every slot is held by a handler awaiting its own
 	 * spawn, no slot is free to run the spawns and the run deadlocks. The intended
 	 * pattern is fan-out: `spawn` siblings and return, letting the runner drain them.
 	 *
 	 * @param input - The sibling unit's work input
-	 * @returns The sibling's result promise (it runs regardless of whether it's awaited)
+	 * @returns The sibling's result promise (it runs whether or not it is awaited)
 	 */
 	spawn(input: TInput): Promise<TResult>
 	/**
-	 * Cancels this unit — fires its `signal` with the optional reason.
+	 * Aborts this unit by firing its `signal` with the optional reason.
 	 *
-	 * @param reason - An optional cancellation reason carried on the signal
+	 * @param reason - An optional abort reason carried on the signal
 	 */
 	abort(reason?: unknown): void
 }
 
 /**
- * Declares the construction options for a {@link ControllerInterface}, the bag its constructor
+ * Declares the construction options for a {@link FlowControllerInterface}, the bag its constructor
  * takes after the unit's positional `input`.
  *
  * @remarks
- * - **Positional contract.** `new Controller(input, options)` — the {@link RunnerInterface} builds one
- *   per unit it dispatches, and the handle cannot exist without any of these.
+ * - **Positional contract.** `new FlowController(input, options)`: the {@link FlowRunnerInterface}
+ *   builds one per unit it dispatches, and the handle cannot exist without any of these.
  * - **Input outside the bag.** `input` is the unit's open work input, passed positionally rather than
- *   as an option, so this bag holds only validated fields (`id`, `abort`, `signal`, `spawn`), each
- *   read one time.
- * - **Cancellation split.** `signal` is the queue attempt's signal, which any-combines the unit's
+ *   as an option, so this bag holds only validated fields (`id`, `abort`, `signal`, `spawn`,
+ *   `attempt`), each read one time.
+ * - **Abort split.** `signal` is the queue attempt's signal, which any-combines the unit's
  *   own `abort`, the runner-level abort, and the per-attempt timeout; `abort` is the unit's own
  *   handle and the source of truth for `aborted` and `abort(reason)`.
  * - **Spawn.** `spawn` is the runner's launch-a-sibling callback; it routes the sibling through the
- *   same queue (see {@link ControllerInterface.spawn} for the inline-await deadlock caveat).
+ *   same queue (see {@link FlowControllerInterface.spawn} for the inline-await deadlock caveat).
  * - **Option resolution.** Construction resolves the bag through `resolveOptionFields`; the
- *   `Controller` constructor rejects an invalid bag or field with a `SCHEDULE`
+ *   `FlowController` constructor rejects an invalid bag or field with a `SCHEDULE`
  *   {@link WorkflowError}.
  *
  * @typeParam TInput - The unit's work input
  * @typeParam TResult - The value a unit resolves
  */
-export interface ControllerOptions<TInput, TResult> {
+export interface FlowControllerOptions<TInput, TResult> {
 	/** Holds the unit's identifier. */
 	readonly id: string
-	/** Holds the unit's own cancellation handle — the source of truth for `aborted` and `abort`. */
+	/** Holds the unit's own abort handle, the source of truth for `aborted` and `abort`. */
 	readonly abort: AbortInterface
-	/** Holds the queue attempt's signal — it fires on the unit abort, the runner abort, or the timeout. */
+	/** Holds the queue attempt's signal, which fires on the unit abort, the runner abort, or the timeout. */
 	readonly signal: AbortSignal
 	/** Launches a sibling unit through the same queue and resolves its result. */
 	readonly spawn: (input: TInput) => Promise<TResult>
+	/** Holds the one-based launch the handle represents. */
+	readonly attempt: number
 }
 
 /**
- * Runs one unit's work, given its {@link ControllerInterface}.
+ * Runs one unit's work, given its {@link FlowControllerInterface}.
  *
  * @typeParam TInput - The unit's work input
  * @typeParam TResult - The value the handler resolves for a unit
  */
-export type RunnerHandler<TInput, TResult> = (
-	controller: ControllerInterface<TInput, TResult>,
+export type FlowHandler<TInput, TResult> = (
+	controller: FlowControllerInterface<TInput, TResult>,
 ) => Promise<TResult> | TResult
 
 /**
  * Declares the per-entry reliability overrides for one unit, resolved from the unit's input
- * through {@link RunnerOptions.entries}.
+ * through {@link FlowRunnerOptions.entries}.
  *
  * @remarks
- * The unit's `id` and `signal` stay Runner-managed (it mints the id and owns the per-unit
- * abort), so only the two reliability knobs are exposed here. Each field overrides the
- * runner-level `retries` / `timeout` default for that one unit; an omitted field falls back
- * to the default. This is the per-unit slice of the backing Queue's
- * `@orkestrel/queue` `QueueEntryOptions` surfaced as is — the Queue already
- * resolves default→override. The workflow runner, which owns every task attempt itself,
- * resolves `{ retries: 0, timeout: 0 }` for each task.
+ * The unit's `id` and `signal` stay owned by the `FlowRunner` (it mints the id and owns the
+ * per-unit abort), so only the two reliability knobs are exposed here. Each field overrides the
+ * runner-level `retries` and `timeout` default for that one unit; an omitted field falls back
+ * to the default. This is the per-unit slice of the backing queue's `@orkestrel/queue`
+ * `QueueEntryOptions` surfaced as is; the queue already resolves default to override.
  */
-export interface RunnerEntryOptions {
+export interface FlowEntryOptions {
 	readonly retries?: number
 	readonly timeout?: number
 }
 
 /**
- * Declares the options for `createRunner`.
+ * Declares the options for `createFlowRunner`.
  *
  * @remarks
- * - `handler` — runs each unit's work against its {@link ControllerInterface};
+ * - `handler` runs each unit's work against its {@link FlowControllerInterface};
  *   rejecting fails the unit (and, after retries are exhausted, fails the run).
- * - `concurrency` — the maximum units in flight at once, a positive safe integer. Default: `1`
- *   (ordered, one-at-a-time).
- * - `retries` — the extra attempts per unit on failure (or a per-attempt timeout), a
+ * - `concurrency` is the maximum units in flight at once, a positive safe integer. Default: `1`
+ *   (ordered, one at a time).
+ * - `retries` is the extra attempts per unit on failure (or a per-attempt timeout), a
  *   nonnegative safe integer. Default: `0`.
- * - `timeout` — the per-attempt deadline in milliseconds, an integer in `0..2_147_483_647`,
+ * - `timeout` is the per-attempt deadline in milliseconds, an integer in `0..2_147_483_647`,
  *   where `0` disables the deadline. Default: `0`.
- * - `entries` — per-entry `retries` / `timeout` overrides, resolved from each
- *   input; falls back to the runner-level `retries` / `timeout` defaults.
- * - `on` — the reserved {@link EmitterHooks} key: initial listeners for the runner's
- *   {@link RunnerEventMap}, wired at construction (for example, `{ finish: (r) => log(r) }`).
+ * - `entries` holds per-entry `retries` and `timeout` overrides, resolved from each
+ *   input; it falls back to the runner-level `retries` and `timeout` defaults.
+ * - `on` is the reserved {@link EmitterHooks} key: initial listeners for the runner's
+ *   {@link FlowRunnerEventMap}, wired at construction (for example, `{ finish: (r) => log(r) }`).
  */
-export interface RunnerOptions<TInput, TResult> {
-	readonly on?: EmitterHooks<RunnerEventMap<TResult>>
-	/** Holds the emitter's listener-error handler — a listener throw routes here, not to a domain event. */
+export interface FlowRunnerOptions<TInput, TResult> {
+	readonly on?: EmitterHooks<FlowRunnerEventMap<TResult>>
+	/** Holds the emitter's listener-error handler; a listener throw routes here, not to a domain event. */
 	readonly error?: EmitterErrorHandler
-	readonly handler: RunnerHandler<TInput, TResult>
+	readonly handler: FlowHandler<TInput, TResult>
 	readonly concurrency?: number
 	readonly retries?: number
 	readonly timeout?: number
-	/** Resolves per-entry `retries` / `timeout` overrides from each input; falls back to the runner-level defaults. */
-	readonly entries?: (input: TInput) => RunnerEntryOptions
-}
-
-/**
- * Represents one unit the {@link RunnerInterface} is tracking, the queue entry it was enqueued
- * with.
- *
- * @remarks
- * The `id` (a random UUID) keys the unit in the runner's ordered launch list and value map, and
- * `input` is the unit's work input handed to the handler's `Controller`. The runner's internal
- * bookkeeping shape is published through the barrel. Declared or spawned, every unit flows
- * through the one queue as a `RunnerUnit`, so backpressure, ordering, retries, and timeout stay
- * the Queue's behavior and the runner adds only orchestration.
- *
- * @typeParam TInput - The unit's work input
- */
-export interface RunnerUnit<TInput> {
-	readonly id: string
-	readonly input: TInput
+	/** Resolves per-entry `retries` and `timeout` overrides from each input; falls back to the runner-level defaults. */
+	readonly entries?: (input: TInput) => FlowEntryOptions
 }
 
 /**
@@ -2286,24 +2258,24 @@ export interface RunnerUnit<TInput> {
  * bounded-concurrency queue and collects their results in order.
  *
  * @remarks
- * One-shot: `execute` runs the unit set one time and resolves their results. A `Runner`
- * does not reimplement concurrency or retries — it composes the workers `Queue`
- * (the backpressure + retry + timeout engine), routing every unit (declared and
- * spawned) through it so spawned work runs.
+ * One-shot: `execute` runs the unit set one time and resolves their results. A `FlowRunner`
+ * does not reimplement concurrency or retries; it composes the workers `Queue`
+ * (the backpressure, retry, and timeout engine), routing every unit (declared and
+ * spawned) through it so spawned work runs. The queue is the only retry owner.
  *
- * Exposes a typed {@link RunnerInterface.emitter} carrying its run lifecycle moments
- * ({@link RunnerEventMap}) for fire-and-forget observers, alongside the eventual `execute`
- * result. Emitting is observation-only — every event fires after the relevant unit-launch /
- * settle / drain transition, so a buggy observer can never reorder or corrupt the one-shot /
- * fail-fast / spawn-tracking engine: the emitter isolates a listener throw and routes it to
+ * Exposes a typed {@link FlowRunnerInterface.emitter} carrying its run lifecycle moments
+ * ({@link FlowRunnerEventMap}) for fire-and-forget observers, alongside the eventual `execute`
+ * result. Emitting is observation-only: every event fires after the relevant unit-launch,
+ * settle, or drain transition, so a buggy observer cannot reorder or corrupt the one-shot,
+ * fail-fast, spawn-tracking engine. The emitter isolates a listener throw and routes it to
  * its `error` handler (the `error` option), never the run. Subscribe through
  * `runner.emitter.on(...)`.
  *
  * @typeParam TInput - The unit's work input
  * @typeParam TResult - The value a unit resolves
  */
-export interface RunnerInterface<TInput, TResult> {
-	readonly emitter: EmitterInterface<RunnerEventMap<TResult>>
+export interface FlowRunnerInterface<TInput, TResult> {
+	readonly emitter: EmitterInterface<FlowRunnerEventMap<TResult>>
 	readonly active: number
 	readonly stopped: boolean
 	/** Reports whether the runner is paused (resumable, no further dispatch); rides the backing queue's own `paused`. */
@@ -2313,8 +2285,8 @@ export interface RunnerInterface<TInput, TResult> {
 	 *
 	 * @remarks
 	 * The declared inputs come first (in input order), then the spawned units (in spawn order).
-	 * One-shot — a second call throws. **Fail-fast** — the first unit failure (after
-	 * its retries) aborts every other in-flight + pending unit and rejects the run
+	 * One-shot: a second call throws. **Fail-fast:** the first unit failure (after
+	 * its retries) aborts every other in-flight and pending unit and rejects the run
 	 * with that error; later failures are ignored. An empty `inputs` resolves to `[]`.
 	 *
 	 * @param inputs - The declared units to run
@@ -2325,14 +2297,14 @@ export interface RunnerInterface<TInput, TResult> {
 	 * Injects one more unit into a run already in flight, from outside any unit's handler.
 	 *
 	 * @remarks
-	 * The live counterpart to `Controller.spawn`: the seam through which a subscribed run offers
-	 * an appended task of a `running` {@link PhaseInterface} to the same execution substrate.
+	 * The live counterpart to `FlowController.spawn`: the seam through which a subscribed run
+	 * offers a unit appended from outside any handler to the same execution substrate.
 	 * Returns `undefined` synchronously, without throwing, when the
-	 * runner is not mid-`execute`, or the run has already fully drained — the
+	 * runner is not mid-`execute`, or the run has already fully drained; the
 	 * caller reads `undefined` as "not accepted". Otherwise the unit is routed through
 	 * the same backing queue as a declared unit or a spawned sibling (the runner's
 	 * outstanding-unit count gate keeps the in-flight `execute` awaiting it) and emits
-	 * the {@link RunnerEventMap.spawn} event; its result promise resolves after the unit
+	 * the {@link FlowRunnerEventMap.spawn} event; its result promise resolves after the unit
 	 * settles.
 	 *
 	 * @param input - The unit's work input
@@ -2340,10 +2312,10 @@ export interface RunnerInterface<TInput, TResult> {
 	 */
 	spawn(input: TInput): Promise<TResult> | undefined
 	/**
-	 * Cancels every in-flight and pending unit and the backing queue, so a running `execute`
+	 * Aborts every in-flight and pending unit and the backing queue, so a running `execute`
 	 * rejects.
 	 *
-	 * @param reason - An optional cancellation reason propagated to every unit's signal
+	 * @param reason - An optional abort reason propagated to every unit's signal
 	 * @returns The stable cleanup barrier
 	 */
 	abort(reason?: unknown): Promise<void>
@@ -2384,10 +2356,10 @@ export interface RunnerInterface<TInput, TResult> {
 	 *
 	 * @example
 	 * ```ts
-	 * const runner = createRunner({ handler: (c) => c.input, concurrency: 1 })
+	 * const runner = createFlowRunner({ handler: (c) => c.input, concurrency: 1 })
 	 * const results = runner.execute([1, 2, 3])
 	 * runner.stop() // the in-flight unit finishes; the rest are dropped
-	 * await results // resolves with whatever settled — never rejects
+	 * await results // resolves with whatever settled, never rejects
 	 * ```
 	 */
 	stop(): Promise<void>
@@ -2399,15 +2371,21 @@ export interface RunnerInterface<TInput, TResult> {
 	destroy(): Promise<void>
 }
 
-// === Host schedule
+// === Host operation
 
-/** Arms one host operation and returns its cancellation closure. */
-export type HostScheduleFunction = (
+/** Arms one host operation and returns its abort closure. */
+export type HostOperationStart = (
 	complete: () => void,
 	failure: (error: unknown) => void,
 ) => () => void
 
 /** Exposes the settlement of one owned host operation. */
-export interface HostScheduleInterface {
+export interface HostOperationInterface {
 	readonly promise: Promise<void>
+}
+
+/** Declares the options for one owned host operation. */
+export interface HostOperationOptions {
+	/** Carries the signal whose abort cancels the owned host operation. */
+	readonly signal?: AbortSignal
 }
