@@ -48,6 +48,7 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 | UP31 | `@orkestrel/budget` | `start()` replaces the signal, so one budget cannot serve two in-flight requests | info |
 | UP32 | `@orkestrel/pool` | `destroy` disposes a leased record along with idle ones, so a destroy count cannot show a lease leak | info |
 | UP33 | `@orkestrel/database` | a range read compiles its upper bound as `("id" <= ? OR "id" IS NULL)`, so SQLite searches the index from the lower bound to the end of the table | open |
+| UP35 | `@orkestrel/contract` | a missing required option reads with its key path and no expected shape, so every required mount field shares the gap | open |
 | UP34 | `@orkestrel/queue` | `restore()` swallows the promises of the entries it re-adds, and `stop`, `abort`, `clear`, `destroy`, and a settled entry remove the stored job, so a durable caller must re-enqueue by itself and read the job store once | info |
 
 ## `@orkestrel/contract`
@@ -152,6 +153,14 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 - **Finding.** `@orkestrel/queue` `restore()` re-adds each stored entry and swallows its promise, and `stop`, `abort`, `clear`, `destroy`, and a settled entry remove the stored job. The handler receives only the entry id. A durable caller therefore reads `jobs.load()` once, rebuilds each run from its own journal, and enqueues the id itself; `restore()` alone cannot report a recovered run's outcome, and a runner `destroy` empties the job store.
 - **Trace back here.** `src/core/WorkflowRunner.ts` (`restore` and `destroy`, after `wf-durable` lands) and `src/core/WorkflowPersistence.ts`.
 - **Status.** `info`.
+
+### UP35: a missing required option reads without its expected shape
+
+- **Finding.** In `@orkestrel/contract`, the refusal that `resolveOptions` and `resolveOptionFields` raise for a missing required field reads "new WorkflowRunner: missing required option owner" and names the key path only. `documentation.md` line 59 asks a refusal to name the subject, exact key path, expected shape, valid candidates, and every missing or unexpected item. `buildWorkflowOptionError` keeps only the message, so every required mount field of the entity and runner classes shares the gap.
+- **Trace back here.** `src/core/helpers.ts` `buildWorkflowOptionError` and the constructors of `Workflow`, `Phase`, `Task`, `WorkflowManager`, `WorkflowPersistence`, and `WorkflowRunner`.
+- **Close by.** Add the guard's expected shape to the `missing` fault in `@orkestrel/contract`, or document that a constructor refusal names the key only.
+- **Then change here.** Pass the shape through `buildWorkflowOptionError` into the message.
+- **Status.** `open`.
 
 ## `@orkestrel/database` and the drivers
 
