@@ -47,6 +47,7 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 | UP30 | `@orkestrel/timeout` | a `Timeout` aborts its signal with no reason, so a consumer cannot tell a deadline abort from another abort | open |
 | UP31 | `@orkestrel/budget` | `start()` replaces the signal, so one budget cannot serve two in-flight requests | info |
 | UP32 | `@orkestrel/pool` | `destroy` disposes a leased record along with idle ones, so a destroy count cannot show a lease leak | info |
+| UP33 | `@orkestrel/database` | a range read compiles its upper bound as `("id" <= ? OR "id" IS NULL)`, so SQLite searches the index from the lower bound to the end of the table | open |
 
 ## `@orkestrel/contract`
 
@@ -62,6 +63,7 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 
 - **Finding.** `cloneJSONValue` returns `JSONValue`, so a table built with the `@orkestrel/reason` builders and passed through `cloneJSONValue` fails the typecheck (`TS2322`), and each typed narrowing needs an `as`, a constants-file statement, or an extra public helper. The four tables stay hand-frozen.
 - **Evidence.** `wf-fix-w1b`: `matchesFrozenTree(cloneJSONValue(TABLE))` is `true` for all four tables and the rebuilt tables meet the same rule for all 212 subjects, so the rebuild is sound after a typed clone exists. The closure check recorded a later item: `isLogicalDefinition` from `@orkestrel/reason` might narrow a clone result without a cast (not tried).
+- **Fix round reading (`wf-fix-stores`).** `cloneJSONValue` returns null-prototype objects, so an admitted journal entry compares equal under `toEqual` and unequal to a plain literal under `toStrictEqual`; the store tests compare key lists with `toStrictEqual` and entries with `toEqual`.
 - **Trace back here.** `src/core/constants.ts`: `TASK_TRANSITIONS` (line 166), `STATUS_DERIVATIONS` (1061), `RUN_ADMISSIONS` (1410), `ATTEMPT_SETTLEMENTS` (1713). `plan.md` § State (`wf-fix-w1b`).
 - **Close by.** Ship a guard-taking clone that returns `T` (the `contract` campaign's typed guarded clone).
 - **Then change here.** Rebuild the four tables on the reason builders and compare tables by deep equality, because a builder-built definition orders `rules` before `strategy` and `description`.
@@ -176,8 +178,16 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
   - Without a retry, 60 to 70 percent of cross-process writes per run were busy refusals (a 10-run reading); each refusal reads `DRIVER` with `context.retryable` true.
   - The memory and JSON drivers answer a range read (`load('release', 4)` returning 7 of 49 rows) with one scan of all 49 rows; SQLite reads at most the returned rows plus 1. A rows-read bound for a ranged read therefore holds on SQLite only.
   - A raw `table.add` on the JSON driver grows 2.58 times when the entry count doubles (the whole document rewrites on each write), above the 2.5 bar the plan set for the journal.
+  - Fix round readings (`wf-fix-stores`): the SQLite recorder reads rows read equal to rows returned (7 of 7) for a ranged `load`, and `keys()` reads 0 rows, so a key-only `remove` reads 0 row values. SQLite refuses a raw `driver.write` with a mistyped column ("Value cannot be stored in column sequence") where the memory and JSON drivers store it. `bindRowKey` binds the primary column to the storage key, so a raw row written with a different `id` under a key reads back as the key on all three drivers. The bench reads store growth 2.370 against driver growth 2.393 (spread 1.080) on JSON and 2.153 against 2.019 (spread 1.270) on SQLite.
 - **Trace back here.** `tests/src/core/stores/DatabaseWorkflowJournalStore.test.ts` (rows-read case), `tests/src/core/stores/DatabaseWorkflowJournalStore.bench.ts`, `tests/src/server/integration.test.ts`, `plan.md` § Database campaign tenets (DW4).
 - **Status.** `info`. The journal bench restates its bar against the driver's own growth (the store adds nothing beyond the driver) and the JSON growth stays a stated limit.
+
+### UP33: the compiled upper bound adds an `OR "id" IS NULL` term
+
+- **Finding.** In `@orkestrel/database` 0.0.35 the upper bound of a ranged read compiles to `("id" <= ? OR "id" IS NULL)` (read by `wf-fix-stores` from the SQLite driver's statement), so the engine can search the index from the lower bound to the end of the table. The `StorageRecorder` counts rows returned, not rows the engine scans, so the rows-read bound the store tests assert (7 returned for 7 rows) does not measure this cost; `EXPLAIN QUERY PLAN` through the driver settles the scan.
+- **Trace back here.** `src/core/helpers.ts` `buildEntryQuery` (the `from` and `to` bounds), `tests/src/core/stores/DatabaseWorkflowJournalStore.test.ts` (the rows-read case and the `release:1` neighbour fixture).
+- **Close by.** Compile the upper bound without the null term when the column is a non-null primary key, or document the cost.
+- **Status.** `open`.
 
 ### UP28: a transaction-scope `CONFLICT` might read as a lost claim
 
