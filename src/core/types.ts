@@ -1759,8 +1759,8 @@ export interface WorkflowFault {
  * after their events fire.
  */
 export interface WorkflowPersistenceInterface {
-	/** Names the last sequence this writer stored. */
-	readonly sequence: number
+	/** Names the last sequence this writer stored; undefined before its first entry stores. */
+	readonly sequence: number | undefined
 	/** Records the first required write that failed, if one did. */
 	readonly fault: WorkflowFault | undefined
 	/**
@@ -1769,11 +1769,11 @@ export interface WorkflowPersistenceInterface {
 	 * @remarks
 	 * When the journal rejects the write with any code other than `CLAIM`, the writer reads the run
 	 * and matches the stored entry's `owner` to settle the outcome; false means the write stays
-	 * unknown after that owner read. Rejects with `CLAIM` when the claim is lost because another
-	 * writer stored that id.
+	 * unknown after that owner read.
 	 *
 	 * @param entry - The event, path, and payload to append
 	 * @returns True if this writer stored the entry; false otherwise
+	 * @throws Thrown when the claim is lost because another writer stored that id, as a `CLAIM` {@link WorkflowError}
 	 */
 	record(entry: WorkflowEntryInput): Promise<boolean>
 	/**
@@ -1854,8 +1854,9 @@ export type WorkflowRunnerEventMap = {
  * - `storage` makes every run durable and enables `restore`. Default: runs are not durable.
  * - `lifecycle` is the shared evaluator. Default: the runner builds its own.
  * - `concurrency` caps the runs in flight on the run queue. Default: unbounded.
- * - `owner` is the writer token stamped on every journal entry. Default: a random universally
- *   unique identifier (UUID).
+ * - `owner` is the writer token stamped on every journal entry. Required by `new WorkflowRunner`
+ *   when `storage` is set; `createWorkflowRunner` draws a random universally unique identifier
+ *   (UUID) when this field is absent.
  * - `pool` is never present on this form; {@link PooledWorkflowRunnerOptions} carries one.
  *
  * `createWorkflowRunner` overloads on the two forms:
@@ -1992,14 +1993,16 @@ export interface WorkflowRunnerInterface {
 	 * never replenish. A replayed entry the table refuses settles that run with a `RESTORE`
 	 * fault and keeps its rows. Without storage it resolves an empty list.
 	 *
-	 * @returns The results of every recovered run, in index order, after each settles
+	 * @returns The results of every recovered run, in job order, after each settles
 	 */
 	restore(): Promise<readonly WorkflowResult[]>
 	/**
-	 * Aborts every run in flight, awaits each queue's cleanup and the run queue's, destroys the
-	 * runner's one pool when it has one, then destroys the emitter last; idempotent.
+	 * Aborts every run in flight, awaits each run's settlement and its final writes, awaits each
+	 * queue's cleanup and the run queue's, destroys the runner's one pool when it has one, then
+	 * destroys the emitter last; idempotent. Destroying the run queue empties its job store.
 	 *
 	 * @returns The stable teardown barrier
+	 * @throws Thrown when a queue or the pool fails to tear down, as a {@link WorkflowError}
 	 */
 	destroy(): Promise<void>
 }
