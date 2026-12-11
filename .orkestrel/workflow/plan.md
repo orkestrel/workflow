@@ -1,0 +1,121 @@
+# Workflow on reason: logic as reason data, runner over queue, pool, and worker
+
+## Goal
+
+Rebuild `@orkestrel/workflow` as a member of the reason package family. Hold every state machine as a `LogicalDefinition` that reason's logical engine evaluates, so `@orkestrel/interpret` can describe it. Hold the runner as a thin shell that enacts those decisions through `@orkestrel/queue`, `@orkestrel/pool`, and `@orkestrel/worker`. Keep all code in `src/core`; keep only host adapters in `src/browser` and `src/server`. Keep the philosophy of 0.0.37: positional levels, pure JSON definitions, synchronous derived status, `bail`, fixed determinism, and integrations outside.
+
+**Exit criterion:** every transition, derived status, admission, and attempt settlement in `@orkestrel/workflow` is the answer of a reason engine over a shipped `LogicalDefinition`; each workflow matrix passes bridge parity against those definitions; a run killed mid-phase recovers from its stores and settles; `@orkestrel/agent` passes its gates against the packed `@orkestrel/workflow` tarball; tree-wide gates pass on each host the table in § Supported hosts claims.
+
+## Repository
+
+`@orkestrel/workflow`, branch `claude/workflow-on-reason`, a package scaffolded fresh from `@orkestrel/scaffold` with no shared history with `main`. Bring a file over from `main` only when a unit names it. Never write to `main`.
+
+## Governing skills
+
+- `orkestrel-harden`: capability selection for the rebuild; § Run a real consumer binds `wf-baseline` and `wf-consumer`.
+- `orkestrel-matrix`: matrices, bridge parity, and the runtime promotion gate.
+- `orkestrel-dispatch`: each unit's brief, launch, receipt, and acceptance.
+- `orkestrel-falsify`: independent review of the design and the integrated result.
+- `orkestrel-publish`: layer order, bump rulings, and release.
+
+## Rulings
+
+- 2026-12-11, user:
+  - **R1 vocabulary:** write the logic in reason's vocabulary and evaluate it with reason's engines. A fifth `reasoning` inside `@orkestrel/reason` is refused.
+  - **R2 edge:** accept the `@orkestrel/workflow` to `@orkestrel/reason` edge and its reach into `agent`, `infer`, `train`, and `study`. The runner is what `agent` depends on; the logic side adds the edge.
+  - **R3 interpret:** ship tables only. Open the `interpret` family entry after the user accepts the design and implementation.
+  - **R4 `Task`:** `@orkestrel/workflow` owns `Task` with full authority. `@orkestrel/brief` is a consumer and might depend on `@orkestrel/workflow` later.
+  - **R5 blind pair:** run a second blind objective design lane. It ran on 2026-12-11; this plan reconciles it with the first design.
+  - **R6 fresh package:** build the package fresh on a branch of this repository, pushed to `origin`, and bring over only the files a unit needs.
+
+## Decisions
+
+| Id | Decision | Basis |
+| --- | --- | --- |
+| K1 | One package: the logic, runner, and substrate modules share `src/core`. The logic module imports only `@orkestrel/contract`, `@orkestrel/emitter`, and `@orkestrel/reason`. | no second runtime consumer of the logic; extraction is a file move |
+| K2 | Tables are authored `LogicalDefinition` data with `reasoning: 'logical'` and `strategy: 'forward'`. `Lifecycle` evaluates each table one time over its finite reachable domain at construction and answers by lookup. | matrix parity on all three shipped matrices; presence-form derivation parity; settled lookup reading |
+| K3 | Derivation reads presence flags, never counts or a `shape` label, so each subject domain is finite and settles. The domain generator walks reachable status sets and never the raw flag product. | the raw flag product holds subjects that raise `conflict` |
+| K4 | Workflow owns each attempt: the logic decides retry, and the runner starts attempts with `retries: 0` and `timeout: 0` on `queue`. A settlement table decides precedence among abort, expiry, and a thrown error. | removes the second owner of retry; the outcome stops depending on error identity |
+| K5 | `queue` owns concurrency, order, `pause`, `resume`, `stop`, and `drain`. `pool` owns resources. `worker` pairs one job with one resource when the caller passes a `pool`. | the request; each package's guide |
+| K6 | The journal is the record of truth: an append-only table keyed by one string column `${run}:${sequence}`, written with `Table.add`. A `CONFLICT` means the claim is lost; a `DRIVER` refusal means the claim is unknown and the writer retries after a read. Each entry carries an `owner` token. | database semantics reading on each driver |
+| K7 | The snapshot is a cache named by `sequence`. The run queue's `QueueStoreInterface` is the pending-work index. Each store keeps one access shape: the journal is bulk restore, the snapshot is point access. | `.claude/rules/architecture.md` § Stores |
+| K8 | Recovery runs one time, at `restore()`, and never polls. Delivery is at-least-once. A recovered running task takes the `fail` event with origin `recovery` through the lifecycle table. Attempts never replenish. | no polling law; 0.0.37 semantics as table data |
+| K9 | A caller injects the storage driver and the execution backend. `src/server` and `src/browser` hold scheduler host adapters only. A core adapter must use only the host globals that the `src:core` row of `.claude/rules/configuration.md` § Typechecking admits and none of its restricted worker globals. | environment law |
+| K10 | The generic `Runner`, `Scheduler`, and `Controller` keep their names and contracts. `@orkestrel/agent` imports `createRunner`, `createScheduler`, `RunnerInterface`, `ControllerInterface`, `SchedulerInterface`, and `SchedulerOptions`. | consumer census; no shims |
+| K11 | `createWorkflowStores` binds the journal and snapshot stores to one injected `DatabaseInterface` with the exported `WORKFLOW_TABLES` schema. | storage through one call without a face-owned driver |
+| K12 | A `WorkflowError` code `CLAIM` joins the closed code union with its guard and its distribution proof. The runner reads `CONFLICT` through `isDatabaseError` and queue codes through the queue guard. | `.claude/rules/typescript.md` § Errors |
+
+## Open questions for the user
+
+- **Q-pause:** persist `pause` and `resume` as journal entries so a recovered run restores paused. The recommendation is to persist, because the journal makes it free and a recovery that resumes work a person paused surprises the caller. 0.0.37 holds pause as a runtime gate. This plan keeps the gate unpersisted until the user rules.
+- **Q-main:** the request said the branch ships "with overwriting main". This plan reads that as "without overwriting main" and never writes to `main`. Confirm.
+
+## Supported hosts
+
+| Host | Reading | Date |
+| --- | --- | --- |
+| Linux x64, Node 22.23.5 | core and server gates, database drivers: in-memory, JSON file, SQLite | 2026-12-11 |
+| Chromium from the Playwright install | browser face gates | owed at `wf-verify` |
+| Browser IndexedDB driver | claim exclusion across tabs | owed at `wf-verify`; the database guide documents no native transaction on it |
+
+Every other host is unclaimed. Record a reading that could not run as a limit naming the host it needs.
+
+## Exclusions
+
+- A JSON file store shared by two processes: the reading shows both writers win every key; one process per file.
+- Lease expiry and takeover: application policy, not mechanism (D6).
+- Thread-hosted task behaviors (D8) and the `interpret` family entry (D9).
+
+## Claims
+
+1. Each of the three shipped matrices builds a valid `LogicalDefinition` and matches the engine on every premise and conclusion (31, 11, and 12 rules; 207, 59, and 2328 subjects; 0 findings; planted controls fire).
+2. The presence-form phase and workflow derivations match the 0.0.37 helpers on 3462 and 4820 lists with 0 mismatches; a count-sensitive mutant, a dropped subject, and a wrong conclusion each produce mismatches.
+3. `Table.add` is exclusive within one handle on the in-memory, JSON, and SQLite drivers, and across two processes on SQLite (0 double wins in 300 keys). It is not exclusive across processes on the JSON driver (300 double wins in 300 keys).
+4. A process killed between `add` and its return can leave the row stored and unacknowledged (SQLite, 1 of 80); the `owner` token lets the restarted writer recognize its own entry.
+
+## Release bar
+
+- Release order comes from `wave.ts --plan`, never from this plan. `@orkestrel/agent` bumps and republishes with every package that depends on it at runtime.
+- The `agent` migration needs a real-consumer census: indirect vocabulary, fixtures, exhaustive switches, and defaulted branches, then the built ESM and CJS entries loaded against the packed tarball.
+- `deferral.ts --check PATH --final`, the online `scaffold audit`, and a live `scaffold surface` pass before acceptance.
+
+## Seam stops
+
+| Seam | Stop condition | Reopen trigger |
+| --- | --- | --- |
+| Engine cost | construction of every settled table exceeds the bar `wf-logic` declares before its run | a reading past that bar |
+| Journal claim | a driver other than in-memory, JSON, or SQLite fails the claim reading | the IndexedDB reading at `wf-verify` |
+| Logic import set | the logic module imports a runner, substrate, or database module | `tests/tree.test.ts` finding |
+
+## Deferrals
+
+| Id | Subject | Opened | Trigger | Reviewed | Disposition | Evidence |
+| --- | --- | --- | --- | --- | --- | --- |
+| D1 | Fifth `reasoning` inside `@orkestrel/reason` | 2026-12-11 | a matrix row the logical engine fails to express | 2026-12-11 | HOLD (count=1) | `@orkestrel/reason` `src/core/types.ts` |
+| D2 | Separate logic package | 2026-12-11 | a package whose manifest excludes `@orkestrel/queue` imports the logic module at runtime | 2026-12-11 | HOLD (count=1) | `@orkestrel/infer` `.orkestrel/infer/research/neurosymbolic.md` |
+| D3 | Transfer the generic `Runner`, `Scheduler`, and `Controller` to a lower package | 2026-12-11 | a third package imports the trio | 2026-12-11 | HOLD (count=1) | `@orkestrel/scaffold` `.claude/rules/names.md` |
+| D4 | Authored guard expressions on tasks and phases | 2026-12-11 | a consumer definition needs a task skipped by a condition over earlier results | 2026-12-11 | HOLD (count=1) | `@orkestrel/scaffold` `AGENTS.md` |
+| D6 | Conditional write or lease request to `@orkestrel/database` | 2026-12-11 | a consumer runs a second process on one store whose driver reports `DRIVER` refusals past a retry bound | 2026-12-11 | HOLD (count=1) | `@orkestrel/workflow` `guides/database.md` |
+| D7 | Relation-backed read model over the workflow tables | 2026-12-11 | a consumer loads runs with their entries through `@orkestrel/relation` in shipped code | 2026-12-11 | HOLD (count=1) | `@orkestrel/relation` `guides/relation.md` |
+| D8 | Thread-hosted task behaviors | 2026-12-11 | a measured run shows a behavior blocking the event loop past a declared bar | 2026-12-11 | HOLD (count=1) | `@orkestrel/worker` `guides/worker.md` |
+| D9 | `@orkestrel/interpret` family entry for the workflow definition and result | 2026-12-11 | the user accepts the rebuilt package in a message | 2026-12-11 | HOLD (count=1) | `@orkestrel/interpret` `.orkestrel/interpret/designs/family.md` |
+| D10 | Mirror of run history into `@orkestrel/memory` episodes | 2026-12-11 | a second application duplicates an emitter-to-episodes bridge | 2026-12-11 | HOLD (count=1) | `@orkestrel/memory` `src/core/types.ts` |
+
+## State
+
+- 2026-12-11: package scaffolded fresh, dependency guide mirrors and lockfile committed, probes of matrix parity, presence-form derivation, and database claim semantics recorded, three design reports reconciled into this plan.
+- Next action: write the contract in `src/core/types.ts` for `wf-types`, then run `scaffold surface` and the scoped typecheck for Checkpoint A.
+
+## Sequence
+
+1. **wf-baseline:** run `@orkestrel/agent` on its real inputs against the 0.0.37 build and record the observed outputs, as the `orkestrel-harden` real-consumer step requires.
+2. **wf-types:** `src/core/types.ts` first; Checkpoint A with a non-author ratifier.
+3. **wf-matrix:** move the three matrices to `tests/fixtures/matrices/`, rewrite derivation in presence form, add the attempt-settlement matrix, and feed the scans from `src/core` constants.
+4. **wf-logic:** the tables, `Lifecycle`, and bridge parity in `tests/tree.test.ts`; the settle-cost bench stays in `tests/` while the choice stands.
+5. **wf-entities:** `Workflow`, `Phase`, `Task`, and their managers hold no signal, timer, or handler.
+6. **wf-stores:** journal, snapshot, and pending-index stores; the claim proofs run as `T4` in their own project.
+7. **wf-runner:** queue per phase, bounds, verbs, recovery at `restore()`; lifecycle-pressure claims for `restore()` twice, `restore()` during `execute`, `destroy` during `restore()`, and `pause` on a recovered run.
+8. **wf-faces:** scheduler host adapters; single-file face tests only.
+9. **wf-consumer:** the packed tarball against `@orkestrel/agent` real inputs, ESM and CJS entries.
+10. **wf-document, wf-audit, wf-verify:** guides, one `orkestrel-falsify` round, `T3` per host, the IndexedDB reading, and the fresh-clone release chain.
+11. **wf-release:** only on the user's word and credentials.

@@ -1,0 +1,10 @@
+# Ledger: workflow on reason
+
+| Date | Unit | Role | Carrier |
+| --- | --- | --- | --- |
+| 2026-12-11 | Absorb: seven distillations of the fleet packages, with the model tier raised one step | `distiller`, Claude Sonnet 5.5 | `plan.md` § Decisions |
+| 2026-12-11 | Design consultation: logic as reason data, runner, durability, seams | `planner`, Claude Fable 5.2 | `plan.md` § Decisions |
+| 2026-12-11 | Objective design lane, blind, on the Claude native bench because the Codex bench was dark | `planner`, Claude Opus 5.5 | `plan.md` § Decisions |
+| 2026-12-11 | Law check of the first design against the rules it did not read | `reviewer`, Claude Opus 5.5 | `plan.md` § Claims |
+| 2026-12-11 | Ruling: R1 to R6 | user | `plan.md` § Rulings |
+| 2026-12-11 | Probes: matrix parity, presence-form derivation, database claim semantics | Orchestrator | `plan.md` § Claims |
