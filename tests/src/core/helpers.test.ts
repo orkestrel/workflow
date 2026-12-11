@@ -13,13 +13,12 @@ import {
 	describeWorkflowFaults,
 	findFailure,
 	findSubjectAnswer,
-	insertEntry,
 	isWorkflowError,
 	isWorkflowSnapshot,
 	matchesContext,
 	matchesKeys,
 	moveEntry,
-	phaseContract,
+	phaseDefinitionContract,
 	phaseDefinitionToSnapshot,
 	ruleToAdmission,
 	ruleToDerivation,
@@ -29,7 +28,7 @@ import {
 	scanSnapshotContext,
 	taskDefinitionToSnapshot,
 	taskUpdateContract,
-	workflowContract,
+	workflowDefinitionContract,
 } from '@src/core'
 import { generateAttempts, wrapQueueError } from '@src/core'
 import {
@@ -45,17 +44,11 @@ import {
 import { FAULT_TEXT_LIMIT } from '@orkestrel/contract'
 import { QueueError } from '@orkestrel/queue'
 import { createAtom, createCompound, createRule } from '@orkestrel/reason'
+import { createRecorder } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
+import { DEFINITION_FIXTURE } from '../../setup.js'
 
-const DEFINITION_TASK = {
-	id: 'compile',
-	name: 'Compile',
-	behavior: 'tsc',
-	retries: 2,
-	timeout: 5000,
-}
-const DEFINITION_PHASE = { id: 'build', name: 'Build', tasks: [DEFINITION_TASK], concurrency: 2 }
-const DEFINITION = { id: 'release', name: 'Release', phases: [DEFINITION_PHASE] }
+const { task: DEFINITION_TASK, phase: DEFINITION_PHASE, workflow: DEFINITION } = DEFINITION_FIXTURE
 
 describe('computeSubjectKey', () => {
 	it('serializes the entries in sorted key order', () => {
@@ -537,15 +530,15 @@ describe('ruleToSettlement', () => {
 
 describe('describeWorkflowFaults', () => {
 	it('names an unreadable value when no fault and no repeated id is listed', () => {
-		expect(describeWorkflowFaults('Workflow definition', workflowContract.schema, [], [])).toBe(
-			'Workflow definition refused: it could not be read; send plain JSON data',
-		)
+		expect(
+			describeWorkflowFaults('Workflow definition', workflowDefinitionContract.schema, [], []),
+		).toBe('Workflow definition refused: it could not be read; send plain JSON data')
 	})
 
 	it('lists the repeated ids before the faults under one heading', () => {
 		const text = describeWorkflowFaults(
 			'Workflow definition',
-			workflowContract.schema,
+			workflowDefinitionContract.schema,
 			[{ reason: 'extra', path: ['bails'] }],
 			[['phases', '1', 'id']],
 		)
@@ -557,15 +550,19 @@ describe('describeWorkflowFaults', () => {
 		expect(lines.slice(2).join('\n')).toContain('bails')
 	})
 
-	it('stays within the `FAULT_TEXT_LIMIT` constant for many faults and repeated ids', () => {
-		const faults = Array.from({ length: 300 }, (_, index) => ({
+	it('stays within the `FAULT_TEXT_LIMIT` constant for more faults and repeated ids than the cap holds', () => {
+		const faults = Array.from({ length: FAULT_TEXT_LIMIT }, (_, index) => ({
 			reason: 'extra' as const,
 			path: [`unexpected${index}`],
 		}))
-		const duplicates = Array.from({ length: 300 }, (_, index) => ['phases', String(index), 'id'])
+		const duplicates = Array.from({ length: FAULT_TEXT_LIMIT }, (_, index) => [
+			'phases',
+			String(index),
+			'id',
+		])
 		const text = describeWorkflowFaults(
 			'Workflow definition',
-			workflowContract.schema,
+			workflowDefinitionContract.schema,
 			faults,
 			duplicates,
 		)
@@ -575,9 +572,24 @@ describe('describeWorkflowFaults', () => {
 })
 
 describe('admitDefinition', () => {
+	const stable = createRecorder()
+	admitDefinition(
+		workflowDefinitionContract,
+		Object.defineProperty({ id: 'release', name: 'Release' }, 'phases', {
+			enumerable: true,
+			get: () => {
+				stable.handler()
+				return [DEFINITION_PHASE]
+			},
+		}),
+		'SCHEDULE',
+		'Workflow definition',
+	)
+	const limits = Array.from({ length: stable.calls.length + 1 }, (_, index) => index + 1)
+
 	it('returns an owned copy of an admitted definition', () => {
 		const admitted = admitDefinition(
-			workflowContract,
+			workflowDefinitionContract,
 			DEFINITION,
 			'SCHEDULE',
 			'Workflow definition',
@@ -587,9 +599,25 @@ describe('admitDefinition', () => {
 		expect(admitted.success && admitted.value.phases !== DEFINITION.phases).toBe(true)
 	})
 
+	it('refuses a value a lossless repair would fix, with the fault at its path', () => {
+		const refused = admitDefinition(
+			workflowDefinitionContract,
+			{
+				...DEFINITION,
+				phases: [{ ...DEFINITION_PHASE, tasks: [{ ...DEFINITION_TASK, timeout: '5000' }] }],
+			},
+			'SCHEDULE',
+			'Workflow definition',
+		)
+		expect(refused.success).toBe(false)
+		expect(!refused.success && refused.error.context?.faults).toMatchObject([
+			{ path: ['phases', '0', 'tasks', '0', 'timeout'] },
+		])
+	})
+
 	it('refuses with every contract fault and every repeated id listed in the context', () => {
 		const refused = admitDefinition(
-			workflowContract,
+			workflowDefinitionContract,
 			{ ...DEFINITION, bails: true, phases: [DEFINITION_PHASE, DEFINITION_PHASE] },
 			'SCHEDULE',
 			'Workflow definition',
@@ -606,7 +634,7 @@ describe('admitDefinition', () => {
 
 	it('refuses a definition whose only fault is a repeated task id', () => {
 		const refused = admitDefinition(
-			phaseContract,
+			phaseDefinitionContract,
 			{ ...DEFINITION_PHASE, tasks: [DEFINITION_TASK, DEFINITION_TASK] },
 			'MUTATION',
 			'Phase definition',
@@ -619,7 +647,12 @@ describe('admitDefinition', () => {
 	})
 
 	it('refuses a value that is no record with a `type` fault', () => {
-		const refused = admitDefinition(workflowContract, 'release', 'SCHEDULE', 'Workflow definition')
+		const refused = admitDefinition(
+			workflowDefinitionContract,
+			'release',
+			'SCHEDULE',
+			'Workflow definition',
+		)
 		expect(!refused.success && refused.error.context?.faults).toMatchObject([
 			{ reason: 'type', path: [] },
 		])
@@ -632,23 +665,34 @@ describe('admitDefinition', () => {
 				throw new Error('unreadable')
 			},
 		})
-		const refused = admitDefinition(workflowContract, throwing, 'SCHEDULE', 'Workflow definition')
+		const refused = admitDefinition(
+			workflowDefinitionContract,
+			throwing,
+			'SCHEDULE',
+			'Workflow definition',
+		)
 		expect(!refused.success && refused.error.cause).toMatchObject({ code: 'structure' })
 	})
 
-	it.for([1, 2, 3, 4, 5])(
+	it('reads a stable `phases` getter at least one time', () => {
+		expect(stable.calls.length).toBeGreaterThan(0)
+	})
+
+	it.for(limits)(
 		'admits no repeated phase id when the phases repeat for the first %i reads only',
 		(limit) => {
-			const reads = { count: 0 }
+			const reads = createRecorder()
 			const changing = Object.defineProperty({ id: 'release', name: 'Release' }, 'phases', {
 				enumerable: true,
 				get: () => {
-					reads.count += 1
-					return reads.count <= limit ? [DEFINITION_PHASE, DEFINITION_PHASE] : [DEFINITION_PHASE]
+					reads.handler()
+					return reads.calls.length <= limit
+						? [DEFINITION_PHASE, DEFINITION_PHASE]
+						: [DEFINITION_PHASE]
 				},
 			})
 			const admitted = admitDefinition(
-				workflowContract,
+				workflowDefinitionContract,
 				changing,
 				'SCHEDULE',
 				'Workflow definition',
@@ -670,7 +714,7 @@ describe('admitPatch', () => {
 	it.for<[string, unknown, string]>([
 		['an empty patch', {}, 'changes nothing; set at least one of name, description'],
 		['an undeclared key', { id: 'link' }, 'id'],
-		['a numeric string, with no repair', { name: 3 }, 'name'],
+		['a number where a string belongs, with no repair', { name: 3 }, 'name'],
 	])('refuses %s as a `MUTATION` failure naming the entry', ([, patch, text]) => {
 		const refused = admitPatch(taskUpdateContract, patch, 'compile')
 		expect(!refused.success && refused.error.code).toBe('MUTATION')
@@ -705,6 +749,19 @@ describe('scanDuplicateIds', () => {
 		],
 		['a value that is no record', 'release', []],
 		['entries without an id', { phases: [{ tasks: [] }, { tasks: [] }] }, []],
+		[
+			'one value repeating a phase id and a task id, phases first',
+			{
+				phases: [
+					{ ...DEFINITION_PHASE, tasks: [DEFINITION_TASK, DEFINITION_TASK] },
+					DEFINITION_PHASE,
+				],
+			},
+			[
+				['phases', '1', 'id'],
+				['phases', '0', 'tasks', '1', 'id'],
+			],
+		],
 	])('returns the path of each repeated id for %s', ([, value, paths]) => {
 		expect(scanDuplicateIds(value)).toStrictEqual(paths)
 	})
@@ -721,60 +778,70 @@ describe('scanDuplicateIds', () => {
 })
 
 describe('buildWorkflowContext', () => {
-	it('copies the identity fields of a node and omits an absent description', () => {
-		const context = buildWorkflowContext({ id: 'release', name: 'Release' })
+	it('copies the identity fields of a node, drops every other field, and omits an absent description', () => {
+		const context = buildWorkflowContext(DEFINITION)
 		expect(context).toStrictEqual({ id: 'release', name: 'Release' })
 		expect(Object.isFrozen(context)).toBe(true)
 		expect(
-			buildWorkflowContext({ id: 'release', name: 'Release', description: 'Ships' }),
+			buildWorkflowContext({ ...DEFINITION_PHASE, description: 'Builds the sources' }),
 		).toStrictEqual({
-			id: 'release',
-			name: 'Release',
-			description: 'Ships',
+			id: 'build',
+			name: 'Build',
+			description: 'Builds the sources',
 		})
 	})
 })
 
 describe('buildPhaseContext', () => {
-	it('carries the workflow lineage', () => {
-		expect(
-			buildPhaseContext({ id: 'release', name: 'Release' }, { id: 'build', name: 'Build' }),
-		).toStrictEqual({
+	it('builds a frozen context carrying a frozen workflow lineage', () => {
+		const context = buildPhaseContext(DEFINITION, DEFINITION_PHASE)
+		expect(context).toStrictEqual({
 			id: 'build',
 			name: 'Build',
 			workflow: { id: 'release', name: 'Release' },
 		})
+		expect([Object.isFrozen(context), Object.isFrozen(context.workflow)]).toStrictEqual([
+			true,
+			true,
+		])
 	})
 })
 
 describe('buildTaskContext', () => {
-	it('carries the phase and the workflow lineage', () => {
-		const phase = buildPhaseContext(
-			{ id: 'release', name: 'Release' },
-			{ id: 'build', name: 'Build' },
-		)
-		expect(buildTaskContext(phase, { id: 'compile', name: 'Compile' })).toStrictEqual({
+	it('builds a frozen context carrying the frozen phase and workflow lineage', () => {
+		const phase = buildPhaseContext(DEFINITION, DEFINITION_PHASE)
+		const context = buildTaskContext(phase, DEFINITION_TASK)
+		expect(context).toStrictEqual({
 			id: 'compile',
 			name: 'Compile',
 			phase: { id: 'build', name: 'Build', workflow: { id: 'release', name: 'Release' } },
 		})
+		expect([
+			Object.isFrozen(context),
+			Object.isFrozen(context.phase),
+			Object.isFrozen(context.phase.workflow),
+		]).toStrictEqual([true, true, true])
 	})
 })
 
 describe('matchesContext', () => {
-	it('compares the id, the name, and the description', () => {
+	it('compares the id, the name, and the description, an absent description matching only another absent one', () => {
 		const context = { id: 'build', name: 'Build' }
+		const described = { ...context, description: 'Builds' }
 		expect([
 			matchesContext(context, { id: 'build', name: 'Build' }),
-			matchesContext(context, { id: 'build', name: 'Build', description: 'Builds' }),
+			matchesContext(context, described),
+			matchesContext(described, context),
+			matchesContext(described, { ...context, description: 'Builds' }),
+			matchesContext(described, { ...context, description: 'Builds all' }),
 			matchesContext(context, { id: 'build', name: 'Build all' }),
 			matchesContext(context, { id: 'test', name: 'Build' }),
-		]).toStrictEqual([true, false, false, false])
+		]).toStrictEqual([true, false, false, true, false, false, false])
 	})
 })
 
 describe('matchesKeys', () => {
-	it('accepts a record whose own keys all appear in the list', () => {
+	it('accepts a record whose own keys all appear in the list, an empty record included, and rejects a record holding an undeclared key', () => {
 		expect([
 			matchesKeys({ id: 'build' }, ['id', 'name']),
 			matchesKeys({}, ['id']),
@@ -820,7 +887,33 @@ describe('definitionToSnapshot', () => {
 		expect(isWorkflowSnapshot(snapshot)).toBe(true)
 	})
 
-	it('applies the effective `bail` to each phase that declares none', () => {
+	it('carries the workflow and phase descriptions and mints a fresh metadata record per task', () => {
+		const snapshot = definitionToSnapshot(
+			{
+				...DEFINITION,
+				description: 'Ships the build',
+				phases: [
+					{
+						...DEFINITION_PHASE,
+						description: 'Builds the sources',
+						tasks: [DEFINITION_TASK, { ...DEFINITION_TASK, id: 'bundle' }],
+					},
+				],
+			},
+			7,
+		)
+		const phase = snapshot.phases[0]
+		const metadata = phase?.tasks.map((task) => task.metadata) ?? []
+		expect([snapshot.description, phase?.description]).toStrictEqual([
+			'Ships the build',
+			'Builds the sources',
+		])
+		expect(metadata).toStrictEqual([{}, {}])
+		expect(metadata[0]).not.toBe(metadata[1])
+		expect(metadata[0]).not.toBe(definitionToSnapshot(DEFINITION, 7).phases[0]?.tasks[0]?.metadata)
+	})
+
+	it('applies the effective `bail` policy to each phase that declares none', () => {
 		const definition = {
 			...DEFINITION,
 			bail: false,
@@ -837,10 +930,16 @@ describe('definitionToSnapshot', () => {
 })
 
 describe('phaseDefinitionToSnapshot', () => {
-	it('inherits the workflow `bail` and omits an absent `concurrency`', () => {
-		expect(phaseDefinitionToSnapshot({ id: 'test', name: 'Test', tasks: [] }, true)).toStrictEqual({
+	it('inherits the workflow `bail` policy, carries the description, and omits an absent `concurrency` field', () => {
+		expect(
+			phaseDefinitionToSnapshot(
+				{ id: 'test', name: 'Test', description: 'Runs the suites', tasks: [] },
+				true,
+			),
+		).toStrictEqual({
 			id: 'test',
 			name: 'Test',
+			description: 'Runs the suites',
 			status: 'pending',
 			bail: true,
 			tasks: [],
@@ -903,24 +1002,23 @@ describe('buildWorkflowOptionError', () => {
 	})
 })
 
-describe('insertEntry', () => {
-	it('returns a copy with the entry inserted and leaves the input unchanged', () => {
-		const entries = ['build', 'test']
-		expect(insertEntry(entries, 1, 'lint')).toStrictEqual(['build', 'lint', 'test'])
-		expect(insertEntry(entries, 2, 'ship')).toStrictEqual(['build', 'test', 'ship'])
-		expect(entries).toStrictEqual(['build', 'test'])
-	})
-})
-
 describe('moveEntry', () => {
 	it('returns a copy with the entry moved and leaves the input unchanged', () => {
 		const entries = ['build', 'test', 'ship']
 		expect(moveEntry(entries, 0, 2)).toStrictEqual(['test', 'ship', 'build'])
 		expect(moveEntry(entries, 2, 0)).toStrictEqual(['ship', 'build', 'test'])
-		expect(moveEntry(entries, 3, 0)).toStrictEqual(['build', 'test', 'ship'])
-		expect(moveEntry(entries, 1.5, 0)).toStrictEqual(['build', 'test', 'ship'])
-		expect(moveEntry(entries, -1, 0)).toStrictEqual(['build', 'test', 'ship'])
 		expect(entries).toStrictEqual(['build', 'test', 'ship'])
+	})
+
+	it.for<[string, number]>([
+		['past the end', 3],
+		['fractional', 1.5],
+		['negative', -1],
+	])('returns an unchanged copy that is not the input for a source position %s', ([, from]) => {
+		const entries = ['build', 'test', 'ship']
+		const moved = moveEntry(entries, from, 0)
+		expect(moved).toStrictEqual(['build', 'test', 'ship'])
+		expect(moved).not.toBe(entries)
 	})
 })
 
@@ -940,6 +1038,30 @@ describe('scanSnapshotContext', () => {
 		})
 		expect(scanSnapshotContext(snapshot)).toBeUndefined()
 		expect(scanSnapshotContext('release')).toBeUndefined()
+	})
+
+	it('names only the first of two malformed phases', () => {
+		const snapshot = definitionToSnapshot(DEFINITION, 7)
+		const phase = snapshot.phases[0]
+		expect(
+			scanSnapshotContext({
+				...snapshot,
+				phases: [
+					{ ...phase, bail: 'no' },
+					{ ...phase, id: 'test', bail: 'no' },
+				],
+			}),
+		).toStrictEqual({ phase: 'build' })
+	})
+
+	it('returns `undefined` rather than throwing for a throwing accessor', () => {
+		const throwing = Object.defineProperty({}, 'phases', {
+			enumerable: true,
+			get: () => {
+				throw new Error('unreadable')
+			},
+		})
+		expect(scanSnapshotContext(throwing)).toBeUndefined()
 	})
 })
 

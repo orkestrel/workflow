@@ -2,7 +2,7 @@ import * as entry from '@src/core'
 import { describe, expect, it } from 'vitest'
 
 describe('src core entry', () => {
-	it('exports the constants, helpers, errors, factory, and class of the core entry', () => {
+	it('exports exactly the runtime names of the core entry', () => {
 		expect(Object.keys(entry).toSorted()).toStrictEqual(
 			[
 				'ADMISSION_SUBJECTS',
@@ -21,7 +21,6 @@ describe('src core entry', () => {
 				'definitionToSnapshot',
 				'describeWorkflowFaults',
 				'findFailure',
-				'insertEntry',
 				'isLifecycleStatus',
 				'isPhaseContext',
 				'isPhaseSnapshot',
@@ -38,20 +37,21 @@ describe('src core entry', () => {
 				'matchesContext',
 				'matchesKeys',
 				'moveEntry',
-				'phaseContract',
+				'phaseDefinitionContract',
+				'phaseDefinitionShape',
 				'phaseDefinitionToSnapshot',
-				'phaseShape',
 				'phaseUpdateContract',
 				'phaseUpdateShape',
 				'scanDuplicateIds',
 				'scanSnapshotContext',
+				'stampTaskActivity',
 				'taskDefinitionContract',
 				'taskDefinitionShape',
 				'taskDefinitionToSnapshot',
 				'taskUpdateContract',
 				'taskUpdateShape',
-				'workflowContract',
-				'workflowShape',
+				'workflowDefinitionContract',
+				'workflowDefinitionShape',
 				'LIFECYCLE_EVENTS',
 				'LIFECYCLE_STATUSES',
 				'Lifecycle',

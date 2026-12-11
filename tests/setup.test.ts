@@ -1,4 +1,4 @@
-import { createSubstitutedReason } from './setup.js'
+import { buildCollectionEntry, createSubstitutedReason, DEFINITION_FIXTURE } from './setup.js'
 import {
 	createAtom,
 	createLogicalDefinition,
@@ -6,6 +6,12 @@ import {
 	createReason,
 	createRule,
 } from '@orkestrel/reason'
+import {
+	phaseDefinitionContract,
+	taskDefinitionContract,
+	workflowDefinitionContract,
+} from '@src/core'
+import { createRecorder } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 
 describe('createSubstitutedReason', () => {
@@ -73,5 +79,51 @@ describe('createSubstitutedReason', () => {
 			['substituted', 'logical'],
 		])
 		reason.destroy()
+	})
+})
+
+describe('DEFINITION_FIXTURE', () => {
+	it('holds a frozen definition at each level that its contract admits, each level nesting the one before', () => {
+		const { task, phase, workflow } = DEFINITION_FIXTURE
+		expect([
+			taskDefinitionContract.audit(task),
+			phaseDefinitionContract.audit(phase),
+			workflowDefinitionContract.audit(workflow),
+		]).toStrictEqual([[], [], []])
+		expect(phase.tasks).toStrictEqual([task])
+		expect(phase.tasks[0]).toBe(task)
+		expect(workflow.phases[0]).toBe(phase)
+		expect(
+			[DEFINITION_FIXTURE, task, phase, phase.tasks, workflow, workflow.phases].every((value) =>
+				Object.isFrozen(value),
+			),
+		).toBe(true)
+	})
+
+	it('declares a `bail` field at no level', () => {
+		const { task, phase, workflow } = DEFINITION_FIXTURE
+		expect([task, phase, workflow].map((definition) => 'bail' in definition)).toStrictEqual([
+			false,
+			false,
+			false,
+		])
+	})
+})
+
+describe('buildCollectionEntry', () => {
+	it('builds a pending entry by default and hands each patch to the handler', () => {
+		const patches = createRecorder<readonly [{ readonly name?: string }]>()
+		const entry = buildCollectionEntry('build', undefined, patches.handler)
+		const patch = { name: 'Build again' }
+		entry.patch(patch)
+		expect([entry.id, entry.status]).toStrictEqual(['build', 'pending'])
+		expect(patches.calls).toStrictEqual([[patch]])
+		expect(patches.calls[0]?.[0]).toBe(patch)
+	})
+
+	it('carries the given status and drops a patch when no handler is given', () => {
+		const entry = buildCollectionEntry('test', 'running')
+		expect([entry.id, entry.status]).toStrictEqual(['test', 'running'])
+		expect(entry.patch({ name: 'Test again' })).toBeUndefined()
 	})
 })

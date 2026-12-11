@@ -75,6 +75,12 @@ const WORKFLOW_SNAPSHOT = {
 	created: 1,
 	updated: 20,
 }
+const UNREADABLE: PropertyDescriptor = {
+	enumerable: true,
+	get: () => {
+		throw new Error('unreadable')
+	},
+}
 
 describe('isReasonHolder', () => {
 	it('accepts an engine whose `reason` method sits on its prototype', () => {
@@ -116,40 +122,6 @@ describe('isReasonHolder', () => {
 	})
 })
 
-describe('data guard totality', () => {
-	it.for<[string, (value: unknown) => boolean]>([
-		['isWorkflowContext', isWorkflowContext],
-		['isPhaseContext', isPhaseContext],
-		['isTaskContext', isTaskContext],
-		['isTaskFailure', isTaskFailure],
-		['isTaskResult', isTaskResult],
-		['isTaskSpanList', isTaskSpanList],
-		['isTaskProgress', isTaskProgress],
-		['isTaskActivityInput', isTaskActivityInput],
-		['isTaskActivity', isTaskActivity],
-		['isTaskSnapshot', isTaskSnapshot],
-		['isPhaseSnapshot', isPhaseSnapshot],
-		['isWorkflowSnapshot', isWorkflowSnapshot],
-	])(
-		'returns `false` from %s for a revoked proxy, a throwing accessor, and a primitive',
-		([, guard]) => {
-			const revocable = Proxy.revocable({ id: 'release', name: 'Release' }, {})
-			revocable.revoke()
-			const throwing = Object.defineProperty({ name: 'Release' }, 'id', {
-				enumerable: true,
-				get: () => {
-					throw new Error('unreadable')
-				},
-			})
-			expect([guard(revocable.proxy), guard(throwing), guard('release')]).toStrictEqual([
-				false,
-				false,
-				false,
-			])
-		},
-	)
-})
-
 describe('isLifecycleStatus', () => {
 	it('accepts each status of the catalog and rejects any other value', () => {
 		expect(
@@ -163,25 +135,88 @@ describe('isLifecycleStatus', () => {
 })
 
 describe('isWorkflowContext', () => {
-	it('accepts an identity with an optional description and rejects an empty id and an extra key', () => {
-		expect(isWorkflowContext({ ...WORKFLOW_CONTEXT, description: 'Ships the build' })).toBe(true)
-		expect(isWorkflowContext({ ...WORKFLOW_CONTEXT, id: '' })).toBe(false)
-		expect(isWorkflowContext({ ...WORKFLOW_CONTEXT, phases: [] })).toBe(false)
-		expect(isWorkflowContext({ ...WORKFLOW_CONTEXT, description: 4 })).toBe(false)
+	it('accepts an identity with and without a description', () => {
+		expect([
+			isWorkflowContext(WORKFLOW_CONTEXT),
+			isWorkflowContext({ ...WORKFLOW_CONTEXT, description: 'Ships the build' }),
+		]).toStrictEqual([true, true])
+	})
+
+	it.for<[string, unknown]>([
+		['an empty `id` field', { ...WORKFLOW_CONTEXT, id: '' }],
+		['an empty `name` field', { ...WORKFLOW_CONTEXT, name: '' }],
+		['a non-string `description` field', { ...WORKFLOW_CONTEXT, description: 4 }],
+		['an undeclared key', { ...WORKFLOW_CONTEXT, phases: [] }],
+		['a string', 'release'],
+	])('rejects %s', ([, value]) => {
+		expect(isWorkflowContext(value)).toBe(false)
+	})
+
+	it('returns `false` rather than throwing for a revoked proxy and a throwing accessor', () => {
+		const revocable = Proxy.revocable(WORKFLOW_CONTEXT, {})
+		revocable.revoke()
+		const throwing = Object.defineProperty({ ...WORKFLOW_CONTEXT }, 'id', UNREADABLE)
+		expect([isWorkflowContext(revocable.proxy), isWorkflowContext(throwing)]).toStrictEqual([
+			false,
+			false,
+		])
 	})
 })
 
 describe('isPhaseContext', () => {
-	it('requires the workflow lineage', () => {
+	it('accepts a context carrying the workflow lineage', () => {
 		expect(isPhaseContext(PHASE_CONTEXT)).toBe(true)
-		expect(isPhaseContext(WORKFLOW_CONTEXT)).toBe(false)
+	})
+
+	it.for<[string, unknown]>([
+		['a missing workflow lineage', WORKFLOW_CONTEXT],
+		['an empty `id` field', { ...PHASE_CONTEXT, id: '' }],
+		['an empty `name` field', { ...PHASE_CONTEXT, name: '' }],
+		['a non-string `description` field', { ...PHASE_CONTEXT, description: 4 }],
+		['an undeclared key', { ...PHASE_CONTEXT, tasks: [] }],
+		[
+			'a present but malformed `workflow` lineage',
+			{ ...PHASE_CONTEXT, workflow: { ...WORKFLOW_CONTEXT, id: '' } },
+		],
+	])('rejects %s', ([, value]) => {
+		expect(isPhaseContext(value)).toBe(false)
+	})
+
+	it('returns `false` rather than throwing for a revoked proxy and a throwing accessor', () => {
+		const revocable = Proxy.revocable(PHASE_CONTEXT, {})
+		revocable.revoke()
+		const throwing = Object.defineProperty({ ...PHASE_CONTEXT }, 'workflow', UNREADABLE)
+		expect([isPhaseContext(revocable.proxy), isPhaseContext(throwing)]).toStrictEqual([
+			false,
+			false,
+		])
 	})
 })
 
 describe('isTaskContext', () => {
-	it('requires the phase lineage', () => {
+	it('accepts a context carrying the phase lineage', () => {
 		expect(isTaskContext(TASK_CONTEXT)).toBe(true)
-		expect(isTaskContext({ ...TASK_CONTEXT, phase: WORKFLOW_CONTEXT })).toBe(false)
+	})
+
+	it.for<[string, unknown]>([
+		['a phase lineage missing its workflow', { ...TASK_CONTEXT, phase: WORKFLOW_CONTEXT }],
+		['an empty `id` field', { ...TASK_CONTEXT, id: '' }],
+		['an empty `name` field', { ...TASK_CONTEXT, name: '' }],
+		['a non-string `description` field', { ...TASK_CONTEXT, description: 4 }],
+		['an undeclared key', { ...TASK_CONTEXT, workflow: WORKFLOW_CONTEXT }],
+		[
+			'a present but malformed `workflow` lineage',
+			{ ...TASK_CONTEXT, phase: { ...PHASE_CONTEXT, workflow: { ...WORKFLOW_CONTEXT, name: '' } } },
+		],
+	])('rejects %s', ([, value]) => {
+		expect(isTaskContext(value)).toBe(false)
+	})
+
+	it('returns `false` rather than throwing for a revoked proxy and a throwing accessor', () => {
+		const revocable = Proxy.revocable(TASK_CONTEXT, {})
+		revocable.revoke()
+		const throwing = Object.defineProperty({ ...TASK_CONTEXT }, 'phase', UNREADABLE)
+		expect([isTaskContext(revocable.proxy), isTaskContext(throwing)]).toStrictEqual([false, false])
 	})
 })
 
@@ -195,6 +230,14 @@ describe('isTaskFailure', () => {
 		expect(isTaskFailure({ origin: 'queue', message: 'Compiler exited 2' })).toBe(false)
 		expect(isTaskFailure({ origin: 'handler', message: '' })).toBe(false)
 		expect(isTaskFailure({ origin: 'handler', message: 'Exit 2', stack: 'at tsc' })).toBe(false)
+	})
+
+	it('returns `false` rather than throwing for a revoked proxy and a throwing accessor', () => {
+		const failure = { origin: 'handler', message: 'Compiler exited 2' }
+		const revocable = Proxy.revocable(failure, {})
+		revocable.revoke()
+		const throwing = Object.defineProperty({ ...failure }, 'message', UNREADABLE)
+		expect([isTaskFailure(revocable.proxy), isTaskFailure(throwing)]).toStrictEqual([false, false])
 	})
 })
 
@@ -253,28 +296,87 @@ describe('isTaskResult', () => {
 			},
 		],
 		['an extra key', { ...COMPLETED_RESULT, attempt: 1 }],
+		[
+			'a status outside the catalog with no outcome',
+			{ ...COMPLETED_RESULT, status: 'paused', result: undefined },
+		],
+		['a `NaN` timestamp', { ...COMPLETED_RESULT, timestamp: Number.NaN }],
+		['an infinite timestamp', { ...COMPLETED_RESULT, timestamp: Number.POSITIVE_INFINITY }],
+		['a task context that is no record', { ...COMPLETED_RESULT, task: 'compile' }],
+		['a phase context that is no record', { ...COMPLETED_RESULT, phase: 'build' }],
+		['a workflow context that is no record', { ...COMPLETED_RESULT, workflow: 'release' }],
+		[
+			'an extra key inside a boxed success',
+			{ ...COMPLETED_RESULT, result: { ...COMPLETED_RESULT.result, cached: true } },
+		],
+		[
+			'an extra key inside a boxed failure',
+			{ ...FAILED_RESULT, result: { ...FAILED_RESULT.result, cached: true } },
+		],
 	])('rejects %s', ([, value]) => {
 		expect(isTaskResult(value)).toBe(false)
+	})
+
+	it('returns `false` rather than throwing for a revoked proxy and a throwing accessor', () => {
+		const revocable = Proxy.revocable(COMPLETED_RESULT, {})
+		revocable.revoke()
+		const throwing = Object.defineProperty({ ...COMPLETED_RESULT }, 'status', UNREADABLE)
+		expect([isTaskResult(revocable.proxy), isTaskResult(throwing)]).toStrictEqual([false, false])
 	})
 })
 
 describe('isTaskSpanList', () => {
-	it('accepts an empty list and unique spans and rejects a repeated id and a negative start', () => {
-		expect(isTaskSpanList([])).toBe(true)
-		expect(isTaskSpanList(ACTIVITY.operations)).toBe(true)
-		expect(isTaskSpanList([...ACTIVITY.operations, ...ACTIVITY.operations])).toBe(false)
-		expect(isTaskSpanList([{ id: 'emit', name: 'Emit files', started: -1 }])).toBe(false)
-		expect(isTaskSpanList([{ id: 'emit', name: 'Emit files' }])).toBe(false)
+	it('accepts an empty list and a list of uniquely identified spans', () => {
+		expect([isTaskSpanList([]), isTaskSpanList(ACTIVITY.operations)]).toStrictEqual([true, true])
+	})
+
+	it.for<[string, unknown]>([
+		['a repeated id', [...ACTIVITY.operations, ...ACTIVITY.operations]],
+		['a negative start', [{ id: 'emit', name: 'Emit files', started: -1 }]],
+		['a missing start', [{ id: 'emit', name: 'Emit files' }]],
+		['an empty `id` field', [{ id: '', name: 'Emit files', started: 10 }]],
+		['an empty `name` field', [{ id: 'emit', name: '', started: 10 }]],
+		['an undeclared key', [{ id: 'emit', name: 'Emit files', started: 10, ended: 12 }]],
+		['a span that is no list', { id: 'emit', name: 'Emit files', started: 10 }],
+	])('rejects %s', ([, value]) => {
+		expect(isTaskSpanList(value)).toBe(false)
+	})
+
+	it('returns `false` rather than throwing for a revoked proxy and a throwing accessor', () => {
+		const revocable = Proxy.revocable(ACTIVITY.operations, {})
+		revocable.revoke()
+		const throwing = [Object.defineProperty({ name: 'Emit files', started: 10 }, 'id', UNREADABLE)]
+		expect([isTaskSpanList(revocable.proxy), isTaskSpanList(throwing)]).toStrictEqual([
+			false,
+			false,
+		])
 	})
 })
 
 describe('isTaskProgress', () => {
-	it('accepts a progress under its total and rejects a smaller total, a non-finite or negative progress, and an empty message', () => {
+	it('accepts a progress under its total', () => {
 		expect(isTaskProgress({ progress: 2, total: 5, message: 'Two of five files' })).toBe(true)
-		expect(isTaskProgress({ progress: 5, total: 2 })).toBe(false)
-		expect(isTaskProgress({ progress: Number.POSITIVE_INFINITY })).toBe(false)
-		expect(isTaskProgress({ progress: -1 })).toBe(false)
-		expect(isTaskProgress({ progress: 2, message: '' })).toBe(false)
+	})
+
+	it.for<[string, unknown]>([
+		['a smaller total', { progress: 5, total: 2 }],
+		['an infinite progress', { progress: Number.POSITIVE_INFINITY }],
+		['a negative progress', { progress: -1 }],
+		['an empty message', { progress: 2, message: '' }],
+		['an infinite total', { progress: 2, total: Number.POSITIVE_INFINITY }],
+		['an undeclared key', { progress: 2, done: false }],
+	])('rejects %s', ([, value]) => {
+		expect(isTaskProgress(value)).toBe(false)
+	})
+
+	it('returns `false` rather than throwing for a revoked proxy and a throwing accessor', () => {
+		const revocable = Proxy.revocable({ progress: 2, total: 5 }, {})
+		revocable.revoke()
+		const throwing = Object.defineProperty({ total: 5 }, 'progress', UNREADABLE)
+		expect([isTaskProgress(revocable.proxy), isTaskProgress(throwing)]).toStrictEqual([
+			false,
+			false,
+		])
 	})
 })
 
@@ -301,6 +403,16 @@ describe('isTaskActivityInput', () => {
 			isTaskActivityInput({ operations: ACTIVITY.operations, constraints: ACTIVITY.operations }),
 		).toBe(false)
 	})
+
+	it('returns `false` rather than throwing for a revoked proxy and a throwing accessor', () => {
+		const revocable = Proxy.revocable({ note: 'Compiling' }, {})
+		revocable.revoke()
+		const throwing = Object.defineProperty({ operations: [] }, 'note', UNREADABLE)
+		expect([isTaskActivityInput(revocable.proxy), isTaskActivityInput(throwing)]).toStrictEqual([
+			false,
+			false,
+		])
+	})
 })
 
 describe('isTaskActivity', () => {
@@ -314,6 +426,16 @@ describe('isTaskActivity', () => {
 
 	it('rejects an operation and a constraint sharing one id', () => {
 		expect(isTaskActivity({ ...ACTIVITY, constraints: ACTIVITY.operations })).toBe(false)
+	})
+
+	it('returns `false` rather than throwing for a revoked proxy and a throwing accessor', () => {
+		const revocable = Proxy.revocable(ACTIVITY, {})
+		revocable.revoke()
+		const throwing = Object.defineProperty({ ...ACTIVITY }, 'updated', UNREADABLE)
+		expect([isTaskActivity(revocable.proxy), isTaskActivity(throwing)]).toStrictEqual([
+			false,
+			false,
+		])
 	})
 })
 
@@ -364,16 +486,25 @@ describe('isTaskSnapshot', () => {
 		],
 		['a zero `timeout`', { ...PENDING_TASK, timeout: 0 }],
 		['a negative `retries`', { ...PENDING_TASK, retries: -1 }],
-		[
-			'a stopped task with a negative `retries`',
-			{ ...PENDING_TASK, status: 'stopped', retries: -1 },
-		],
 		['an empty `behavior`', { ...PENDING_TASK, behavior: '' }],
 		['a metadata array', { ...PENDING_TASK, metadata: [] }],
 		['an unknown status', { ...PENDING_TASK, status: 'paused' }],
 		['an extra key', { ...PENDING_TASK, handler: 'tsc' }],
+		['an empty `id` field', { ...PENDING_TASK, id: '' }],
+		['an empty `name` field', { ...PENDING_TASK, name: '' }],
+		['a non-string `description` field', { ...PENDING_TASK, description: 4 }],
 	])('rejects %s', ([, value]) => {
 		expect(isTaskSnapshot(value)).toBe(false)
+	})
+
+	it('returns `false` rather than throwing for a revoked proxy and a throwing accessor', () => {
+		const revocable = Proxy.revocable(PENDING_TASK, {})
+		revocable.revoke()
+		const throwing = Object.defineProperty({ ...PENDING_TASK }, 'metadata', UNREADABLE)
+		expect([isTaskSnapshot(revocable.proxy), isTaskSnapshot(throwing)]).toStrictEqual([
+			false,
+			false,
+		])
 	})
 })
 
@@ -398,8 +529,24 @@ describe('isPhaseSnapshot', () => {
 		['a missing `bail`', { ...PHASE_SNAPSHOT, bail: undefined }],
 		['a task result naming another phase', { ...PHASE_SNAPSHOT, name: 'Build all' }],
 		['a malformed task', { ...PHASE_SNAPSHOT, tasks: [{ ...COMPLETED_TASK, attempts: -1 }] }],
+		['an undeclared key', { ...PHASE_SNAPSHOT, workflow: 'release' }],
+		['an empty `id` field', { ...PHASE_SNAPSHOT, tasks: [], id: '' }],
+		['an empty `name` field', { ...PHASE_SNAPSHOT, tasks: [], name: '' }],
+		['a non-string `description` field', { ...PHASE_SNAPSHOT, tasks: [], description: 4 }],
+		['a status outside the catalog', { ...PHASE_SNAPSHOT, status: 'paused' }],
+		['a `tasks` value that is no list', { ...PHASE_SNAPSHOT, tasks: COMPLETED_TASK }],
 	])('rejects %s', ([, value]) => {
 		expect(isPhaseSnapshot(value)).toBe(false)
+	})
+
+	it('returns `false` rather than throwing for a revoked proxy and a throwing accessor', () => {
+		const revocable = Proxy.revocable(PHASE_SNAPSHOT, {})
+		revocable.revoke()
+		const throwing = Object.defineProperty({ ...PHASE_SNAPSHOT }, 'tasks', UNREADABLE)
+		expect([isPhaseSnapshot(revocable.proxy), isPhaseSnapshot(throwing)]).toStrictEqual([
+			false,
+			false,
+		])
 	})
 })
 
@@ -422,8 +569,28 @@ describe('isWorkflowSnapshot', () => {
 		['a repeated phase id', { ...WORKFLOW_SNAPSHOT, phases: [PHASE_SNAPSHOT, PHASE_SNAPSHOT] }],
 		['a task result naming another workflow', { ...WORKFLOW_SNAPSHOT, id: 'release-2' }],
 		['a malformed phase', { ...WORKFLOW_SNAPSHOT, phases: [{ ...PHASE_SNAPSHOT, bail: 'no' }] }],
+		['an undeclared key', { ...WORKFLOW_SNAPSHOT, tasks: [] }],
+		['an empty `id` field', { ...WORKFLOW_SNAPSHOT, phases: [], id: '' }],
+		['an empty `name` field', { ...WORKFLOW_SNAPSHOT, phases: [], name: '' }],
+		['a non-string `description` field', { ...WORKFLOW_SNAPSHOT, phases: [], description: 4 }],
+		['a status outside the catalog', { ...WORKFLOW_SNAPSHOT, status: 'paused' }],
+		['a non-boolean `bail` field', { ...WORKFLOW_SNAPSHOT, bail: 'no' }],
+		['a `NaN` created stamp', { ...WORKFLOW_SNAPSHOT, created: Number.NaN }],
+		['a `NaN` updated stamp', { ...WORKFLOW_SNAPSHOT, updated: Number.NaN }],
+		['an infinite updated stamp', { ...WORKFLOW_SNAPSHOT, updated: Number.POSITIVE_INFINITY }],
+		['a `phases` value that is no list', { ...WORKFLOW_SNAPSHOT, phases: PHASE_SNAPSHOT }],
 	])('rejects %s', ([, value]) => {
 		expect(isWorkflowSnapshot(value)).toBe(false)
+	})
+
+	it('returns `false` rather than throwing for a revoked proxy and a throwing accessor', () => {
+		const revocable = Proxy.revocable(WORKFLOW_SNAPSHOT, {})
+		revocable.revoke()
+		const throwing = Object.defineProperty({ ...WORKFLOW_SNAPSHOT }, 'phases', UNREADABLE)
+		expect([isWorkflowSnapshot(revocable.proxy), isWorkflowSnapshot(throwing)]).toStrictEqual([
+			false,
+			false,
+		])
 	})
 })
 

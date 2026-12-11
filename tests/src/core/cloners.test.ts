@@ -76,7 +76,13 @@ describe('cloneWorkflowSnapshot', () => {
 
 describe('cloneTaskActivity', () => {
 	it('returns a frozen copy of a stored frame that keeps its own `updated` stamp', () => {
-		const stored = { note: 'Compiling', progress: PROGRESS, operations: SPANS, constraints: [], updated: 12 }
+		const stored = {
+			note: 'Compiling',
+			progress: PROGRESS,
+			operations: SPANS,
+			constraints: [],
+			updated: 12,
+		}
 		const activity = cloneTaskActivity(stored)
 		expect(activity).toEqual(stored)
 		expect(activity).not.toBe(stored)
