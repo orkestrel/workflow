@@ -1,4 +1,5 @@
-import { createRecorder, waitForDelay } from '@orkestrel/test'
+import { createAbort } from '@orkestrel/abort'
+import { createRecorder, waitForAbort, waitForDelay } from '@orkestrel/test'
 import { HostOperation, isWorkflowError } from '@src/core'
 import { describe, expect, it } from 'vitest'
 import { recordSignalListeners } from '../../setup.js'
@@ -15,22 +16,26 @@ describe('HostOperation', () => {
 	})
 
 	it('resolves after an asynchronous completion without calling the abort closure', async () => {
+		const gate = createAbort()
 		const aborts = createRecorder<readonly []>()
 		const operation = new HostOperation((complete) => {
-			void waitForDelay(0).then(complete)
+			void waitForAbort(gate.signal).then(complete)
 			return aborts.handler
 		})
+		gate.abort()
 		await expect(operation.promise).resolves.toBeUndefined()
 		expect(aborts.count).toBe(0)
 	})
 
 	it('rejects with the exact failure value and calls the abort closure', async () => {
 		const reason = { code: 'HOST' }
+		const gate = createAbort()
 		const aborts = createRecorder<readonly []>()
 		const operation = new HostOperation((_complete, fail) => {
-			void waitForDelay(0).then(() => fail(reason))
+			void waitForAbort(gate.signal).then(() => fail(reason))
 			return aborts.handler
 		})
+		gate.abort()
 		await expect(operation.promise).rejects.toBe(reason)
 		expect(aborts.count).toBe(1)
 	})
@@ -56,6 +61,7 @@ describe('HostOperation', () => {
 		)
 		controller.abort('late abort')
 		await expect(operation.promise).resolves.toBeUndefined()
+		// delay-control: no event marks a skipped abort-closure call, and one host turn flushes a late one
 		await waitForDelay(0)
 		expect(aborts.count).toBe(1)
 	})

@@ -9,6 +9,7 @@ import {
 	waitForAbort,
 	waitForCondition,
 	waitForDelay,
+	waitForEvent,
 } from '@orkestrel/test'
 import { MAX_TIMEOUT_MS } from '@orkestrel/timeout'
 import {
@@ -21,7 +22,6 @@ import {
 import { describe, expect, it } from 'vitest'
 import { LIFECYCLE_FIXTURE, TestClock } from '../../setup.js'
 
-// A two-phase release whose `build` phase holds a failing and a slow task.
 const RELEASE: WorkflowDefinition = Object.freeze({
 	id: 'release',
 	name: 'Release',
@@ -38,32 +38,34 @@ const RELEASE: WorkflowDefinition = Object.freeze({
 	],
 })
 
-// A one-task tree, and a variant carrying a misspelt key the definition contract refuses.
 const SINGLE = Object.freeze({
 	id: 'single',
 	name: 'Single',
 	phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A' }] }],
 })
-const MISSPELT = Object.freeze({ ...SINGLE, phase: [] })
+const MISSPELLED = Object.freeze({ ...SINGLE, phase: [] })
 
-const SCHEDULE_REFUSALS: ReadonlyArray<readonly [string, WorkflowDefinition, number | undefined]> =
-	Object.freeze([
-		['a refused definition', MISSPELT, undefined],
-		['a tree with no task', { id: 'empty', name: 'Empty', phases: [] }, undefined],
-		['a zero run timeout', SINGLE, 0],
-		['a run timeout past the maximum', SINGLE, MAX_TIMEOUT_MS + 1],
-		['a fractional run timeout', SINGLE, 1.5],
-	])
+const SCHEDULE_REFUSALS: ReadonlyArray<
+	readonly [string, WorkflowDefinition, number | undefined, string | undefined]
+> = Object.freeze([
+	['a refused definition', MISSPELLED, undefined, undefined],
+	['a tree with no task', { id: 'empty', name: 'Empty', phases: [] }, undefined, 'runAdmission-5'],
+	['a zero run timeout', SINGLE, 0, 'runAdmission-6'],
+	['a run timeout past the maximum', SINGLE, MAX_TIMEOUT_MS + 1, 'runAdmission-6'],
+	['a fractional run timeout', SINGLE, 1.5, 'runAdmission-6'],
+])
 
 describe('WorkflowRunner', () => {
 	it('settles a graceful run with the status the lifecycle derives from its own tree', async () => {
+		const compiled = createAbort()
 		const runner = createWorkflowRunner({
 			functions: {
 				fail: () => {
+					compiled.abort()
 					throw new Error('compile broke')
 				},
 				slow: async () => {
-					await waitForDelay(5)
+					await waitForAbort(compiled.signal)
 					return 'linted'
 				},
 				pass: () => 'uploaded',
@@ -130,6 +132,68 @@ describe('WorkflowRunner', () => {
 		await runner.destroy()
 	})
 
+	it.for<[string, boolean, boolean, string, number | undefined, readonly string[], string]>([
+		[
+			'a bailing phase under a workflow that does not bail',
+			false,
+			true,
+			'hang',
+			undefined,
+			['failed', 'stopped', 'skipped'],
+			'failed',
+		],
+		[
+			'a phase that does not bail under a bailing workflow',
+			true,
+			false,
+			'pass',
+			1,
+			['failed', 'completed', 'completed'],
+			'completed',
+		],
+	])(
+		'applies the phase `bail` field over the workflow `bail` field for %s',
+		async ([, workflowBail, phaseBail, sibling, concurrency, statuses, status]) => {
+			const runner = createWorkflowRunner({
+				functions: {
+					fail: () => {
+						throw new Error('compile broke')
+					},
+					hang: async (controller) => {
+						await waitForAbort(controller.signal)
+						throw controller.signal.reason
+					},
+					pass: () => 'done',
+				},
+			})
+			const result = await runner.execute({
+				id: 'policy',
+				name: 'Policy',
+				bail: workflowBail,
+				phases: [
+					{
+						id: 'build',
+						name: 'Build',
+						bail: phaseBail,
+						...pickDefined({ concurrency }),
+						tasks: [
+							{ id: 'compile', name: 'Compile', behavior: 'fail' },
+							{ id: 'lint', name: 'Lint', behavior: sibling },
+						],
+					},
+					{ id: 'ship', name: 'Ship', tasks: [{ id: 'upload', name: 'Upload', behavior: 'pass' }] },
+				],
+			})
+			expect(
+				result.workflow.phases
+					.phases()
+					.flatMap((phase) => phase.tasks.tasks().map((task) => task.status)),
+			).toStrictEqual(statuses)
+			expect(result.status).toBe(status)
+			await runner.destroy()
+		},
+	)
+
 	it('reads attempts 1, 2, and 3 under one task id when a handler fails twice', async () => {
 		const attempts = createRecorder<readonly [string, number]>()
 		const runner = createWorkflowRunner({
@@ -164,7 +228,33 @@ describe('WorkflowRunner', () => {
 		await runner.destroy()
 	})
 
-	it('fails a task with the timeout origin after its final attempt expires', async () => {
+	it('fails an attempt whose handler returns a non-JSON value with the `handler` origin and retries it', async () => {
+		const runner = createWorkflowRunner({
+			functions: {
+				opaque: (controller) => Reflect.get(Object([undefined, Math.max]), controller.attempt - 1),
+			},
+		})
+		const result = await runner.execute({
+			id: 'opaque',
+			name: 'Opaque',
+			phases: [
+				{
+					id: 'one',
+					name: 'One',
+					tasks: [{ id: 'a', name: 'A', behavior: 'opaque', retries: 1 }],
+				},
+			],
+		})
+		const task = requireValue(result.workflow.phase('one')?.task('a'))
+		expect([task.status, task.attempts]).toStrictEqual(['failed', 2])
+		expect(result.results[0]?.result).toMatchObject({
+			success: false,
+			error: { origin: 'handler', message: expect.stringMatching(/not plain JSON data/u) },
+		})
+		await runner.destroy()
+	})
+
+	it('fails a task with the `timeout` origin after its final attempt expires', async () => {
 		const runner = createWorkflowRunner({
 			functions: {
 				hang: async (controller) => {
@@ -193,27 +283,56 @@ describe('WorkflowRunner', () => {
 		await runner.destroy()
 	})
 
-	it('leaks no lease after an abort, a bail, a handler error, a timeout, and destroy', async () => {
-		const created = createRecorder<readonly []>()
-		const destroyed = createRecorder<readonly []>()
-		const leases = createRecorder<readonly [string]>()
+	it('fails a bailing run with the `timeout` origin and skips the later phase when an attempt expires', async () => {
+		const runner = createWorkflowRunner({
+			functions: {
+				hang: async (controller) => {
+					await waitForAbort(controller.signal)
+					throw controller.signal.reason
+				},
+				pass: () => 'done',
+			},
+		})
+		const result = await runner.execute({
+			id: 'expired',
+			name: 'Expired',
+			bail: true,
+			phases: [
+				{
+					id: 'one',
+					name: 'One',
+					tasks: [{ id: 'a', name: 'A', behavior: 'hang', timeout: 5 }],
+				},
+				{ id: 'two', name: 'Two', tasks: [{ id: 'b', name: 'B', behavior: 'pass' }] },
+			],
+		})
+		expect(result.status).toBe('failed')
+		expect(result.results[0]?.result).toMatchObject({
+			success: false,
+			error: { origin: 'timeout' },
+		})
+		expect(requireValue(result.workflow.phase('two')?.task('b')).status).toBe('skipped')
+		await runner.destroy()
+	})
+
+	it('returns every lease it acquires after an abort, a bail, a handler error, and a timeout', async () => {
+		const acquires = createRecorder<readonly []>()
+		const releases = createRecorder<readonly []>()
+		const resources = createRecorder<readonly [string]>()
 		const runner = createWorkflowRunner<string>({
 			pool: {
-				create: () => {
-					created.handler()
-					return 'connection'
-				},
-				destroy: () => destroyed.handler(),
+				create: () => 'connection',
+				on: { acquire: acquires.handler, release: releases.handler },
 				max: 2,
 			},
 			functions: {
 				hang: async (controller) => {
-					leases.handler(controller.resource)
+					resources.handler(controller.resource)
 					await waitForAbort(controller.signal)
 					throw controller.signal.reason
 				},
 				fail: (controller) => {
-					leases.handler(controller.resource)
+					resources.handler(controller.resource)
 					throw new Error('broken')
 				},
 			},
@@ -227,9 +346,13 @@ describe('WorkflowRunner', () => {
 			},
 			{ signal: caller.signal },
 		)
-		await waitForCondition('the hanging attempt leased', () => leases.count === 1)
+		await waitForCondition('the hanging attempt leased', () => resources.count === 1)
 		caller.abort('caller stop')
 		expect((await aborted).status).toBe('stopped')
+		await waitForCondition(
+			'the aborted attempt returned its lease',
+			() => releases.count === acquires.count,
+		)
 		const bailed = await runner.execute({
 			id: 'bailed',
 			name: 'Bailed',
@@ -246,6 +369,20 @@ describe('WorkflowRunner', () => {
 			],
 		})
 		expect(bailed.status).toBe('failed')
+		await waitForCondition(
+			'the bailed attempts returned their leases',
+			() => releases.count === acquires.count,
+		)
+		const errored = await runner.execute({
+			id: 'errored',
+			name: 'Errored',
+			phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'fail' }] }],
+		})
+		expect(errored.results[0]?.result).toMatchObject({ error: { origin: 'handler' } })
+		await waitForCondition(
+			'the failed attempt returned its lease',
+			() => releases.count === acquires.count,
+		)
 		const expired = await runner.execute({
 			id: 'expired',
 			name: 'Expired',
@@ -254,20 +391,83 @@ describe('WorkflowRunner', () => {
 			],
 		})
 		expect(expired.results[0]?.result).toMatchObject({ error: { origin: 'timeout' } })
+		await waitForCondition(
+			'the expired attempt returned its lease',
+			() => releases.count === acquires.count,
+		)
+		expect(acquires.count).toBeGreaterThanOrEqual(4)
+		const leased = resources.count
 		const pending = runner.execute({
 			id: 'destroyed',
 			name: 'Destroyed',
 			phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'hang' }] }],
 		})
-		await waitForCondition('the last attempt leased', () => leases.count === 5)
+		await waitForCondition('the last attempt leased', () => resources.count === leased + 1)
 		await runner.destroy()
 		expect((await pending).status).toBe('stopped')
-		expect(leases.calls.every(([value]) => value === 'connection')).toBe(true)
-		expect(created.count).toBeGreaterThan(0)
-		expect(destroyed.count).toBe(created.count)
+		expect(resources.calls.every(([value]) => value === 'connection')).toBe(true)
 	})
 
-	it('refuses report and pulse from a handle whose attempt lost the task', async () => {
+	it('removes every listener it adds to the workflow, phase, and task emitters on each settle path', async () => {
+		const paths: ReadonlyArray<readonly [string, number | undefined]> = [
+			['pass', undefined],
+			['fail', undefined],
+			['halt', undefined],
+			['hang', 5],
+		]
+		const trees = paths.map(([behavior, timeout]) =>
+			createWorkflow(
+				{
+					id: behavior,
+					name: 'Balance',
+					phases: [
+						{
+							id: 'one',
+							name: 'One',
+							tasks: [{ id: 'a', name: 'A', behavior, ...pickDefined({ timeout }) }],
+						},
+					],
+				},
+				{ lifecycle: LIFECYCLE_FIXTURE, silence: 1_000 },
+			),
+		)
+		const runner = createWorkflowRunner({
+			functions: {
+				pass: () => 'done',
+				fail: () => {
+					throw new Error('broken')
+				},
+				halt: (controller) => {
+					requireValue(trees.find((tree) => tree.id === controller.task.phase.workflow.id)).stop()
+					return 'halted'
+				},
+				hang: async (controller) => {
+					await waitForAbort(controller.signal)
+					throw controller.signal.reason
+				},
+			},
+		})
+		// Timers stay outside this proof: the host's own wait timers move the active timer count.
+		const before = trees.map((tree) => [
+			tree.emitter.count(),
+			requireValue(tree.phase('one')).emitter.count(),
+			requireValue(tree.phase('one')?.task('a')).emitter.count(),
+		])
+		const results = await Promise.all(trees.map((tree) => runner.execute(tree)))
+		expect(
+			results.map((result) => requireValue(result.workflow.phase('one')?.task('a')).status),
+		).toStrictEqual(['completed', 'failed', 'stopped', 'failed'])
+		expect(
+			trees.map((tree) => [
+				tree.emitter.count(),
+				requireValue(tree.phase('one')).emitter.count(),
+				requireValue(tree.phase('one')?.task('a')).emitter.count(),
+			]),
+		).toStrictEqual(before)
+		await runner.destroy()
+	})
+
+	it('refuses `report` and `pulse` calls from a handle whose attempt lost the task', async () => {
 		const handles = createRecorder<readonly [TaskControllerInterface]>()
 		const gate = createAbort()
 		const runner = createWorkflowRunner({
@@ -310,13 +510,56 @@ describe('WorkflowRunner', () => {
 		await runner.destroy()
 	})
 
-	it('settles the run stopped and aborts the attempt on each bound', async () => {
-		const reasons = createRecorder<readonly [unknown]>()
+	it('refuses `report` and `pulse` calls after the attempt signal aborts while the retry waits on a paused queue', async () => {
+		const readings = createRecorder<readonly [unknown, boolean, number]>()
+		const workflow = createWorkflow(
+			{
+				id: 'expiry',
+				name: 'Expiry',
+				phases: [
+					{
+						id: 'one',
+						name: 'One',
+						tasks: [{ id: 'a', name: 'A', behavior: 'stubborn', timeout: 5, retries: 1 }],
+					},
+				],
+			},
+			{ lifecycle: LIFECYCLE_FIXTURE },
+		)
+		const task = requireValue(workflow.phase('one')?.task('a'))
+		const runner = createWorkflowRunner({
+			functions: {
+				stubborn: async (controller) => {
+					if (controller.attempt > 1) return controller.attempt
+					workflow.pause()
+					await waitForAbort(controller.signal)
+					readings.handler(controller.report({ note: 'late' }), controller.pulse(), task.attempts)
+					return controller.attempt
+				},
+			},
+		})
+		const run = runner.execute(workflow)
+		await waitForCondition('the expired attempt reported', () => readings.count === 1)
+		expect(readings.calls[0]).toMatchObject([
+			{ success: false, error: { code: 'TRANSITION' } },
+			false,
+			1,
+		])
+		workflow.resume()
+		const result = await run
+		expect(result.results[0]?.result).toStrictEqual({ success: true, value: 2 })
+		await runner.destroy()
+	})
+
+	it('settles the run stopped and aborts each started attempt on each bound', async () => {
+		const starts = createRecorder<readonly [string]>()
+		const reasons = createRecorder<readonly [string]>()
 		const runner = createWorkflowRunner({
 			functions: {
 				hang: async (controller) => {
+					starts.handler(controller.task.phase.workflow.id)
 					await waitForAbort(controller.signal)
-					reasons.handler(controller.signal.reason)
+					reasons.handler(controller.task.phase.workflow.id)
 					throw controller.signal.reason
 				},
 			},
@@ -328,19 +571,64 @@ describe('WorkflowRunner', () => {
 		}
 		const caller = createAbort()
 		const signalled = runner.execute(definition, { signal: caller.signal })
-		await waitForDelay(5)
+		await waitForCondition('the signalled attempt began', () => starts.count === 1)
 		caller.abort('caller reason')
 		const timed = runner.execute({ ...definition, id: 'timed' }, { timeout: 10 })
 		const budget = createTokenBudget({ max: 1 })
 		const charged = runner.execute({ ...definition, id: 'charged' }, { budget })
-		await waitForDelay(5)
+		await waitForCondition('the charged attempt began', () =>
+			starts.calls.some(([id]) => id === 'charged'),
+		)
 		budget.consume({ prompt: 0, completion: 1, total: 1 })
 		const results = await Promise.all([signalled, timed, charged])
 		expect(results.map((result) => result.status)).toStrictEqual(['stopped', 'stopped', 'stopped'])
 		expect(
 			results.map((result) => requireValue(result.workflow.phase('one')?.task('a')).status),
 		).toStrictEqual(['stopped', 'stopped', 'stopped'])
-		expect(reasons.count).toBe(3)
+		expect(reasons.calls.map(([id]) => id).toSorted()).toStrictEqual(
+			starts.calls.map(([id]) => id).toSorted(),
+		)
+		expect(starts.calls.map(([id]) => id)).toEqual(expect.arrayContaining(['bounded', 'charged']))
+		await runner.destroy()
+	})
+
+	it('settles a run stopped without calling a handler when a bound fired before admission', async () => {
+		const calls = createRecorder<readonly [string]>()
+		const runner = createWorkflowRunner({
+			functions: {
+				pass: (controller) => {
+					calls.handler(controller.task.phase.workflow.id)
+					return 'done'
+				},
+			},
+		})
+		const definition: WorkflowDefinition = {
+			id: 'bounded',
+			name: 'Bounded',
+			phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'pass' }] }],
+		}
+		const caller = createAbort()
+		caller.abort('caller stop')
+		const parent = createAbort()
+		parent.abort('parent stop')
+		const spent = createTokenBudget({ max: 1 })
+		spent.consume({ prompt: 0, completion: 1, total: 1 })
+		const results = await Promise.all([
+			runner.execute({ ...definition, id: 'signalled' }, { signal: caller.signal }),
+			runner.execute({ ...definition, id: 'spent' }, { budget: spent }),
+			runner.execute({ ...definition, id: 'empty' }, { budget: createTokenBudget({ max: 0 }) }),
+			runner.execute(
+				{ ...definition, id: 'parented' },
+				{ budget: createTokenBudget({ max: 10, signal: parent.signal }) },
+			),
+		])
+		expect(results.map((result) => result.status)).toStrictEqual([
+			'stopped',
+			'stopped',
+			'stopped',
+			'stopped',
+		])
+		expect(calls.count).toBe(0)
 		await runner.destroy()
 	})
 
@@ -363,19 +651,18 @@ describe('WorkflowRunner', () => {
 
 	it('runs phases in order and caps each phase at its concurrency', async () => {
 		const events = createRecorder<readonly [string]>()
-		const active = createRecorder<readonly [number]>()
+		const gate = createAbort()
 		const runner = createWorkflowRunner({
 			functions: {
 				work: async (controller) => {
 					events.handler(`start ${controller.task.id}`)
-					active.handler(events.calls.filter(([entry]) => entry.startsWith('start')).length)
-					await waitForDelay(5)
+					await waitForAbort(gate.signal)
 					events.handler(`end ${controller.task.id}`)
 					return null
 				},
 			},
 		})
-		await runner.execute({
+		const run = runner.execute({
 			id: 'ordered',
 			name: 'Ordered',
 			phases: [
@@ -392,6 +679,9 @@ describe('WorkflowRunner', () => {
 				{ id: 'two', name: 'Two', tasks: [{ id: 'd', name: 'D', behavior: 'work' }] },
 			],
 		})
+		await waitForCondition('two attempts began', () => events.count === 2)
+		gate.abort()
+		await run
 		const order = events.calls.map(([entry]) => entry)
 		expect(order.slice(0, 2)).toStrictEqual(['start a', 'start b'])
 		expect(order.indexOf('start c')).toBeGreaterThan(order.indexOf('end a'))
@@ -399,7 +689,7 @@ describe('WorkflowRunner', () => {
 		await runner.destroy()
 	})
 
-	it('parks dispatch on pause and resumes it on resume', async () => {
+	it('parks dispatch on a workflow pause and resumes it on the resume', async () => {
 		const starts = createRecorder<readonly [string]>()
 		const gate = createAbort()
 		const runner = createWorkflowRunner({
@@ -433,19 +723,143 @@ describe('WorkflowRunner', () => {
 			},
 			{ lifecycle: LIFECYCLE_FIXTURE },
 		)
+		const first = requireValue(workflow.phase('one')?.task('a'))
+		const settled = waitForEvent(
+			(listener) => first.emitter.once('complete', listener),
+			'the first task completed',
+		)
 		const run = runner.execute(workflow)
 		await waitForCondition('the first task started', () => starts.count === 1)
 		workflow.pause()
 		gate.abort()
-		await waitForCondition(
-			'the first task settled',
-			() => workflow.phase('one')?.task('a')?.status === 'completed',
-		)
+		await settled
+		// delay-control: absence window in which an ungated queue would start the second task.
 		await waitForDelay(20)
 		expect([starts.count, workflow.phase('one')?.task('b')?.status]).toStrictEqual([1, 'pending'])
 		workflow.resume()
 		expect((await run).status).toBe('completed')
 		expect(starts.calls).toStrictEqual([['a'], ['b']])
+		await runner.destroy()
+	})
+
+	it('parks dispatch on a phase pause and resumes it on the phase resume', async () => {
+		const starts = createRecorder<readonly [string]>()
+		const gate = createAbort()
+		const runner = createWorkflowRunner({
+			functions: {
+				hold: async (controller) => {
+					starts.handler(controller.task.id)
+					await waitForAbort(gate.signal)
+					return null
+				},
+				work: (controller) => {
+					starts.handler(controller.task.id)
+					return null
+				},
+			},
+		})
+		const workflow = createWorkflow(
+			{
+				id: 'gated',
+				name: 'Gated',
+				phases: [
+					{
+						id: 'one',
+						name: 'One',
+						concurrency: 1,
+						tasks: [
+							{ id: 'a', name: 'A', behavior: 'hold' },
+							{ id: 'b', name: 'B', behavior: 'work' },
+						],
+					},
+				],
+			},
+			{ lifecycle: LIFECYCLE_FIXTURE },
+		)
+		const phase = requireValue(workflow.phase('one'))
+		const first = requireValue(phase.task('a'))
+		const settled = waitForEvent(
+			(listener) => first.emitter.once('complete', listener),
+			'the first task completed',
+		)
+		const run = runner.execute(workflow)
+		await waitForCondition('the first task started', () => starts.count === 1)
+		phase.pause()
+		gate.abort()
+		await settled
+		// delay-control: absence window in which an ungated queue would start the second task.
+		await waitForDelay(20)
+		expect([starts.count, phase.task('b')?.status, workflow.paused]).toStrictEqual([
+			1,
+			'pending',
+			false,
+		])
+		phase.resume()
+		expect((await run).status).toBe('completed')
+		expect(starts.calls).toStrictEqual([['a'], ['b']])
+		await runner.destroy()
+	})
+
+	it('parks only the phase paused before its run while another run completes', async () => {
+		const runner = createWorkflowRunner({ functions: { work: () => 'done' } })
+		const [parked, free] = ['parked', 'free'].map((id) =>
+			createWorkflow(
+				{
+					id,
+					name: 'Gated',
+					phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'work' }] }],
+				},
+				{ lifecycle: LIFECYCLE_FIXTURE },
+			),
+		)
+		const phase = requireValue(parked?.phase('one'))
+		phase.pause()
+		const run = runner.execute(requireValue(parked))
+		expect((await runner.execute(requireValue(free))).status).toBe('completed')
+		// delay-control: absence window in which an ungated phase queue would launch the task.
+		await waitForDelay(20)
+		const task = requireValue(phase.task('a'))
+		expect([task.status, task.attempts]).toStrictEqual(['pending', 0])
+		phase.resume()
+		expect((await run).status).toBe('completed')
+		await runner.destroy()
+	})
+
+	it('runs a task a handler appends while the workflow is paused after the resume', async () => {
+		const workflow = createWorkflow(
+			{
+				id: 'grow',
+				name: 'Grow',
+				phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'spawn' }] }],
+			},
+			{ lifecycle: LIFECYCLE_FIXTURE },
+		)
+		const runner = createWorkflowRunner({
+			functions: {
+				spawn: () => {
+					workflow.pause()
+					requireValue(workflow.phase('one')).add({ id: 'late', name: 'Late', behavior: 'pass' })
+					return 'spawned'
+				},
+				pass: () => 'appended',
+			},
+		})
+		const first = requireValue(workflow.phase('one')?.task('a'))
+		const settled = waitForEvent(
+			(listener) => first.emitter.once('complete', listener),
+			'the spawning task completed',
+		)
+		const run = runner.execute(workflow)
+		await settled
+		// delay-control: absence window in which an ungated queue would launch the appended task.
+		await waitForDelay(20)
+		expect(workflow.phase('one')?.task('late')?.status).toBe('pending')
+		workflow.resume()
+		const result = await run
+		expect(result.results.map((entry) => [entry.task.id, entry.status])).toStrictEqual([
+			['a', 'completed'],
+			['late', 'completed'],
+		])
 		await runner.destroy()
 	})
 
@@ -476,8 +890,12 @@ describe('WorkflowRunner', () => {
 			},
 			{ lifecycle: LIFECYCLE_FIXTURE },
 		)
+		const started = waitForEvent(
+			(listener) => workflow.emitter.once('start', listener),
+			'the workflow started',
+		)
 		const run = runner.execute(workflow)
-		await waitForCondition('the first task runs', () => workflow.status === 'running')
+		await started
 		workflow.stop()
 		const result = await run
 		expect(result.status).toBe('stopped')
@@ -487,27 +905,25 @@ describe('WorkflowRunner', () => {
 		await runner.destroy()
 	})
 
-	it('skips one running task alone and completes its sibling', async () => {
+	it('stops a paused run whose phase queue holds a pending entry on workflow stop', async () => {
 		const runner = createWorkflowRunner({
 			functions: {
 				hang: async (controller) => {
 					await waitForAbort(controller.signal)
 					return 'never'
 				},
-				pass: async () => {
-					await waitForDelay(10)
-					return 'passed'
-				},
+				pass: () => 'done',
 			},
 		})
 		const workflow = createWorkflow(
 			{
-				id: 'skip',
-				name: 'Skip',
+				id: 'parked',
+				name: 'Parked',
 				phases: [
 					{
 						id: 'one',
 						name: 'One',
+						concurrency: 1,
 						tasks: [
 							{ id: 'a', name: 'A', behavior: 'hang' },
 							{ id: 'b', name: 'B', behavior: 'pass' },
@@ -517,20 +933,152 @@ describe('WorkflowRunner', () => {
 			},
 			{ lifecycle: LIFECYCLE_FIXTURE },
 		)
-		const run = runner.execute(workflow)
-		await waitForCondition(
-			'the task runs',
-			() => workflow.phase('one')?.task('a')?.status === 'running',
+		const first = requireValue(workflow.phase('one')?.task('a'))
+		const started = waitForEvent(
+			(listener) => first.emitter.once('start', listener),
+			'the first task started',
 		)
-		requireValue(workflow.phase('one')?.task('a')).skip()
+		const run = runner.execute(workflow)
+		await started
+		workflow.pause()
+		workflow.stop()
 		const result = await run
-		expect(result.status).toBe('completed')
+		expect(result.status).toBe('stopped')
 		expect(
 			workflow
 				.phase('one')
 				?.tasks.tasks()
 				.map((task) => task.status),
-		).toStrictEqual(['skipped', 'completed'])
+		).toStrictEqual(['stopped', 'stopped'])
+		await runner.destroy()
+	})
+
+	it('stops a running task and settles the run stopped when its workflow is destroyed mid-run', async () => {
+		const runner = createWorkflowRunner({
+			functions: {
+				hang: async (controller) => {
+					await waitForAbort(controller.signal)
+					return 'never'
+				},
+			},
+		})
+		const workflow = createWorkflow(
+			{
+				id: 'razed',
+				name: 'Razed',
+				phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'hang' }] }],
+			},
+			{ lifecycle: LIFECYCLE_FIXTURE },
+		)
+		const task = requireValue(workflow.phase('one')?.task('a'))
+		const started = waitForEvent(
+			(listener) => task.emitter.once('start', listener),
+			'the task started',
+		)
+		const run = runner.execute(workflow)
+		await started
+		workflow.destroy()
+		const result = await run
+		expect([result.status, task.status, task.attempts]).toStrictEqual(['stopped', 'stopped', 1])
+		await runner.destroy()
+	})
+
+	it.for<['stop' | 'skip', readonly string[]]>([
+		['stop', ['stopped', 'stopped', 'completed']],
+		['skip', ['completed', 'skipped', 'completed']],
+	])(
+		'settles one running task alone on a task `%s` call and completes its sibling',
+		async ([verb, statuses]) => {
+			const gate = createAbort()
+			const runner = createWorkflowRunner({
+				functions: {
+					hang: async (controller) => {
+						await waitForAbort(controller.signal)
+						return 'never'
+					},
+					pass: async () => {
+						await waitForAbort(gate.signal)
+						return 'passed'
+					},
+				},
+			})
+			const workflow = createWorkflow(
+				{
+					id: 'single',
+					name: 'Single',
+					phases: [
+						{
+							id: 'one',
+							name: 'One',
+							tasks: [
+								{ id: 'a', name: 'A', behavior: 'hang' },
+								{ id: 'b', name: 'B', behavior: 'pass' },
+							],
+						},
+					],
+				},
+				{ lifecycle: LIFECYCLE_FIXTURE },
+			)
+			const task = requireValue(workflow.phase('one')?.task('a'))
+			const started = waitForEvent(
+				(listener) => task.emitter.once('start', listener),
+				'the task started',
+			)
+			const run = runner.execute(workflow)
+			await started
+			task[verb]()
+			gate.abort()
+			const result = await run
+			expect([
+				result.status,
+				...requireValue(result.workflow.phase('one'))
+					.tasks.tasks()
+					.map((entry) => entry.status),
+			]).toStrictEqual(statuses)
+			await runner.destroy()
+		},
+	)
+
+	it.for<['stop' | 'skip', readonly string[]]>([
+		['stop', ['stopped', 'stopped', 'stopped', 'completed']],
+		['skip', ['skipped', 'stopped', 'completed', 'completed']],
+	])('aborts the running task of a phase on a phase `%s` call', async ([verb, statuses]) => {
+		const runner = createWorkflowRunner({
+			functions: {
+				hang: async (controller) => {
+					await waitForAbort(controller.signal)
+					return 'never'
+				},
+				pass: () => 'done',
+			},
+		})
+		const workflow = createWorkflow(
+			{
+				id: 'cut',
+				name: 'Cut',
+				phases: [
+					{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'hang' }] },
+					{ id: 'two', name: 'Two', tasks: [{ id: 'b', name: 'B', behavior: 'pass' }] },
+				],
+			},
+			{ lifecycle: LIFECYCLE_FIXTURE },
+		)
+		const phase = requireValue(workflow.phase('one'))
+		const task = requireValue(phase.task('a'))
+		const started = waitForEvent(
+			(listener) => task.emitter.once('start', listener),
+			'the task started',
+		)
+		const run = runner.execute(workflow)
+		await started
+		phase[verb]()
+		const result = await run
+		expect([
+			phase.status,
+			task.status,
+			result.status,
+			result.workflow.phase('two')?.task('b')?.status,
+		]).toStrictEqual(statuses)
 		await runner.destroy()
 	})
 
@@ -564,6 +1112,76 @@ describe('WorkflowRunner', () => {
 		await runner.destroy()
 	})
 
+	it('runs a phase a handler appends to its workflow in the same run', async () => {
+		const workflow = createWorkflow(
+			{
+				id: 'grow',
+				name: 'Grow',
+				phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'extend' }] }],
+			},
+			{ lifecycle: LIFECYCLE_FIXTURE },
+		)
+		const runner = createWorkflowRunner({
+			functions: {
+				extend: () => {
+					expect(
+						workflow.add({
+							id: 'two',
+							name: 'Two',
+							tasks: [{ id: 'late', name: 'Late', behavior: 'pass' }],
+						}).success,
+					).toBe(true)
+					return 'extended'
+				},
+				pass: () => 'appended',
+			},
+		})
+		const result = await runner.execute(workflow)
+		expect(result.status).toBe('completed')
+		expect(result.results.map((entry) => [entry.task.id, entry.status])).toStrictEqual([
+			['a', 'completed'],
+			['late', 'completed'],
+		])
+		await runner.destroy()
+	})
+
+	it('skips an empty phase and completes the populated phase after it', async () => {
+		const runner = createWorkflowRunner({ functions: { pass: () => 'done' } })
+		const result = await runner.execute({
+			id: 'sparse',
+			name: 'Sparse',
+			phases: [
+				{ id: 'empty', name: 'Empty', tasks: [] },
+				{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'pass' }] },
+			],
+		})
+		expect(result.status).toBe('completed')
+		expect(result.workflow.phases.phases().map((phase) => phase.status)).toStrictEqual([
+			'skipped',
+			'completed',
+		])
+		await runner.destroy()
+	})
+
+	it('hands a later phase the results of the earlier phase through `results` calls', async () => {
+		const runner = createWorkflowRunner({
+			functions: {
+				build: () => 'built',
+				read: (controller) => controller.results().map((entry) => entry.task.id),
+			},
+		})
+		const result = await runner.execute({
+			id: 'chain',
+			name: 'Chain',
+			phases: [
+				{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'build' }] },
+				{ id: 'two', name: 'Two', tasks: [{ id: 'b', name: 'B', behavior: 'read' }] },
+			],
+		})
+		expect(result.results[1]?.result).toStrictEqual({ success: true, value: ['a'] })
+		await runner.destroy()
+	})
+
 	it('runs a caller-built tree as the same entity and refuses a started, settled, or destroyed tree', async () => {
 		const runner = createWorkflowRunner({ functions: { pass: () => 'done' } })
 		const definition: WorkflowDefinition = {
@@ -574,13 +1192,22 @@ describe('WorkflowRunner', () => {
 		const workflow = createWorkflow(definition, { lifecycle: LIFECYCLE_FIXTURE })
 		const result = await runner.execute(workflow)
 		expect(result.workflow).toBe(workflow)
-		await expect(runner.execute(workflow)).rejects.toMatchObject({ code: 'TRANSITION' })
+		await expect(runner.execute(workflow)).rejects.toMatchObject({
+			code: 'TRANSITION',
+			context: { rule: 'runAdmission-3', tree: 'terminal' },
+		})
 		const started = createWorkflow(definition, { lifecycle: LIFECYCLE_FIXTURE })
 		requireValue(started.phase('one')?.task('a')).start()
-		await expect(runner.execute(started)).rejects.toMatchObject({ code: 'TRANSITION' })
+		await expect(runner.execute(started)).rejects.toMatchObject({
+			code: 'TRANSITION',
+			context: { rule: 'runAdmission-2', tree: 'running' },
+		})
 		const destroyed = createWorkflow(definition, { lifecycle: LIFECYCLE_FIXTURE })
 		destroyed.destroy()
-		await expect(runner.execute(destroyed)).rejects.toMatchObject({ code: 'TRANSITION' })
+		await expect(runner.execute(destroyed)).rejects.toMatchObject({
+			code: 'TRANSITION',
+			context: { rule: 'runAdmission-4', tree: 'destroyed' },
+		})
 		const unresolved = createWorkflow(
 			{
 				...definition,
@@ -588,11 +1215,18 @@ describe('WorkflowRunner', () => {
 			},
 			{ lifecycle: LIFECYCLE_FIXTURE },
 		)
-		await expect(runner.execute(unresolved)).rejects.toMatchObject({ code: 'TRANSITION' })
+		await expect(runner.execute(unresolved)).rejects.toMatchObject({
+			code: 'TRANSITION',
+			context: { rule: 'runAdmission-1', tree: 'unresolved' },
+		})
 		await runner.destroy()
+		await expect(runner.execute(definition)).rejects.toMatchObject({
+			code: 'TRANSITION',
+			context: { rule: 'runAdmission-4', tree: 'destroyed' },
+		})
 	})
 
-	it('rejects a second run of a workflow id this runner holds with CLAIM', async () => {
+	it('rejects a second run of a workflow id this runner holds with a `CLAIM` code', async () => {
 		const gate = createAbort()
 		const runner = createWorkflowRunner({
 			functions: {
@@ -608,21 +1242,28 @@ describe('WorkflowRunner', () => {
 			phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'hold' }] }],
 		}
 		const first = runner.execute(definition)
-		await expect(runner.execute(definition)).rejects.toMatchObject({ code: 'CLAIM' })
+		await expect(runner.execute(definition)).rejects.toMatchObject({
+			code: 'CLAIM',
+			context: { rule: 'runAdmission-7' },
+		})
 		gate.abort()
 		expect((await first).status).toBe('completed')
 		await runner.destroy()
 	})
 
-	it.for(SCHEDULE_REFUSALS)('rejects %s with SCHEDULE', async ([, definition, timeout]) => {
-		const runner = createWorkflowRunner()
-		await expect(runner.execute(definition, pickDefined({ timeout }))).rejects.toMatchObject({
-			code: 'SCHEDULE',
-		})
-		await runner.destroy()
-	})
+	it.for(SCHEDULE_REFUSALS)(
+		'rejects %s with a `SCHEDULE` code',
+		async ([, definition, timeout, rule]) => {
+			const runner = createWorkflowRunner()
+			await expect(runner.execute(definition, pickDefined({ timeout }))).rejects.toMatchObject({
+				code: 'SCHEDULE',
+				context: pickDefined({ rule }),
+			})
+			await runner.destroy()
+		},
+	)
 
-	it('wraps a pool create failure in a SCHEDULE error and settles the tree stopped', async () => {
+	it('wraps a pool create failure in a `SCHEDULE` error and settles the tree stopped', async () => {
 		const runner = createWorkflowRunner<number>({
 			pool: {
 				create: () => {
@@ -650,7 +1291,7 @@ describe('WorkflowRunner', () => {
 		await runner.destroy()
 	})
 
-	it('wraps a pool cleanup failure in a SCHEDULE error', async () => {
+	it('wraps a pool cleanup failure in a `SCHEDULE` error', async () => {
 		const runner = createWorkflowRunner<number>({
 			pool: {
 				create: () => 1,
@@ -699,7 +1340,7 @@ describe('WorkflowRunner', () => {
 		)
 	})
 
-	it('produces equal snapshots from two runs over one fixed clock and a recorded pacer', async () => {
+	it('produces equal snapshots stamped by one fixed clock from two runs over a recorded pacer', async () => {
 		const yields = createRecorder<readonly []>()
 		const definition: WorkflowDefinition = {
 			id: 'replay',
@@ -709,7 +1350,7 @@ describe('WorkflowRunner', () => {
 				{ id: 'two', name: 'Two', tasks: [{ id: 'b', name: 'B', behavior: 'pass' }] },
 			],
 		}
-		const runs = [new TestClock(1_000), new TestClock(1_000)].map((clock) =>
+		const runners = [new TestClock(1_000), new TestClock(1_000)].map((clock) =>
 			createWorkflowRunner({
 				now: () => clock.now(),
 				pacer: {
@@ -722,14 +1363,122 @@ describe('WorkflowRunner', () => {
 				functions: { pass: (controller) => controller.task.id },
 			}),
 		)
-		const first = await requireValue(runs[0]).execute(definition)
-		const second = await requireValue(runs[1]).execute(definition)
+		const first = await requireValue(runners[0]).execute(definition)
+		const second = await requireValue(runners[1]).execute(definition)
 		expect(JSON.stringify(first.workflow.snapshot())).toBe(
 			JSON.stringify(second.workflow.snapshot()),
 		)
 		expect(first.results).toStrictEqual(second.results)
+		expect([
+			first.workflow.snapshot().created,
+			first.workflow.snapshot().updated,
+			...first.results.map((entry) => entry.timestamp),
+		]).toStrictEqual([1_000, 1_000, 1_000, 1_000])
 		expect(yields.count).toBe(2)
-		await Promise.all(runs.map((runner) => runner.destroy()))
+		await Promise.all(runners.map((runner) => runner.destroy()))
+	})
+
+	it('emits `start` with the run tree before the first handler and `finish` with the result', async () => {
+		const events = createRecorder<readonly [string, unknown]>()
+		const runner = createWorkflowRunner({
+			on: {
+				start: (workflow) => events.handler('start', workflow),
+				finish: (result) => events.handler('finish', result),
+			},
+			functions: {
+				pass: () => {
+					events.handler('handler', undefined)
+					return 'done'
+				},
+			},
+		})
+		const result = await runner.execute({
+			id: 'observed',
+			name: 'Observed',
+			phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'pass' }] }],
+		})
+		expect(events.calls.map(([event]) => event)).toStrictEqual(['start', 'handler', 'finish'])
+		expect(events.calls[0]?.[1]).toBe(result.workflow)
+		expect(events.calls[2]?.[1]).toBe(result)
+		await runner.destroy()
+	})
+
+	it('builds the run tree with the `on`, `error`, `phases`, and `silence` run options', async () => {
+		const errors = createRecorder<readonly [unknown, string]>()
+		const inputs = createRecorder<readonly [unknown]>()
+		const runner = createWorkflowRunner({
+			functions: {
+				read: (controller) => {
+					inputs.handler(controller.input)
+					return null
+				},
+			},
+		})
+		const result = await runner.execute(
+			{
+				id: 'shaped',
+				name: 'Shaped',
+				phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'read' }] }],
+			},
+			{
+				on: {
+					start: () => {
+						throw new Error('listener broke')
+					},
+				},
+				error: errors.handler,
+				phases: { one: { tasks: { a: { metadata: { target: 'linux' } } } } },
+				silence: 30,
+			},
+		)
+		expect(result.status).toBe('completed')
+		expect(errors.calls).toMatchObject([[{ message: 'listener broke' }, 'start']])
+		expect(inputs.calls).toEqual([[{ target: 'linux' }]])
+		expect(requireValue(result.workflow.phase('one')?.task('a')).silence).toBe(30)
+		await runner.destroy()
+	})
+
+	it('holds one handler in flight across two runs under a pool `max` field of 1', async () => {
+		const events = createRecorder<readonly [string]>()
+		const gate = createAbort()
+		const runner = createWorkflowRunner<string>({
+			pool: { create: () => 'socket', max: 1 },
+			functions: {
+				hold: async () => {
+					events.handler('enter')
+					await waitForAbort(gate.signal)
+					events.handler('exit')
+					return null
+				},
+			},
+		})
+		const trees = ['first', 'second'].map((id) =>
+			createWorkflow(
+				{
+					id,
+					name: 'Shared',
+					phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'hold' }] }],
+				},
+				{ lifecycle: LIFECYCLE_FIXTURE },
+			),
+		)
+		const started = Promise.all(
+			trees.map((tree) =>
+				waitForEvent(
+					(listener) => requireValue(tree.phase('one')?.task('a')).emitter.once('start', listener),
+					'an attempt began',
+				),
+			),
+		)
+		const runs = trees.map((tree) => runner.execute(tree))
+		await started
+		// delay-control: absence window in which a second lease would let the second handler enter.
+		await waitForDelay(20)
+		gate.abort()
+		const results = await Promise.all(runs)
+		expect(results.map((result) => result.status)).toStrictEqual(['completed', 'completed'])
+		expect(events.calls).toStrictEqual([['enter'], ['exit'], ['enter'], ['exit']])
+		await runner.destroy()
 	})
 
 	it('holds no lease and destroys its pool and emitter after destroy, idempotently', async () => {
@@ -771,6 +1520,35 @@ describe('WorkflowRunner', () => {
 		expect(destroyed.count).toBe(created.count)
 		expect(runner.emitter.destroyed).toBe(true)
 		expect(finishes.count).toBe(1)
+	})
+
+	it('rejects its `destroy` barrier with a `SCHEDULE` error when the pool destroy hook throws', async () => {
+		const runner = createWorkflowRunner<string>({
+			pool: {
+				create: () => 'socket',
+				destroy: () => {
+					throw new Error('close failed')
+				},
+			},
+			functions: { pass: (controller) => controller.resource },
+		})
+		const result = await runner.execute({
+			id: 'closing',
+			name: 'Closing',
+			phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'pass' }] }],
+		})
+		expect(result.results[0]?.result).toStrictEqual({ success: true, value: 'socket' })
+		await expect(runner.destroy()).rejects.toMatchObject({
+			code: 'SCHEDULE',
+			context: { pool: 'cleanup' },
+		})
+		expect(runner.emitter.destroyed).toBe(true)
+	})
+
+	it('resolves an empty list from `restore` calls without storage', async () => {
+		const runner = createWorkflowRunner()
+		await expect(runner.restore()).resolves.toStrictEqual([])
+		await runner.destroy()
 	})
 
 	it('settles two back-to-back runs of one workflow id on one runner', async () => {
@@ -848,7 +1626,7 @@ describe('WorkflowRunner', () => {
 				() => undefined,
 				(error: unknown) => error,
 			)
-		expect(refusal).toMatchObject({ code: 'SCHEDULE' })
+		expect(refusal).toMatchObject({ code: 'SCHEDULE', context: { rule: 'runAdmission-6' } })
 		expect(Reflect.get(Object(refusal), 'message')).toMatch(/tokens.*first/u)
 		gate.abort()
 		expect((await first).status).toBe('completed')
@@ -931,8 +1709,16 @@ describe('WorkflowRunner', () => {
 			{ lifecycle: LIFECYCLE_FIXTURE },
 		)
 		const task = requireValue(workflow.phase('one')?.task('a'))
+		const launched = waitForEvent(
+			(listener) => task.emitter.once('start', listener),
+			'the first attempt began',
+		)
 		const run = runner.execute(workflow)
-		await waitForCondition('the second attempt began', () => task.attempts === 2)
+		await launched
+		await waitForEvent(
+			(listener) => task.emitter.once('start', listener),
+			'the second attempt began',
+		)
 		gate.abort()
 		const result = await run
 		expect(uses.calls).toStrictEqual([
@@ -1124,8 +1910,13 @@ describe('WorkflowRunner', () => {
 		)
 		const task = requireValue(workflow.phase('one')?.task('a'))
 		task.pause()
+		const launched = waitForEvent(
+			(listener) => task.emitter.once('start', listener),
+			'the attempt began',
+		)
 		const run = runner.execute(workflow)
-		await waitForCondition('the attempt began', () => task.attempts === 1)
+		await launched
+		// delay-control: absence window in which an ungated attempt would lease and call its handler.
 		await waitForDelay(10)
 		expect([created.count, calls.count]).toStrictEqual([0, 0])
 		task.resume()

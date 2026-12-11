@@ -60,6 +60,7 @@ describe('FlowPacer', () => {
 			const controller = new AbortController()
 			const reason = new Error('aborted before the deadline')
 			const pending = pacer.delay(5_000, { signal: controller.signal })
+			// delay-control: no event marks an armed delay timer, and one host turn lands the abort inside its running interval
 			await waitForDelay(0)
 			controller.abort(reason)
 			await expect(pending).rejects.toBe(reason)

@@ -1,4 +1,5 @@
 import type { FlowRunnerEventMap } from '@src/core'
+import { createAbort } from '@orkestrel/abort'
 import { attempt } from '@orkestrel/contract'
 import { isQueueError, QueueError } from '@orkestrel/queue'
 import {
@@ -16,14 +17,20 @@ const FLOW_EVENTS = ['start', 'launch', 'spawn', 'complete', 'fail', 'finish', '
 
 describe('FlowRunner', () => {
 	it('returns results in declared order even when later inputs finish first', async () => {
+		const gate = createAbort()
+		const completions = createRecorder<readonly [string]>()
 		const runner = createFlowRunner<number, number>({
 			concurrency: 4,
 			handler: async (controller) => {
-				await waitForDelay(controller.input === 1 ? 10 : 0)
+				if (controller.input === 1) await waitForAbort(gate.signal)
 				return controller.input * 10
 			},
 		})
-		expect(await runner.execute([1, 2, 3])).toEqual([10, 20, 30])
+		runner.emitter.on('complete', completions.handler)
+		const run = runner.execute([1, 2, 3])
+		await waitForCondition('the two later inputs completed', () => completions.count === 2)
+		gate.abort()
+		expect(await run).toEqual([10, 20, 30])
 	})
 
 	it('resolves an empty `inputs` array to an empty array', async () => {
@@ -87,6 +94,7 @@ describe('FlowRunner', () => {
 	it('orders results by spawn order rather than completion order', async () => {
 		const gates = [1, 2, 3].map(() => Promise.withResolvers<void>())
 		const launches = createRecorder<readonly [string]>()
+		const completions = createRecorder<readonly [string]>()
 		const runner = createFlowRunner<number, number>({
 			concurrency: 8,
 			handler: async (controller) => {
@@ -101,12 +109,16 @@ describe('FlowRunner', () => {
 			},
 		})
 		runner.emitter.on('launch', launches.handler)
+		runner.emitter.on('complete', completions.handler)
 		const run = runner.execute([0])
 		await waitForCondition('the parent and three children launched', () => launches.count === 4)
 		gates[2]?.resolve()
-		await waitForDelay(0)
+		await waitForCondition(
+			'the parent and the third child completed',
+			() => completions.count === 2,
+		)
 		gates[1]?.resolve()
-		await waitForDelay(0)
+		await waitForCondition('the second child completed', () => completions.count === 3)
 		gates[0]?.resolve()
 		expect(await run).toEqual([0, 1, 2, 3])
 	})
@@ -134,17 +146,23 @@ describe('FlowRunner', () => {
 
 	it('preserves `undefined` values, falsy values, and object results at their declared index', async () => {
 		const palette: readonly unknown[] = [0, '', false, null, undefined, { ok: true }]
+		const gate = createAbort()
+		const parked = createRecorder<readonly [number]>()
 		const runner = createFlowRunner<number, unknown>({
 			concurrency: 6,
 			handler: async (controller) => {
-				await waitForDelay(controller.input % 3)
+				if (controller.input % 3 === 0) {
+					parked.handler(controller.input)
+					await waitForAbort(gate.signal)
+				}
 				return palette[controller.input % palette.length]
 			},
 		})
 		const inputs = Array.from({ length: 24 }, (_, index) => index)
-		expect(await runner.execute(inputs)).toEqual(
-			inputs.map((input) => palette[input % palette.length]),
-		)
+		const run = runner.execute(inputs)
+		await waitForCondition('six parked units fill every slot', () => parked.count === 6)
+		gate.abort()
+		expect(await run).toEqual(inputs.map((input) => palette[input % palette.length]))
 	})
 
 	it('reports the launched and unsettled units through the `count` getter', async () => {
@@ -201,7 +219,7 @@ describe('FlowRunner', () => {
 			},
 		})
 		await expect(runner.execute(['a', 'boom', 'b'])).rejects.toBe(failure)
-		await waitForDelay(0)
+		await waitForCondition('both siblings observed the abort', () => observed.count === 2)
 		expect(observed.calls).toEqual([[true], [true]])
 		expect([runner.stopped, runner.count]).toEqual([true, 0])
 	})
@@ -220,8 +238,7 @@ describe('FlowRunner', () => {
 		const rejection = await runner.execute([0, 1, 2, 3, 4]).catch((error: unknown) => error)
 		expect(errors).toContain(rejection)
 		expect(failures.count).toBe(1)
-		await waitForDelay(0)
-		expect(runner.count).toBe(0)
+		await waitForCondition('every unit settled', () => runner.count === 0)
 	})
 
 	it('aborts siblings spawned before and after a failing spawned unit', async () => {
@@ -240,7 +257,7 @@ describe('FlowRunner', () => {
 			},
 		})
 		await expect(runner.execute([0])).rejects.toBe(failure)
-		await waitForDelay(0)
+		await waitForCondition('every sibling observed the abort', () => aborted.count === 5)
 		expect(aborted.calls.map(([input]) => input).toSorted((a, b) => a - b)).toEqual([
 			0, 10, 11, 13, 14,
 		])
@@ -261,7 +278,7 @@ describe('FlowRunner', () => {
 			},
 		})
 		await expect(runner.execute([1])).rejects.toBe(failure)
-		await waitForDelay(0)
+		await waitForCondition('every launched unit settled', () => runner.count === 0)
 		expect(ran.calls).toEqual([[1]])
 		expect([runner.stopped, runner.count]).toEqual([true, 0])
 	})
@@ -573,7 +590,7 @@ describe('FlowRunner error attribution', () => {
 		expect(isWorkflowError(error)).toBe(true)
 		expect(error).toMatchObject({ code: 'SCHEDULE', message: 'queue attempt timed out' })
 		expect(Reflect.get(Object(error), 'cause')).toMatchObject({ code: 'timeout' })
-		await waitForDelay(0)
+		await waitForCondition('both units observed the abort', () => observed.count === 2)
 		expect(observed.calls).toEqual([[true], [true]])
 		expect([runner.stopped, runner.count]).toEqual([true, 0])
 	})
@@ -730,7 +747,7 @@ describe('FlowRunner emitter', () => {
 			FLOW_EVENTS,
 		)
 		await expect(runner.execute(['a', 'boom', 'b'])).rejects.toBe(failure)
-		await waitForDelay(0)
+		await waitForCondition('every unit settled', () => runner.count === 0)
 		expect(events.fail.calls.map(([, error]) => error)).toEqual([failure])
 		expect([events.abort.calls, events.finish.count]).toEqual([[[failure]], 0])
 	})
@@ -800,7 +817,7 @@ describe('FlowRunner emitter', () => {
 			throw new Error('fail observer failed')
 		})
 		await expect(runner.execute(['a', 'boom', 'b'])).rejects.toBe(failure)
-		await waitForDelay(0)
+		await waitForCondition('both siblings observed the abort', () => observed.count === 2)
 		expect(observed.calls).toEqual([[true], [true]])
 		expect([runner.count, runner.stopped]).toEqual([0, true])
 		expect(errors.calls.map(([, event]) => event)).toEqual(['fail'])
