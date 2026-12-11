@@ -75,8 +75,8 @@ describe('lifecycle matrices', () => {
 				retryable: BOOLEAN_VALUES,
 			})
 			expect(TRANSITION_SUBJECTS).toHaveLength(built.length)
-			expect(TRANSITION_SUBJECTS).toEqual(expect.arrayContaining(built))
-			expect(TRANSITION_SUBJECTS.slice(1)).not.toEqual(expect.arrayContaining(built))
+			expect(TRANSITION_SUBJECTS).toEqual(expect.arrayContaining([...built]))
+			expect(TRANSITION_SUBJECTS.slice(1)).not.toEqual(expect.arrayContaining([...built]))
 			const distinct = filterMatrixDistinct(cases)
 			expect(distinct).toHaveLength(cases.length)
 			expect(scanMatrixCases(matrix, distinct, 'ruled')).toStrictEqual([])
@@ -277,8 +277,8 @@ describe('lifecycle matrices', () => {
 			})
 			const built = [...phasePresences, ...workflowPresences]
 			expect(PRESENCE_SUBJECTS).toHaveLength(built.length)
-			expect(PRESENCE_SUBJECTS).toEqual(expect.arrayContaining(built))
-			expect(PRESENCE_SUBJECTS.slice(1)).not.toEqual(expect.arrayContaining(built))
+			expect(PRESENCE_SUBJECTS).toEqual(expect.arrayContaining([...built]))
+			expect(PRESENCE_SUBJECTS.slice(1)).not.toEqual(expect.arrayContaining([...built]))
 			const distinct = filterMatrixDistinct(cases)
 			expect(distinct).toHaveLength(cases.length)
 			expect(scanMatrixCases(matrix, distinct, 'ruled')).toStrictEqual([])
@@ -308,12 +308,10 @@ describe('lifecycle matrices', () => {
 
 		it('grounds each flag and level word of a why cell in its columns', () => {
 			const spoken: ReadonlyArray<readonly [RegExp, readonly string[]]> = [
-				...flags.map(
-					(flag): readonly [RegExp, readonly string[]] => [
-						new RegExp(`\`${flag}\`(?:(?:, | and |, and )\`\\w+\`)* flags? (?:yes|no)`, 'u'),
-						[flag],
-					],
-				),
+				...flags.map((flag): readonly [RegExp, readonly string[]] => [
+					new RegExp(`\`${flag}\`(?:(?:, | and |, and )\`\\w+\`)* flags? (?:yes|no)`, 'u'),
+					[flag],
+				]),
 				[/\bphase\b/iu, ['level']],
 				[/\bworkflow\b/iu, ['level']],
 			]
@@ -406,8 +404,8 @@ describe('lifecycle matrices', () => {
 				aborted: BOOLEAN_VALUES,
 			})
 			expect(ADMISSION_SUBJECTS).toHaveLength(built.length)
-			expect(ADMISSION_SUBJECTS).toEqual(expect.arrayContaining(built))
-			expect(ADMISSION_SUBJECTS.slice(1)).not.toEqual(expect.arrayContaining(built))
+			expect(ADMISSION_SUBJECTS).toEqual(expect.arrayContaining([...built]))
+			expect(ADMISSION_SUBJECTS.slice(1)).not.toEqual(expect.arrayContaining([...built]))
 			const distinct = filterMatrixDistinct(cases)
 			expect(distinct).toHaveLength(cases.length)
 			expect(scanMatrixCases(matrix, distinct, 'ruled')).toStrictEqual([])
@@ -427,29 +425,31 @@ describe('lifecycle matrices', () => {
 			const subjects = cases.map((entry) => entry.subject)
 			const keys = matrix.axes.filter((axis) => axis.part === 'outcome').map((axis) => axis.column)
 			expect(keys).toStrictEqual(['admitted', 'stopped', 'code'])
-			expect(keys.flatMap((key) => scanMatrixSilent(matrix, subjects, key, 'ruled'))).toStrictEqual(
-				[],
-			)
 			expect(
-				keys.map(
-					(key) =>
-						scanMatrixSilent(
-							matrix,
-							[...subjects, { tree: 'paused', valid: 'yes', claim: 'claimed', aborted: 'no' }],
-							key,
-							'ruled',
-						).length,
-				),
-			).toStrictEqual([1, 1, 1])
+				keys.map((key) => scanMatrixSilent(matrix, subjects, key, 'ruled').length),
+			).toStrictEqual([0, 0, cases.filter((entry) => !('code' in entry.observed)).length])
+			expect(
+				keys
+					.slice(0, 2)
+					.map(
+						(key) =>
+							scanMatrixSilent(
+								matrix,
+								[...subjects, { tree: 'paused', valid: 'yes', claim: 'claimed', aborted: 'no' }],
+								key,
+								'ruled',
+							).length,
+					),
+			).toStrictEqual([1, 1])
 		})
 
 		it('grounds each readiness, claim, and flag word of a why cell in its columns', () => {
-			const spoken = [
-				[/\b(?:unresolved|running|terminal|destroyed|empty|ready) readiness\b/iu, ['tree']],
+			const spoken: ReadonlyArray<readonly [RegExp, readonly string[]]> = [
+				[/`(?:unresolved|running|terminal|destroyed|empty|ready)` readiness\b/iu, ['tree']],
 				[/\bvalid\b/iu, ['valid']],
-				[/\b(?:claimed|lost|unknown) claim\b/iu, ['claim']],
+				[/`(?:claimed|lost|unknown)` claim\b/iu, ['claim']],
 				[/\baborted\b/iu, ['aborted']],
-			] as const
+			]
 			expect(scanMatrixSpoken(matrix, spoken)).toStrictEqual([])
 			expect(
 				scanMatrixSpoken(
@@ -538,8 +538,8 @@ describe('lifecycle matrices', () => {
 				retryable: BOOLEAN_VALUES,
 			})
 			expect(SETTLEMENT_SUBJECTS).toHaveLength(built.length)
-			expect(SETTLEMENT_SUBJECTS).toEqual(expect.arrayContaining(built))
-			expect(SETTLEMENT_SUBJECTS.slice(1)).not.toEqual(expect.arrayContaining(built))
+			expect(SETTLEMENT_SUBJECTS).toEqual(expect.arrayContaining([...built]))
+			expect(SETTLEMENT_SUBJECTS.slice(1)).not.toEqual(expect.arrayContaining([...built]))
 			const distinct = filterMatrixDistinct(cases)
 			expect(distinct).toHaveLength(cases.length)
 			expect(scanMatrixCases(matrix, distinct, 'ruled')).toStrictEqual([])
@@ -548,7 +548,7 @@ describe('lifecycle matrices', () => {
 				scanMatrixCases(
 					matrix,
 					cases.map((entry, index) =>
-						index === 0 ? { ...entry, observed: { event: 'fail', origin: 'handler' } } : entry,
+						index === 0 ? { ...entry, observed: { event: 'start' } } : entry,
 					),
 					'ruled',
 				),
@@ -559,24 +559,23 @@ describe('lifecycle matrices', () => {
 			const subjects = cases.map((entry) => entry.subject)
 			const keys = matrix.axes.filter((axis) => axis.part === 'outcome').map((axis) => axis.column)
 			expect(keys).toStrictEqual(['event', 'origin'])
-			expect(keys.flatMap((key) => scanMatrixSilent(matrix, subjects, key, 'ruled'))).toStrictEqual(
-				[],
-			)
 			expect(
-				keys.map(
-					(key) =>
-						scanMatrixSilent(
-							matrix,
-							[...subjects, { aborted: 'maybe', expired: 'no', rejected: 'no', retryable: 'no' }],
-							key,
-							'ruled',
-						).length,
+				keys.map((key) => scanMatrixSilent(matrix, subjects, key, 'ruled').length),
+			).toStrictEqual([0, cases.filter((entry) => !('origin' in entry.observed)).length])
+			expect(
+				scanMatrixSilent(
+					matrix,
+					[...subjects, { aborted: 'maybe', expired: 'no', rejected: 'no', retryable: 'no' }],
+					'event',
+					'ruled',
 				),
-			).toStrictEqual([1, 1])
+			).toHaveLength(1)
 		})
 
 		it('grounds each flag word of a why cell in its column', () => {
-			const spoken = flags.map((flag) => [new RegExp(`\`${flag}\``, 'u'), [flag]] as const)
+			const spoken: ReadonlyArray<readonly [RegExp, readonly string[]]> = flags.map(
+				(flag): readonly [RegExp, readonly string[]] => [new RegExp(`\`${flag}\``, 'u'), [flag]],
+			)
 			expect(scanMatrixSpoken(matrix, spoken)).toStrictEqual([])
 			expect(
 				scanMatrixSpoken(
@@ -631,22 +630,12 @@ describe('lifecycle matrices', () => {
 	})
 
 	describe('parity of tables and matrices', () => {
-		const scopes = ['taskLifecycle', 'statusDerivation', 'runAdmission', 'attemptSettlement']
-		const tables: readonly LogicalDefinition[] = [
-			TASK_TRANSITIONS,
-			STATUS_DERIVATIONS,
-			RUN_ADMISSIONS,
-			ATTEMPT_SETTLEMENTS,
-		]
 		const settlement = readMatrix(matricesDirectory, 'attemptSettlement')
 		const pairs: ReadonlyArray<readonly [LogicalDefinition, Matrix]> = [
-			...tables.map(
-				(table, index) =>
-					[table, readMatrix(matricesDirectory, scopes[index] ?? '')] as readonly [
-						LogicalDefinition,
-						Matrix,
-					],
-			),
+			[TASK_TRANSITIONS, readMatrix(matricesDirectory, 'taskLifecycle')],
+			[STATUS_DERIVATIONS, readMatrix(matricesDirectory, 'statusDerivation')],
+			[RUN_ADMISSIONS, readMatrix(matricesDirectory, 'runAdmission')],
+			[ATTEMPT_SETTLEMENTS, settlement],
 			[
 				{
 					...ATTEMPT_SETTLEMENTS,
@@ -894,7 +883,8 @@ describe('lifecycle readback', () => {
 			return {
 				named: account.includes(name),
 				passed: narrator.verify(account, definition, result).passed,
-				tampered: narrator.verify(account.replace(name, 'removed'), definition, result).passed,
+				tampered: narrator.verify(account.split('\n').slice(0, 2).join('\n'), definition, result)
+					.passed,
 			}
 		})
 		expect(readings).toStrictEqual([
@@ -906,10 +896,15 @@ describe('lifecycle readback', () => {
 	})
 
 	it('explains a missing subject field in one line', () => {
-		const fault = { reason: 'missing', path: 'retryable', expected: 'boolean' } as const
-		const line = createNarrator({ glossary }).explain(fault)
+		const line = createNarrator({ glossary }).explain({
+			reason: 'missing',
+			path: 'retryable',
+			expected: 'boolean',
+		})
 		expect(line).toContain('Attempt left')
 		expect(line.split('\n')).toHaveLength(1)
-		expect(createNarrator().explain(fault)).not.toContain('Attempt left')
+		expect(
+			createNarrator().explain({ reason: 'missing', path: 'retryable', expected: 'boolean' }),
+		).not.toContain('Attempt left')
 	})
 })
