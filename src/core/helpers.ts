@@ -27,7 +27,6 @@ import type { Rule } from '@orkestrel/reason'
 import {
 	admitValue,
 	attempt,
-	cloneJSONValue,
 	describeFaults,
 	failure,
 	FAULT_TEXT_LIMIT,
@@ -399,10 +398,10 @@ export function scanDuplicateIds(value: unknown): ReadonlyArray<readonly string[
  * fault listed.
  *
  * @remarks
- * The value is owned through `cloneJSONValue` first, so the contract and the scan read one
- * snapshot. Admission is strict through `admitValue`: an undeclared key, a missing member, and a
- * value a lossless repair would fix all refuse. The refusal carries `faults` and `duplicates`
- * under `context`, and the cause of an unreadable value as `cause`.
+ * Admission is strict through `admitValue`: an undeclared key, a missing member, and a value a
+ * lossless repair would fix all refuse. The scan reads the owned value the contract admitted, so a
+ * value whose reads change admits no repeated id. The refusal carries `faults` and `duplicates`
+ * under `context`, and the contract read failure of an unreadable value as `cause`.
  *
  * @typeParam T - The definition the contract describes
  * @param contract - The compiled contract of the definition
@@ -423,10 +422,8 @@ export function admitDefinition<T>(
 	code: WorkflowErrorCode,
 	subject: string,
 ): Result<T, WorkflowError> {
-	const owned = attempt(() => cloneJSONValue(value))
-	const target = owned.success ? owned.value : value
-	const admitted = admitValue(contract, target)
-	const duplicates = scanDuplicateIds(target)
+	const admitted = admitValue(contract, value)
+	const duplicates = scanDuplicateIds(admitted.success ? admitted.value : value)
 	if (admitted.success && duplicates.length === 0) return success(admitted.value)
 	const faults = admitted.success ? [] : admitted.error.faults
 	return failure(

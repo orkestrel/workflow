@@ -41,15 +41,15 @@ describe('FlowController', () => {
 
 	it('reads `aborted` from the unit abort rather than the attempt signal', () => {
 		const abort = createAbort()
-		const attempt = new AbortController()
+		const timer = new AbortController()
 		const controller = new FlowController<string, number>('payload', {
 			id: 'unit',
 			abort,
-			signal: attempt.signal,
+			signal: timer.signal,
 			spawn: async () => 0,
 			attempt: 1,
 		})
-		attempt.abort('timeout')
+		timer.abort('timeout')
 		expect(controller.signal.aborted).toBe(true)
 		expect(controller.aborted).toBe(false)
 	})
@@ -74,15 +74,22 @@ describe('FlowController', () => {
 	it('stores the positional input as the same reference and accepts `undefined`', () => {
 		const abort = createAbort()
 		const input = { nested: [1, 2] }
-		const options = {
+		const stored = new FlowController(input, {
 			id: 'unit',
 			abort,
 			signal: abort.signal,
 			spawn: async () => 0,
 			attempt: 1,
-		}
-		expect(new FlowController(input, options).input).toBe(input)
-		expect(new FlowController(undefined, options).input).toBeUndefined()
+		})
+		const absent = new FlowController(undefined, {
+			id: 'unit',
+			abort,
+			signal: abort.signal,
+			spawn: async () => 0,
+			attempt: 1,
+		})
+		expect(stored.input).toBe(input)
+		expect(absent.input).toBeUndefined()
 	})
 
 	it.each([
@@ -97,9 +104,11 @@ describe('FlowController', () => {
 		['an unknown key', { wait: () => undefined }],
 	])('refuses %s with a `SCHEDULE` error', (_label, change) => {
 		const abort = createAbort()
-		const valid = { id: 'unit', abort, signal: abort.signal, spawn: async () => 0, attempt: 1 }
 		const outcome = attempt(() =>
-			Reflect.construct(FlowController, ['payload', { ...valid, ...change }]),
+			Reflect.construct(FlowController, [
+				'payload',
+				{ id: 'unit', abort, signal: abort.signal, spawn: async () => 0, attempt: 1, ...change },
+			]),
 		)
 		expect(outcome).toMatchObject({
 			success: false,
@@ -120,28 +129,15 @@ describe('FlowController', () => {
 	it('reads each bag field one time, so a getter cannot swap a value after its check', () => {
 		const abort = createAbort()
 		const reads = createRecorder<readonly [string]>()
-		const options: FlowControllerOptions<string, number> = {
-			get id() {
-				reads.handler('id')
-				return 'unit'
+		const options = new Proxy<FlowControllerOptions<string, number>>(
+			{ id: 'unit', abort, signal: abort.signal, spawn: async () => 0, attempt: 3 },
+			{
+				get: (target, key, receiver) => {
+					reads.handler(String(key))
+					return Reflect.get(target, key, receiver)
+				},
 			},
-			get abort() {
-				reads.handler('abort')
-				return abort
-			},
-			get signal() {
-				reads.handler('signal')
-				return abort.signal
-			},
-			get spawn() {
-				reads.handler('spawn')
-				return async () => 0
-			},
-			get attempt() {
-				reads.handler('attempt')
-				return 3
-			},
-		}
+		)
 		const controller = new FlowController('payload', options)
 		expect([controller.id, controller.attempt, controller.signal]).toStrictEqual([
 			'unit',

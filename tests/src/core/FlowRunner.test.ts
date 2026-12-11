@@ -180,7 +180,7 @@ describe('FlowRunner', () => {
 				return controller.input
 			},
 		})
-		await expect(runner.execute(['retry', 'once'])).rejects.toThrow('always')
+		await expect(runner.execute(['retry', 'once'])).rejects.toMatchObject({ message: 'always' })
 		expect(runs.calls).toEqual([
 			['retry', 1],
 			['retry', 2],
@@ -331,7 +331,9 @@ describe('FlowRunner', () => {
 		const run = runner.execute([1, 2, 3])
 		await waitForDelay(10)
 		const destroying = runner.destroy()
-		await expect(run).rejects.toThrow('runner aborted')
+		const error: unknown = await run.catch((caught: unknown) => caught)
+		expect(error).toBeInstanceOf(Error)
+		expect(error).toMatchObject({ message: 'runner aborted' })
 		await destroying
 		expect([runner.stopped, runner.count, runner.emitter.destroyed]).toEqual([true, 0, true])
 	})
@@ -406,7 +408,7 @@ describe('FlowRunner attempts', () => {
 		const launches = createRecorder<readonly [string]>()
 		runner.emitter.on('launch', launches.handler)
 		expect(await runner.execute([5])).toEqual([5])
-		expect(seen.calls.map(([, attempt]) => attempt)).toEqual([1, 2, 3])
+		expect(seen.calls.map(([, count]) => count)).toEqual([1, 2, 3])
 		expect(new Set(seen.calls.map(([id]) => id)).size).toBe(1)
 		expect(launches.calls).toEqual(seen.calls.map(([id]) => [id]))
 	})
@@ -625,7 +627,7 @@ describe('FlowRunner error attribution', () => {
 		expect(isQueueError(Reflect.get(Object(optionError), 'cause'))).toBe(true)
 		expect(abortError).toBe(abortReason)
 		expect(results).toEqual([9])
-		expect(tries.calls.map(([, attempt]) => attempt)).toEqual([1, 2, 3])
+		expect(tries.calls.map(([, count]) => count)).toEqual([1, 2, 3])
 		expect(new Set(tries.calls.map(([id]) => id)).size).toBe(1)
 	})
 })
@@ -987,6 +989,23 @@ describe('FlowRunner stop', () => {
 		expect([ran.count, runner.count, runner.stopped]).toEqual([0, 0, true])
 	})
 
+	it('fails with the error of an `entries` resolver that stops the run and then throws', async () => {
+		const failure = new Error('resolver failed after stop')
+		const barriers = createRecorder<readonly [Promise<void>]>()
+		const fails = createRecorder<readonly [string, unknown]>()
+		const runner: FlowRunner<number, number> = new FlowRunner<number, number>({
+			entries: () => {
+				barriers.handler(runner.stop())
+				throw failure
+			},
+			handler: (controller) => controller.input,
+		})
+		runner.emitter.on('fail', fails.handler)
+		await expect(runner.execute([1])).rejects.toBe(failure)
+		await Promise.all(barriers.calls.map(([barrier]) => barrier))
+		expect([fails.calls.map(([, error]) => error), runner.count]).toEqual([[failure], 0])
+	})
+
 	it('passes a throwing `entries` resolver error through and balances every launch', async () => {
 		const failure = new Error('resolver failed')
 		const resolved = createRecorder<readonly [number]>()
@@ -1020,7 +1039,7 @@ describe('FlowRunner barriers', () => {
 		expect(runner.destroy()).toBe(destroying)
 		expect(runner.emitter.destroyed).toBe(false)
 		cleanup.resolve()
-		await expect(run).rejects.toThrow('runner aborted')
+		await expect(run).rejects.toMatchObject({ message: 'runner aborted' })
 		await destroying
 		expect(runner.emitter.destroyed).toBe(true)
 	})
@@ -1045,7 +1064,7 @@ describe('FlowRunner barriers', () => {
 		)
 		const barriers = createRecorder<readonly [Promise<void>]>()
 		runner.emitter.on('start', () => barriers.handler(runner.destroy()))
-		await expect(runner.execute([])).rejects.toThrow('runner aborted')
+		await expect(runner.execute([])).rejects.toMatchObject({ message: 'runner aborted' })
 		await barriers.calls[0]?.[0]
 		expect([events.start.count, events.abort.count, events.finish.count]).toEqual([1, 1, 0])
 		expect(runner.emitter.destroyed).toBe(true)

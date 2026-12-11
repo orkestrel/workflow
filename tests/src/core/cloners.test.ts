@@ -79,6 +79,7 @@ describe('cloneTaskActivity', () => {
 		expect(activity.operations).not.toBe(SPANS)
 		expect(Object.isFrozen(activity)).toBe(true)
 		expect(Object.isFrozen(activity.constraints)).toBe(true)
+		expect(Object.isFrozen(cloneTaskActivity({}, 12).operations)).toBe(true)
 	})
 
 	it('restores a stored frame with its own `updated` stamp', () => {

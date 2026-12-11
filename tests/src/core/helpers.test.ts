@@ -614,6 +614,39 @@ describe('admitDefinition', () => {
 			{ reason: 'type', path: [] },
 		])
 	})
+
+	it('carries the contract read failure of a throwing accessor as the cause', () => {
+		const throwing = Object.defineProperty({ id: 'release', name: 'Release' }, 'phases', {
+			enumerable: true,
+			get: () => {
+				throw new Error('unreadable')
+			},
+		})
+		const refused = admitDefinition(workflowContract, throwing, 'SCHEDULE', 'Workflow definition')
+		expect(!refused.success && refused.error.cause).toMatchObject({ code: 'structure' })
+	})
+
+	it.for([1, 2, 3, 4, 5])(
+		'admits no repeated phase id when the phases repeat for the first %i reads only',
+		(limit) => {
+			const reads = { count: 0 }
+			const changing = Object.defineProperty({ id: 'release', name: 'Release' }, 'phases', {
+				enumerable: true,
+				get: () => {
+					reads.count += 1
+					return reads.count <= limit ? [DEFINITION_PHASE, DEFINITION_PHASE] : [DEFINITION_PHASE]
+				},
+			})
+			const admitted = admitDefinition(
+				workflowContract,
+				changing,
+				'SCHEDULE',
+				'Workflow definition',
+			)
+			const ids = admitted.success ? admitted.value.phases.map((phase) => phase.id) : []
+			expect(new Set(ids).size).toBe(ids.length)
+		},
+	)
 })
 
 describe('admitPatch', () => {
@@ -661,6 +694,7 @@ describe('scanDuplicateIds', () => {
 			[],
 		],
 		['a value that is no record', 'release', []],
+		['entries without an id', { phases: [{ tasks: [] }, { tasks: [] }] }, []],
 	])('returns the path of each repeated id for %s', ([, value, paths]) => {
 		expect(scanDuplicateIds(value)).toStrictEqual(paths)
 	})
@@ -820,24 +854,28 @@ describe('taskDefinitionToSnapshot', () => {
 })
 
 describe('findFailure', () => {
-	it('returns the first failed result and `undefined` when none failed', () => {
+	it('returns the first failed result past a result without an outcome and `undefined` when none failed', () => {
 		const workflow = { id: 'release', name: 'Release' }
 		const phase = { ...workflow, id: 'build', workflow }
-		const completed: TaskResult = {
+		const skipped: TaskResult = {
 			task: { id: 'compile', name: 'Compile', phase },
 			phase,
 			workflow,
+			status: 'skipped',
+			timestamp: 1,
+		}
+		const completed: TaskResult = {
+			...skipped,
 			status: 'completed',
 			result: { success: true, value: 'built' },
-			timestamp: 1,
 		}
 		const failed: TaskResult = {
 			...completed,
 			status: 'failed',
 			result: { success: false, error: { origin: 'handler', message: 'Exit 2' } },
 		}
-		expect(findFailure([completed, failed, { ...failed, timestamp: 2 }])).toBe(failed)
-		expect(findFailure([completed])).toBeUndefined()
+		expect(findFailure([skipped, completed, failed, { ...failed, timestamp: 2 }])).toBe(failed)
+		expect(findFailure([skipped, completed])).toBeUndefined()
 	})
 })
 
@@ -871,6 +909,7 @@ describe('moveEntry', () => {
 		expect(moveEntry(entries, 2, 0)).toStrictEqual(['ship', 'build', 'test'])
 		expect(moveEntry(entries, 3, 0)).toStrictEqual(['build', 'test', 'ship'])
 		expect(moveEntry(entries, 1.5, 0)).toStrictEqual(['build', 'test', 'ship'])
+		expect(moveEntry(entries, -1, 0)).toStrictEqual(['build', 'test', 'ship'])
 		expect(entries).toStrictEqual(['build', 'test', 'ship'])
 	})
 })

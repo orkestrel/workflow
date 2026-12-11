@@ -211,6 +211,18 @@ describe('isTaskResult', () => {
 	it.for<[string, unknown]>([
 		['a completed status boxing a failure', { ...COMPLETED_RESULT, result: FAILED_RESULT.result }],
 		['a failed status boxing a success', { ...FAILED_RESULT, result: COMPLETED_RESULT.result }],
+		[
+			'a completed status boxing a value under a `false` flag',
+			{ ...COMPLETED_RESULT, result: { success: false, value: 'built' } },
+		],
+		[
+			'a failed status boxing an error under a `true` flag',
+			{ ...FAILED_RESULT, result: { success: true, error: FAILED_RESULT.result.error } },
+		],
+		[
+			'a failure of an unknown origin',
+			{ ...FAILED_RESULT, result: { success: false, error: { origin: 'queue', message: 'Full' } } },
+		],
 		['a skipped status boxing an outcome', { ...COMPLETED_RESULT, status: 'skipped' }],
 		['a completed status with no outcome', { ...COMPLETED_RESULT, result: undefined }],
 		[
@@ -221,6 +233,16 @@ describe('isTaskResult', () => {
 		[
 			'a task lineage naming another phase',
 			{ ...COMPLETED_RESULT, task: { ...TASK_CONTEXT, phase: { ...PHASE_CONTEXT, id: 'test' } } },
+		],
+		[
+			'a task lineage naming another workflow',
+			{
+				...COMPLETED_RESULT,
+				task: {
+					...TASK_CONTEXT,
+					phase: { ...PHASE_CONTEXT, workflow: { id: 'other', name: 'Other' } },
+				},
+			},
 		],
 		[
 			'a phase lineage naming another workflow',
@@ -246,16 +268,17 @@ describe('isTaskSpanList', () => {
 })
 
 describe('isTaskProgress', () => {
-	it('accepts a progress under its total and rejects a total under the progress', () => {
+	it('accepts a progress under its total and rejects a smaller total, a non-finite or negative progress, and an empty message', () => {
 		expect(isTaskProgress({ progress: 2, total: 5, message: 'Two of five files' })).toBe(true)
 		expect(isTaskProgress({ progress: 5, total: 2 })).toBe(false)
 		expect(isTaskProgress({ progress: Number.POSITIVE_INFINITY })).toBe(false)
+		expect(isTaskProgress({ progress: -1 })).toBe(false)
 		expect(isTaskProgress({ progress: 2, message: '' })).toBe(false)
 	})
 })
 
 describe('isTaskActivityInput', () => {
-	it('accepts an empty frame and a full frame and rejects an unknown key and an empty note', () => {
+	it('accepts an empty frame and a full frame and rejects an unknown key, an empty note, a malformed progress, and a malformed span list', () => {
 		expect(isTaskActivityInput({})).toBe(true)
 		expect(
 			isTaskActivityInput({
@@ -268,6 +291,8 @@ describe('isTaskActivityInput', () => {
 		expect(isTaskActivityInput({ updated: 12 })).toBe(false)
 		expect(isTaskActivityInput({ note: '' })).toBe(false)
 		expect(isTaskActivityInput({ operations: [{ id: 'emit' }] })).toBe(false)
+		expect(isTaskActivityInput({ constraints: [{ id: 'emit' }] })).toBe(false)
+		expect(isTaskActivityInput({ progress: { progress: 5, total: 2 } })).toBe(false)
 	})
 })
 
@@ -275,6 +300,7 @@ describe('isTaskActivity', () => {
 	it('requires both span lists and a non-negative `updated` stamp', () => {
 		expect(isTaskActivity(ACTIVITY)).toBe(true)
 		expect(isTaskActivity({ operations: [], updated: 12 })).toBe(false)
+		expect(isTaskActivity({ constraints: [], updated: 12 })).toBe(false)
 		expect(isTaskActivity({ operations: [], constraints: [] })).toBe(false)
 		expect(isTaskActivity({ ...ACTIVITY, updated: -1 })).toBe(false)
 	})
@@ -316,8 +342,21 @@ describe('isTaskSnapshot', () => {
 			{ ...PENDING_TASK, status: 'running', activity: ACTIVITY },
 		],
 		['a fractional attempt count', { ...PENDING_TASK, attempts: 0.5 }],
+		['a negative attempt count', { ...PENDING_TASK, attempts: -1 }],
+		[
+			'a pending task without `retries` that spent its one attempt',
+			{ ...PENDING_TASK, retries: undefined, attempts: 1 },
+		],
+		[
+			'a running task with malformed activity',
+			{ ...PENDING_TASK, status: 'running', attempts: 1, activity: { operations: [] } },
+		],
 		['a zero `timeout`', { ...PENDING_TASK, timeout: 0 }],
 		['a negative `retries`', { ...PENDING_TASK, retries: -1 }],
+		[
+			'a stopped task with a negative `retries`',
+			{ ...PENDING_TASK, status: 'stopped', retries: -1 },
+		],
 		['an empty `behavior`', { ...PENDING_TASK, behavior: '' }],
 		['a metadata array', { ...PENDING_TASK, metadata: [] }],
 		['an unknown status', { ...PENDING_TASK, status: 'paused' }],
@@ -367,6 +406,7 @@ describe('isWorkflowSnapshot', () => {
 		['an `updated` stamp before `created`', { ...WORKFLOW_SNAPSHOT, updated: 0 }],
 		['a negative `created` stamp', { ...WORKFLOW_SNAPSHOT, created: -1 }],
 		['a fractional `sequence`', { ...WORKFLOW_SNAPSHOT, sequence: 1.5 }],
+		['a negative `sequence`', { ...WORKFLOW_SNAPSHOT, sequence: -1 }],
 		['a missing `paused` flag', { ...WORKFLOW_SNAPSHOT, paused: undefined }],
 		['a repeated phase id', { ...WORKFLOW_SNAPSHOT, phases: [PHASE_SNAPSHOT, PHASE_SNAPSHOT] }],
 		['a task result naming another workflow', { ...WORKFLOW_SNAPSHOT, id: 'release-2' }],
@@ -384,7 +424,7 @@ describe('isAbortHandle', () => {
 		expect(isAbortHandle(Object.create({ abort: () => undefined, aborted: false }))).toBe(true)
 	})
 
-	it.each([
+	it.for<[string, unknown]>([
 		['undefined', undefined],
 		['a string', 'abort'],
 		['a handle without `abort`', { aborted: false }],
@@ -392,17 +432,19 @@ describe('isAbortHandle', () => {
 		['a handle without `aborted`', { abort: () => undefined }],
 		['a handle with a string `aborted`', { aborted: 'no', abort: () => undefined }],
 		['a revoked proxy', Proxy.revocable({}, {}).proxy],
-	])('rejects %s', (_label, value) => {
+	])('rejects %s', ([, value]) => {
 		expect(isAbortHandle(value)).toBe(false)
 	})
 
 	it('returns false when reading a member throws', () => {
-		const value = {
-			get aborted(): boolean {
-				throw new Error('unreadable')
+		const value = new Proxy(
+			{},
+			{
+				get: () => {
+					throw new Error('unreadable')
+				},
 			},
-			abort: () => undefined,
-		}
+		)
 		expect(isAbortHandle(value)).toBe(false)
 	})
 })
