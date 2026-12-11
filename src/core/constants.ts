@@ -80,7 +80,7 @@ export const TRANSITION_SUBJECTS: readonly TransitionSubject[] = Object.freeze(
  * Lists every {@link PhasePresence} and {@link WorkflowPresence}, the finite domain
  * `STATUS_DERIVATIONS` settles over.
  */
-export const PRESENCE_SUBJECTS: readonly (PhasePresence | WorkflowPresence)[] = Object.freeze([
+export const PRESENCE_SUBJECTS: ReadonlyArray<PhasePresence | WorkflowPresence> = Object.freeze([
 	...[true, false].flatMap((started) =>
 		[true, false].flatMap((open) =>
 			[true, false].flatMap((failed) =>

@@ -2,7 +2,33 @@ import * as entry from '@src/core'
 import { describe, expect, it } from 'vitest'
 
 describe('src core entry', () => {
-	it('has no starter exports', () => {
-		expect(Object.keys(entry)).toStrictEqual([])
+	it('exports the lifecycle logic and the workflow error', () => {
+		expect(Object.keys(entry).toSorted()).toStrictEqual(
+			[
+				'ADMISSION_SUBJECTS',
+				'ATTEMPT_SETTLEMENTS',
+				'LIFECYCLE_EVENTS',
+				'LIFECYCLE_STATUSES',
+				'Lifecycle',
+				'PRESENCE_SUBJECTS',
+				'RUN_ADMISSIONS',
+				'RUN_CLAIMS',
+				'RUN_READINESSES',
+				'SETTLEMENT_SUBJECTS',
+				'STATUS_DERIVATIONS',
+				'TASK_FAILURE_ORIGINS',
+				'TASK_TRANSITIONS',
+				'TRANSITION_SUBJECTS',
+				'WORKFLOW_ERROR_CODES',
+				'WorkflowError',
+				'computeSubjectKey',
+				'createLifecycle',
+				'isWorkflowError',
+				'ruleToAdmission',
+				'ruleToDerivation',
+				'ruleToSettlement',
+				'ruleToTransition',
+			].toSorted(),
+		)
 	})
 })
