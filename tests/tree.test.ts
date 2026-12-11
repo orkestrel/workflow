@@ -65,7 +65,7 @@ describe('lifecycle matrices', () => {
 				scanMatrix(appendMatrixConflict(matrix, 'taskLifecycle-1', 'to', 'stopped')).map(
 					(finding) => finding.rule,
 				),
-			).toStrictEqual(['conflict'])
+			).toStrictEqual(['conflict', 'conflict'])
 		})
 
 		it('answers each subject one time with the outcome of its row', () => {
@@ -145,39 +145,63 @@ describe('lifecycle matrices', () => {
 			]).toStrictEqual(['taskLifecycle-1'])
 		})
 
-		it('holds a complete, deterministic, terminal-closed machine reachable from pending', () => {
-			const options = {
-				states: LIFECYCLE_STATUSES,
-				events: LIFECYCLE_EVENTS,
-				initial: ['pending'],
-				terminal: ['completed', 'failed', 'skipped', 'stopped'],
-				guards: [{ retryable: 'yes' }, { retryable: 'no' }],
-			}
-			expect(scanMatrixTransitions(matrix, options)).toStrictEqual([])
-			expect(scanMatrixTransitions(matrix, { ...options, time: 'today' })).toStrictEqual([])
+		const machine = {
+			states: LIFECYCLE_STATUSES,
+			events: LIFECYCLE_EVENTS,
+			initial: ['pending'],
+			terminal: ['completed', 'failed', 'skipped', 'stopped'],
+			guards: [{ retryable: 'yes' }, { retryable: 'no' }],
+		}
+
+		it('holds a machine with a transition for every state, event, and guard', () => {
+			expect(scanMatrixTransitions(matrix, machine)).toStrictEqual([])
+			expect(scanMatrixTransitions(matrix, { ...machine, time: 'today' })).toStrictEqual([])
 			expect(
-				scanMatrixTransitions(dropMatrixRow(matrix, 'taskLifecycle-1'), options).map(
-					(finding) => finding.detail,
+				scanMatrixTransitions(dropMatrixRow(matrix, 'taskLifecycle-1'), machine)
+					.map((finding) => finding.detail)
+					.filter((detail) => detail.endsWith('missing transition cell')),
+			).toStrictEqual(
+				['yes', 'no'].map(
+					(retryable) =>
+						`{"retryable":"${retryable}","from":"pending","event":"start"}: missing transition cell`,
 				),
-			).toStrictEqual(['PROBE complete'])
+			)
+		})
+
+		it('holds a deterministic machine with one target for each state, event, and guard', () => {
 			expect(
 				scanMatrixTransitions(
 					appendMatrixConflict(matrix, 'taskLifecycle-1', 'to', 'stopped'),
-					options,
-				).map((finding) => finding.detail),
-			).toStrictEqual(['PROBE deterministic'])
+					machine,
+				)
+					.map((finding) => finding.detail)
+					.filter((detail) => detail.includes('conflicting transitions')),
+			).toStrictEqual(
+				['yes', 'no'].map(
+					(retryable) =>
+						`{"retryable":"${retryable}","from":"pending","event":"start"}: conflicting transitions taskLifecycle-1=running, taskLifecycle-999=stopped`,
+				),
+			)
+		})
+
+		it('holds a machine reaching every state from pending', () => {
 			expect(
 				scanMatrixTransitions(matrix, {
-					...options,
+					...machine,
 					states: [...LIFECYCLE_STATUSES, 'paused'],
-				}).map((finding) => finding.detail),
-			).toStrictEqual(['PROBE reachable'])
+				})
+					.map((finding) => finding.detail)
+					.filter((detail) => detail.includes('unreachable')),
+			).toStrictEqual(['state is unreachable from initial'])
+		})
+
+		it('holds a machine whose terminal states have no exit and whose others have one', () => {
 			expect(
 				scanMatrixTransitions(matrix, {
-					...options,
+					...machine,
 					terminal: ['completed', 'failed', 'skipped'],
 				}).map((finding) => finding.detail),
-			).toStrictEqual(['PROBE terminal'])
+			).toStrictEqual(['reachable non-terminal state has no outgoing exit'])
 		})
 
 		it('lists every status and event of the catalogs', () => {
@@ -231,7 +255,7 @@ describe('lifecycle matrices', () => {
 				scanMatrix(appendMatrixConflict(matrix, 'statusDerivation-1', 'status', 'running')).map(
 					(finding) => finding.rule,
 				),
-			).toStrictEqual(['conflict'])
+			).toStrictEqual(['conflict', 'conflict'])
 		})
 
 		it('answers each subject one time with the outcome of its row', () => {
@@ -283,16 +307,25 @@ describe('lifecycle matrices', () => {
 		})
 
 		it('grounds each flag and level word of a why cell in its columns', () => {
-			const spoken = [
-				[/\bflags? (?:yes|no)\b/iu, flags],
+			const spoken: ReadonlyArray<readonly [RegExp, readonly string[]]> = [
+				...flags.map(
+					(flag): readonly [RegExp, readonly string[]] => [
+						new RegExp(`\`${flag}\`(?:(?:, | and |, and )\`\\w+\`)* flags? (?:yes|no)`, 'u'),
+						[flag],
+					],
+				),
 				[/\bphase\b/iu, ['level']],
 				[/\bworkflow\b/iu, ['level']],
-			] as const
+			]
 			expect(scanMatrixSpoken(matrix, spoken)).toStrictEqual([])
 			expect(
 				scanMatrixSpoken(
-					replaceMatrixWhy(matrix, 'statusDerivation-1', 'A tree with the `open` flag yes.'),
-					[[/\bflags? (?:yes|no)\b/iu, ['halted']]],
+					replaceMatrixWhy(
+						matrix,
+						'statusDerivation-1',
+						'A phase with the `halted` flag yes derives the `pending` status.',
+					),
+					spoken,
 				).map((finding) => finding.id),
 			).toStrictEqual(['statusDerivation-1'])
 		})
@@ -362,7 +395,7 @@ describe('lifecycle matrices', () => {
 				scanMatrix(appendMatrixConflict(matrix, 'runAdmission-10', 'stopped', 'yes')).map(
 					(finding) => finding.rule,
 				),
-			).toStrictEqual(['conflict'])
+			).toStrictEqual(['conflict', 'conflict'])
 		})
 
 		it('answers each subject one time with the outcome of its row', () => {
@@ -494,7 +527,7 @@ describe('lifecycle matrices', () => {
 				scanMatrix(appendMatrixConflict(matrix, 'attemptSettlement-6', 'event', 'stop')).map(
 					(finding) => finding.rule,
 				),
-			).toStrictEqual(['conflict'])
+			).toStrictEqual(['conflict', 'conflict'])
 		})
 
 		it('answers each subject one time with the outcome of its row', () => {
