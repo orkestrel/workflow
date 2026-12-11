@@ -1136,7 +1136,7 @@ describe('store import set', () => {
 
 describe('runner import set', () => {
 	const sourceDirectory = new URL('../src/core/', import.meta.url)
-	const RUNNER_MODULES = ['WorkflowRunner.ts', 'TaskController.ts']
+	const RUNNER_MODULES = ['WorkflowRunner.ts', 'TaskController.ts', 'WorkflowPersistence.ts']
 	const ALLOWED_MODULES = [
 		'types.ts',
 		'constants.ts',

@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it, onTestFinished } from 'vitest'
 
 const CLAIMANT_PATH = fileURLToPath(new URL('../../fixtures/claimant.ts', import.meta.url))
+const CRASHER_PATH = fileURLToPath(new URL('../../fixtures/crasher.ts', import.meta.url))
 // Enough processes to contend on every key, and enough keys that one lost claim surfaces.
 const WRITER_COUNT = 4
 const KEY_COUNT = 300
@@ -118,4 +119,78 @@ describe('cross-process journal claim', { timeout: 180_000 }, () => {
 			expect(rows).toHaveLength(KEY_COUNT)
 		},
 	)
+})
+
+describe('writer killed between a journal add and its return', { timeout: 180_000 }, () => {
+	const scratch = createScratch({ prefix: 'wf-crash-' })
+	afterAll(() => scratch.destroy())
+
+	it('leaves the opening entry stored, and a restarted writer with the same owner recognizes it while another owner reads `CLAIM`', async () => {
+		const isReport = objectOf({
+			owner: isString,
+			outcomes: arrayOf(isString),
+			refusals: isRecord,
+			escaped: arrayOf(isString),
+		})
+		const path = join(scratch.path, 'crash.sqlite')
+		const schema = createDatabase({ driver: createSQLiteDriver({ path }), tables: WORKFLOW_TABLES })
+		await schema.open()
+		await schema.close()
+		const crasher = spawn(process.execPath, [CRASHER_PATH, path, 'writer-0', 'run-0'], {
+			stdio: ['ignore', 'pipe', 'inherit'],
+		})
+		onTestFinished(() => terminateChild(crasher))
+		crasher.stdout.setEncoding('utf8')
+		const chunks = createRecorder<[string]>()
+		crasher.stdout.on('data', chunks.handler)
+		const [, signal] = await waitForEvent(
+			(listener: (code: number | null, signal: NodeJS.Signals | null) => void) => {
+				crasher.once('close', listener)
+				return () => crasher.off('close', listener)
+			},
+			'the exit of the killed writer',
+			{ budget: EXIT_BUDGET_MS },
+		)
+		const reader = createDatabase({ driver: createSQLiteDriver({ path }), tables: WORKFLOW_TABLES })
+		const rows = await reader.table('entries').records()
+		await reader.close()
+		expect({ signal, text: chunks.calls.map(([chunk]) => chunk).join('') }).toStrictEqual({
+			signal: 'SIGKILL',
+			text: 'writing\n',
+		})
+		expect(rows.map((row) => (isWorkflowEntry(row.entry) ? row.entry.owner : ''))).toStrictEqual([
+			'writer-0',
+		])
+		const restarts: Array<{ code: number | null; text: string }> = []
+		// SQLite refuses an open that overlaps another as busy, so the restarted writers run one at a time.
+		for (const owner of ['writer-0', 'writer-1']) {
+			const child = spawn(process.execPath, [CLAIMANT_PATH, path, owner, '1', 'add'], {
+				stdio: ['pipe', 'pipe', 'inherit'],
+			})
+			onTestFinished(() => terminateChild(child))
+			child.stdout.setEncoding('utf8')
+			const output = createRecorder<[string]>()
+			child.stdout.on('data', output.handler)
+			child.stdin.on('error', () => undefined)
+			child.stdin.end('go\n')
+			const [code] = await waitForEvent(
+				(listener: (code: number | null) => void) => {
+					child.once('close', listener)
+					return () => child.off('close', listener)
+				},
+				`the exit of the restarted ${owner}`,
+				{ budget: EXIT_BUDGET_MS },
+			)
+			restarts.push({ code, text: output.calls.map(([chunk]) => chunk).join('') })
+		}
+		const reports = restarts.map((restart) => {
+			const report: unknown =
+				restart.code === 0 ? JSON.parse(restart.text.trim().split('\n').at(-1) ?? 'null') : null
+			return isReport(report) ? { owner: report.owner, outcomes: report.outcomes } : report
+		})
+		expect(reports).toStrictEqual([
+			{ owner: 'writer-0', outcomes: ['recognized'] },
+			{ owner: 'writer-1', outcomes: ['CLAIM'] },
+		])
+	})
 })

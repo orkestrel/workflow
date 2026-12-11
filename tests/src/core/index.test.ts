@@ -165,6 +165,20 @@ describe('src core entry', () => {
 				'matchesRunBounds',
 				'rejectFailure',
 				'wrapPoolError',
+				'isWorkflowStorage',
+				// === Persistence
+				'JOURNAL_RETRIES',
+				'WorkflowPersistence',
+				'buildReplayError',
+				'createWorkflowPersistence',
+				'foldEntry',
+				'inferCheckpoint',
+				'matchesLifecycleEvent',
+				'matchesTransient',
+				'normalizeSnapshot',
+				'phaseSnapshotToDefinition',
+				'replacePhase',
+				'taskSnapshotToDefinition',
 			].toSorted(),
 		)
 	})

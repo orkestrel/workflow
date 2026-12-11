@@ -16,6 +16,12 @@ import {
 } from '@src/core'
 import { isAbortHandle, isAttempt } from '@src/core'
 import {
+	createInMemoryWorkflowJournalStore,
+	createInMemoryWorkflowSnapshotStore,
+	createInMemoryWorkflowStorage,
+	isWorkflowStorage,
+} from '@src/core'
+import {
 	createLifecycle,
 	createWorkflow,
 	isClock,
@@ -1436,6 +1442,33 @@ describe('isWorkflowRegistry', () => {
 		const { proxy, revoke } = Proxy.revocable({ compile: () => null }, {})
 		revoke()
 		expect(isWorkflowRegistry(proxy)).toBe(false)
+	})
+})
+
+describe('isWorkflowStorage', () => {
+	it('accepts the in-memory storage the factory builds', () => {
+		expect(isWorkflowStorage(createInMemoryWorkflowStorage())).toBe(true)
+	})
+
+	it.for<[string, unknown]>([
+		[
+			'a bag whose jobs store lacks `clear`',
+			{ ...createInMemoryWorkflowStorage(), jobs: createInMemoryWorkflowSnapshotStore() },
+		],
+		[
+			'a bag whose journal holds no `save` method',
+			{ ...createInMemoryWorkflowStorage(), journal: { load: () => [] } },
+		],
+		['a bag without a snapshot store', { journal: createInMemoryWorkflowJournalStore() }],
+		['a null value', null],
+	])('rejects %s', ([, value]) => {
+		expect(isWorkflowStorage(value)).toBe(false)
+	})
+
+	it('rejects a revoked proxy', () => {
+		const { proxy, revoke } = Proxy.revocable(createInMemoryWorkflowStorage(), {})
+		revoke()
+		expect(isWorkflowStorage(proxy)).toBe(false)
 	})
 })
 

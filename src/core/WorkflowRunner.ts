@@ -9,6 +9,7 @@ import type {
 	TaskActivityInput,
 	TaskInterface,
 	WorkflowDefinition,
+	WorkflowEntry,
 	WorkflowEntryInput,
 	WorkflowInterface,
 	WorkflowOptions,
@@ -19,6 +20,7 @@ import type {
 	WorkflowRunnerInterface,
 	WorkflowRunnerMountOptions,
 	WorkflowRunOptions,
+	WorkflowSnapshot,
 	WorkflowStorage,
 } from './types.js'
 import type { AbortInterface } from '@orkestrel/abort'
@@ -52,23 +54,27 @@ import { createQueue, isQueueError } from '@orkestrel/queue'
 import { createTimeout, MAX_TIMEOUT_MS } from '@orkestrel/timeout'
 import { UNBOUNDED_CONCURRENCY } from './constants.js'
 import { silenceContract, workflowDefinitionContract } from './contracts.js'
-import { WorkflowError } from './errors.js'
+import { isWorkflowError, WorkflowError } from './errors.js'
 import {
 	admitDefinition,
 	admitHandlerValue,
+	buildReplayError,
 	buildWorkflowOptionError,
 	buildWorkflowOptionFields,
 	computeRunReadiness,
 	computeSweepEvent,
 	computeTaskPath,
 	definitionToSnapshot,
+	foldEntry,
 	matchesRetryable,
 	matchesRunBounds,
 	matchesTerminal,
 	normalizeTaskFailure,
 	rejectFailure,
+	wrapJournalError,
 	wrapPoolError,
 	wrapQueueError,
+	wrapSnapshotError,
 } from './helpers.js'
 import { TaskController } from './TaskController.js'
 import {
@@ -77,10 +83,16 @@ import {
 	isEmitterHooks,
 	isFlowPacer,
 	isLifecycle,
+	isPhaseDefinition,
+	isPhaseUpdate,
+	isTaskDefinition,
+	isTaskUpdate,
 	isWorkflow,
 	isWorkflowRegistry,
+	isWorkflowStorage,
 } from './validators.js'
 import { Workflow } from './Workflow.js'
+import { WorkflowPersistence } from './WorkflowPersistence.js'
 
 /**
  * Represents the shell that runs a live workflow tree: phases in order, the tasks of each phase
@@ -106,11 +118,18 @@ import { Workflow } from './Workflow.js'
  *   {@link WorkflowError} carrying it as the `cause` property; a handler error is recorded
  *   verbatim as the task failure; an abort settles the run with the `stopped` status and the
  *   `execute` call resolves.
+ * - **Durability.** With `storage`, one {@link WorkflowPersistence} writer per run journals the
+ *   opening claim before the run queue saves its job, each attempt `start` before its lease, each
+ *   settlement before the attempt's queue entry settles, and each forced status, workflow gate,
+ *   and final snapshot in order. The first failed write aborts the run, which settles with the
+ *   `stopped` status, `durable: false`, and the `fault` it names; a lost opening claim rejects.
+ *   The `restore` method reads the job store once and rebuilds each outstanding run from its
+ *   snapshot and journal.
  *
  * @typeParam TResource - The pooled resource each attempt leases
  * @param options - The {@link WorkflowRunnerMountOptions} bag, with every default applied
- * @throws Thrown when a field is missing, malformed, or unknown, when the `storage` field is
- * present, or when the pool or the run queue refuses an option, as a `SCHEDULE`
+ * @throws Thrown when a field is missing, malformed, or unknown, when `storage` arrives without
+ * `owner`, or when the pool or the run queue refuses an option, as a `SCHEDULE`
  * {@link WorkflowError}
  *
  * @example
@@ -132,9 +151,11 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 	readonly #functions: WorkflowRegistry<TResource>
 	readonly #lifecycle: LifecycleInterface
 	readonly #now: () => number
+	readonly #writer: { readonly storage: WorkflowStorage; readonly owner: string } | undefined
 	readonly #runs = new Map<string, WorkflowInterface>()
 	readonly #deferreds = new Map<WorkflowInterface, PromiseWithResolvers<WorkflowResult>>()
-	readonly #dispatched = new Map<WorkflowInterface, Promise<void>>()
+	readonly #dispatched = new Map<WorkflowInterface, Promise<unknown>>()
+	readonly #finals = new Map<WorkflowInterface, Promise<boolean>>()
 	readonly #signals = new Map<WorkflowInterface, AbortSignal>()
 	readonly #timeouts = new Map<WorkflowInterface, TimeoutInterface>()
 	readonly #budgets = new Map<WorkflowInterface, BudgetInterface<TokenUsage>>()
@@ -151,7 +172,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 	#destroying: Promise<void> | undefined
 	readonly #emitter: Emitter<WorkflowRunnerEventMap>
 	readonly #pool: PoolInterface<TResource>
-	readonly #queue: QueueInterface<string, void>
+	readonly #queue: QueueInterface<string, unknown>
 
 	constructor(options: WorkflowRunnerMountOptions<TResource>) {
 		const resolved = resolveOptionFields(
@@ -164,7 +185,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 				functions: requiredOption((value): value is WorkflowRegistry<TResource> =>
 					isWorkflowRegistry(value),
 				),
-				storage: optionalOption((value): value is WorkflowStorage => isObject(value)),
+				storage: optionalOption(isWorkflowStorage),
 				lifecycle: requiredOption(isLifecycle),
 				concurrency: optionalOption(isNumber),
 				owner: optionalOption(isNonEmptyString),
@@ -177,20 +198,25 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 				refuse: (fault) => buildWorkflowOptionError('SCHEDULE', 'new WorkflowRunner', fault),
 			},
 		)
-		if (resolved.storage !== undefined) {
-			throw new WorkflowError(
-				'new WorkflowRunner refused the options.storage field: durable runs are not wired in this version; omit options.storage',
-				{ code: 'SCHEDULE', context: { door: 'new WorkflowRunner', option: 'storage' } },
-			)
-		}
 		this.#pacer = resolved.pacer
 		this.#functions = resolved.functions
 		this.#lifecycle = resolved.lifecycle
 		this.#now = resolved.now
+		const { storage, owner } = resolved
+		if (storage === undefined) this.#writer = undefined
+		else if (owner !== undefined) this.#writer = { storage, owner }
+		// `createWorkflowRunner` draws the default token, so the class reads no host global.
+		else
+			throw buildWorkflowOptionError('SCHEDULE', 'new WorkflowRunner', {
+				reason: 'missing',
+				path: ['owner'],
+				key: 'owner',
+			})
 		const queue = attempt(() =>
-			createQueue<string, void>({
+			createQueue<string, unknown>({
 				handler: this.#dispatch.bind(this),
 				concurrency: resolved.concurrency ?? UNBOUNDED_CONCURRENCY,
+				...pickDefined({ store: resolved.storage?.jobs }),
 			}),
 		)
 		if (!queue.success) throw isQueueError(queue.error) ? wrapQueueError(queue.error) : queue.error
@@ -222,6 +248,12 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 	 * A run that settles early while it waits on a capped run queue keeps its workflow id held
 	 * until the queue reaches its entry, so an `execute` call for that id in the meantime rejects
 	 * with the `CLAIM` code by the `runAdmission-7` rule.
+	 *
+	 * With storage, the opening `execute` entry claims the run before the run queue saves its job,
+	 * so a duplicate `execute` from another runner loses the claim without touching the shared job
+	 * row. A crash between the claim and the job save leaves a run that `restore` never finds and
+	 * whose id stays claimed until the caller calls `journal.remove(id)` and `snapshots.delete(id)`.
+	 * A run that loses its claim after it opened settles `stopped` with a `fault` and resolves.
 	 */
 	execute(definition: WorkflowDefinition, options?: WorkflowRunOptions): Promise<WorkflowResult>
 	execute(
@@ -235,8 +267,29 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		return rejectFailure(attempt(() => this.#admit(subject, options)))
 	}
 
+	/**
+	 * Restores every outstanding run from storage, as {@link WorkflowRunnerInterface.restore}
+	 * states.
+	 *
+	 * @remarks
+	 * Reads the job store once and skips a run this runner already holds. Each run reads its
+	 * snapshot cache and its journal past the cached `sequence`, folds the task, gate, and forced
+	 * status entries as data and re-admits each structural entry through the entity that owns it,
+	 * then builds one tree from the fold. A replayed task result keeps its stored `timestamp`. A run
+	 * whose entry does not replay, or whose rebuilt tree the `RUN_ADMISSIONS` table refuses (a
+	 * terminal tree, an unregistered behavior, a destroyed runner), resolves with that tree,
+	 * `durable: false`, and an `initial` fault, and keeps its rows and its job. Each read is one
+	 * store call that holds no transaction open across a yield.
+	 *
+	 * @returns The results of every recovered run, in job order, after each settles
+	 * @throws Thrown when the job store cannot be read, as a `STORAGE` {@link WorkflowError}; and,
+	 * after every run settles, with the first run's rejection: a lost `restore` claim as `CLAIM`, an
+	 * unreadable snapshot or journal as `STORAGE` or `RESTORE`
+	 */
 	restore(): Promise<readonly WorkflowResult[]> {
-		return Promise.resolve([])
+		const writer = this.#writer
+		if (writer === undefined) return Promise.resolve([])
+		return this.#recover(writer.storage)
 	}
 
 	destroy(): Promise<void> {
@@ -342,18 +395,266 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		if (deadline !== undefined) this.#timeouts.set(workflow, deadline)
 		if (budget !== undefined) this.#budgets.set(workflow, budget)
 		this.#watch(workflow, folded)
-		this.#record(workflow, { event: 'execute', path: [], snapshot })
-		this.#emitter.emit('start', workflow)
-		if (admission.stopped) {
+		const persistence = this.#persist(workflow, undefined)
+		if (persistence === undefined) {
+			this.#emitter.emit('start', workflow)
+			this.#open(workflow, admission.stopped)
+			return deferred.promise
+		}
+		const opening = { ...snapshot, sequence: 0 }
+		void this.#claim(workflow, persistence, { event: 'execute', path: [], snapshot: opening }, () =>
+			this.#open(workflow, admission.stopped),
+		)
+		return deferred.promise
+	}
+
+	#persist(
+		workflow: WorkflowInterface,
+		sequence: number | undefined,
+	): WorkflowPersistenceInterface | undefined {
+		const writer = this.#writer
+		if (writer === undefined) return undefined
+		const persistence = new WorkflowPersistence({
+			workflow,
+			storage: writer.storage,
+			owner: writer.owner,
+			now: this.#now,
+			...pickDefined({ sequence }),
+		})
+		this.#persistences.set(workflow, persistence)
+		return persistence
+	}
+
+	// Journals the claim before the run queue saves its job; a refused claim settles the run here.
+	async #claim(
+		workflow: WorkflowInterface,
+		persistence: WorkflowPersistenceInterface,
+		entry: WorkflowEntryInput,
+		proceed: () => void,
+	): Promise<void> {
+		const claimed = await settle(() => persistence.record(entry))
+		if (!claimed.success) this.#fault(workflow, claimed.error)
+		if (!claimed.success || !claimed.value) {
 			this.#stop(workflow)
 			this.#runs.delete(workflow.id)
-			return deferred.promise
+			return
+		}
+		this.#emitter.emit('start', workflow)
+		proceed()
+	}
+
+	#open(workflow: WorkflowInterface, stopped: boolean): void {
+		if (stopped) {
+			this.#stop(workflow)
+			this.#runs.delete(workflow.id)
+			return
 		}
 		const enqueued = rejectFailure(
 			attempt(() => this.#queue.enqueue(workflow.id, { id: workflow.id })),
 		)
 		void enqueued.then(this.#leave.bind(this, workflow), this.#evict.bind(this, workflow))
+	}
+
+	async #recover(storage: WorkflowStorage): Promise<readonly WorkflowResult[]> {
+		const jobs = await settle(() => storage.jobs.load())
+		if (!jobs.success) {
+			throw new WorkflowError('WorkflowRunner.restore could not read the run queue job store', {
+				code: 'STORAGE',
+				cause: jobs.error,
+				context: { operation: 'load' },
+			})
+		}
+		const ids = [...new Set(jobs.value.map((job) => job.input))].filter((id) => !this.#runs.has(id))
+		const outcomes = await Promise.allSettled(ids.map((id) => this.#revive(storage, id)))
+		const rejected = outcomes.find((outcome) => outcome.status === 'rejected')
+		if (rejected !== undefined) throw rejected.reason
+		return Object.freeze(
+			outcomes.flatMap((outcome) => (outcome.status === 'fulfilled' ? [outcome.value] : [])),
+		)
+	}
+
+	// Rebuilds one run from its snapshot cache and the journal past it; each read is one store call.
+	async #revive(storage: WorkflowStorage, id: string): Promise<WorkflowResult> {
+		const cached = await settle(() => storage.snapshots.get(id))
+		if (!cached.success) throw wrapSnapshotError(cached.error, 'get', id)
+		const after = cached.value?.sequence
+		const loaded = await settle(() =>
+			after === undefined ? storage.journal.load(id) : storage.journal.load(id, after),
+		)
+		if (!loaded.success) throw wrapJournalError(loaded.error, 'load', id)
+		const [opening, ...rest] = loaded.value
+		const base =
+			cached.value ??
+			(opening?.event === 'execute' && opening.sequence === 0 ? opening.snapshot : undefined)
+		if (base === undefined) {
+			throw new WorkflowError(
+				`Run ${preview(id)} holds a job but no snapshot cache and no opening execute entry at sequence 0; remove its job, journal, and snapshot rows`,
+				{ code: 'RESTORE', context: { workflow: id } },
+			)
+		}
+		const replayed = cached.value === undefined ? rest : loaded.value
+		const [folded, refusal] = replayed.reduce<
+			readonly [WorkflowSnapshot, WorkflowError | undefined]
+		>(
+			(state, entry) => (state[1] === undefined ? this.#replay(state[0], entry) : state),
+			[{ ...base, sequence: after ?? 0 }, undefined],
+		)
+		const workflow = new Workflow(folded, { lifecycle: this.#lifecycle, now: this.#now })
+		if (refusal !== undefined) return this.#refuse(workflow, refusal)
+		return this.#adopt(workflow, folded.sequence)
+	}
+
+	#replay(
+		snapshot: WorkflowSnapshot,
+		entry: WorkflowEntry,
+	): readonly [WorkflowSnapshot, WorkflowError | undefined] {
+		const structural =
+			entry.event === 'add' ||
+			entry.event === 'remove' ||
+			entry.event === 'move' ||
+			entry.event === 'update'
+		const folded = structural
+			? this.#rebuild(snapshot, entry)
+			: foldEntry(snapshot, entry, this.#lifecycle)
+		return folded.success ? [folded.value, undefined] : [snapshot, folded.error]
+	}
+
+	// Re-admits one structural edit through the entity that owns it, over a tree stamped at the entry time.
+	#rebuild(
+		snapshot: WorkflowSnapshot,
+		entry: WorkflowEntry,
+	): Result<WorkflowSnapshot, WorkflowError> {
+		if (entry.sequence !== snapshot.sequence + 1) {
+			return failure(buildReplayError(entry, `it does not follow sequence ${snapshot.sequence}`))
+		}
+		const edited = attempt(() => {
+			const tree = new Workflow(snapshot, {
+				lifecycle: this.#lifecycle,
+				now: () => entry.timestamp,
+			})
+			const [phaseId, taskId] = entry.path
+			const phase = phaseId === undefined ? undefined : tree.phase(phaseId)
+			const outcome =
+				phaseId === undefined
+					? failure(buildReplayError(entry, 'it names no node'))
+					: taskId === undefined
+						? this.#edit(tree, phaseId, entry)
+						: phase === undefined
+							? failure(buildReplayError(entry, 'it names no phase'))
+							: this.#change(phase, taskId, entry)
+			return outcome.success
+				? success({ ...tree.snapshot(), sequence: entry.sequence })
+				: failure(outcome.error)
+		})
+		if (edited.success) return edited.value
+		return failure(
+			isWorkflowError(edited.error) && edited.error.code === 'RESTORE'
+				? edited.error
+				: buildReplayError(entry, errorToMessage(edited.error)),
+		)
+	}
+
+	#edit(
+		tree: WorkflowInterface,
+		id: string,
+		entry: WorkflowEntry,
+	): Result<PhaseInterface, WorkflowError> {
+		const { event, definition, index, patch } = entry
+		if (event === 'add' && isPhaseDefinition(definition) && definition.id === id) {
+			return tree.add(definition, index)
+		}
+		if (event === 'remove') return tree.remove(id)
+		if (event === 'move' && index !== undefined) return tree.move(id, index)
+		if (event === 'update' && isPhaseUpdate(patch)) return tree.update(id, patch)
+		return failure(buildReplayError(entry, 'it carries no phase definition, index, or patch'))
+	}
+
+	#change(
+		phase: PhaseInterface,
+		id: string,
+		entry: WorkflowEntry,
+	): Result<TaskInterface, WorkflowError> {
+		const { event, definition, index, patch } = entry
+		if (event === 'add' && isTaskDefinition(definition) && definition.id === id) {
+			return phase.add(definition, index)
+		}
+		if (event === 'remove') return phase.remove(id)
+		if (event === 'move' && index !== undefined) return phase.move(id, index)
+		if (event === 'update' && isTaskUpdate(patch)) return phase.update(id, patch)
+		return failure(buildReplayError(entry, 'it carries no task definition, index, or patch'))
+	}
+
+	// Settles a recovered run whose rows do not continue, with the tree its replay reached.
+	#refuse(workflow: WorkflowInterface, error: WorkflowError): WorkflowResult {
+		return Object.freeze({
+			workflow,
+			status: workflow.status,
+			results: workflow.results(),
+			durable: false,
+			fault: Object.freeze({ checkpoint: 'initial', message: error.message }),
+		})
+	}
+
+	// Admits a recovered tree through `RUN_ADMISSIONS`, reading a `running` tree as ready.
+	#adopt(workflow: WorkflowInterface, sequence: number): Promise<WorkflowResult> {
+		const snapshot = workflow.snapshot()
+		const tree = computeRunReadiness(
+			snapshot,
+			this.#destroying !== undefined,
+			Object.keys(this.#functions),
+			true,
+		)
+		const valid = matchesRunBounds(snapshot, undefined, MAX_TIMEOUT_MS)
+		const admission = this.#lifecycle.admit({
+			tree,
+			valid,
+			claim: this.#runs.has(workflow.id) ? 'lost' : 'claimed',
+			aborted: false,
+		})
+		if (!admission.admitted) {
+			const message = this.#describe(workflow, admission.rule, tree, valid, undefined)
+			return Promise.resolve(
+				this.#refuse(
+					workflow,
+					new WorkflowError(message, { code: 'RESTORE', context: { workflow: workflow.id } }),
+				),
+			)
+		}
+		const run = createAbort({ id: workflow.id })
+		const deferred = Promise.withResolvers<WorkflowResult>()
+		this.#runs.set(workflow.id, workflow)
+		this.#deferreds.set(workflow, deferred)
+		this.#aborts.set(workflow, run)
+		this.#signals.set(workflow, run.signal)
+		this.#watch(workflow, run.signal)
+		const persistence = this.#persist(workflow, sequence)
+		if (persistence !== undefined) {
+			void this.#claim(workflow, persistence, { event: 'restore', path: [] }, () => {
+				this.#reap(workflow)
+				this.#open(workflow, admission.stopped)
+			})
+		}
 		return deferred.promise
+	}
+
+	// Fails each recovered `running` task with no attempt left, through the lifecycle, with the `recovery` origin.
+	#reap(workflow: WorkflowInterface): void {
+		for (const task of workflow.phases.phases().flatMap((phase) => phase.tasks.tasks())) {
+			if (task.status !== 'running' || matchesRetryable(task.attempts, task.retries)) continue
+			const transition = this.#lifecycle.transition({
+				from: task.status,
+				event: 'fail',
+				retryable: false,
+			})
+			if (!transition.accepted) continue
+			task.fail(
+				normalizeTaskFailure({
+					origin: 'recovery',
+					message: `Attempt ${task.attempts} of task ${preview(task.id)} was running when its run stopped, and the task has no attempt left`,
+				}),
+			)
+			void this.#enact(task, 'fail', transition.rule)
+		}
 	}
 
 	// Names the refused field, the rule, and what a run admits, so one message carries the remedy.
@@ -441,7 +742,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 	}
 
 	#pace(workflow: WorkflowInterface, event: 'pause' | 'resume'): void {
-		this.#record(workflow, { event, path: [] })
+		void this.#record(workflow, { event, path: [] })
 		for (const phase of this.#queues.keys()) {
 			if (phase.workflow === workflow) this.#hold(phase)
 		}
@@ -459,11 +760,11 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		if (!this.#signals.has(workflow)) return
 		if (!matchesTerminal(workflow.status)) {
 			workflow.stop()
-			this.#record(workflow, { event: 'stop', path: [] })
+			void this.#record(workflow, { event: 'stop', path: [] })
 		}
 		this.#abort(workflow)
 		if (!this.#dispatched.has(workflow)) {
-			this.#finish(workflow)
+			void this.#finish(workflow)
 			this.#settle(workflow)
 		}
 	}
@@ -476,7 +777,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		this.#aborts.get(workflow)?.abort(error)
 	}
 
-	#dispatch(id: string): Promise<void> {
+	#dispatch(id: string): Promise<unknown> {
 		const workflow = this.#runs.get(id)
 		// A run a bound settled while it waited holds no deferred, so its entry does nothing.
 		if (workflow === undefined || !this.#deferreds.has(workflow)) return Promise.resolve()
@@ -504,17 +805,18 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		}
 		if (this.#destroying === undefined) this.#fault(workflow, error)
 		this.#abort(workflow)
-		this.#finish(workflow)
+		void this.#finish(workflow)
 		this.#settle(workflow)
 	}
 
-	#crash(workflow: WorkflowInterface, error: unknown): void {
+	#crash(workflow: WorkflowInterface, error: unknown): Promise<unknown> {
 		this.#fault(workflow, error)
-		this.#finish(workflow)
+		return this.#finish(workflow)
 	}
 
-	#finish(workflow: WorkflowInterface): void {
-		if (!this.#signals.has(workflow)) return
+	// Returns the final snapshot write, so the run queue removes a durable run's job after it.
+	#finish(workflow: WorkflowInterface): Promise<unknown> {
+		if (!this.#signals.has(workflow)) return this.#finals.get(workflow) ?? Promise.resolve()
 		this.#sweep(workflow, workflow.phases.phases())
 		this.#detach(workflow)
 		this.#timeouts.get(workflow)?.clear()
@@ -522,14 +824,28 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		this.#signals.delete(workflow)
 		this.#aborts.delete(workflow)
 		this.#budgets.delete(workflow)
-		this.#finalize(workflow)
+		const persistence = this.#persistences.get(workflow)
+		if (persistence === undefined) return Promise.resolve()
+		const final = persistence.finalize()
+		this.#finals.set(workflow, final)
+		return final
 	}
 
+	// Settles at once without storage, and after the final snapshot write with it.
 	#settle(workflow: WorkflowInterface): void {
+		const final = this.#finals.get(workflow)
+		if (final === undefined) this.#publish(workflow, undefined)
+		else void final.then(this.#publish.bind(this, workflow))
+	}
+
+	#publish(workflow: WorkflowInterface, durable: boolean | undefined): void {
 		const deferred = this.#deferreds.get(workflow)
 		if (deferred === undefined) return
+		const persistence = this.#persistences.get(workflow)
 		this.#deferreds.delete(workflow)
 		this.#dispatched.delete(workflow)
+		this.#persistences.delete(workflow)
+		this.#finals.delete(workflow)
 		if (this.#faults.has(workflow)) {
 			const fault = this.#faults.get(workflow)
 			this.#faults.delete(workflow)
@@ -540,6 +856,9 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 			workflow,
 			status: workflow.status,
 			results: workflow.results(),
+			...(persistence === undefined
+				? {}
+				: { durable: durable === true, ...pickDefined({ fault: persistence.fault }) }),
 		})
 		deferred.resolve(result)
 		this.#emitter.emit('finish', result)
@@ -571,7 +890,11 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		if (!signal.aborted) throw error
 	}
 
-	#start(workflow: WorkflowInterface, phase: PhaseInterface, signal: AbortSignal): Promise<void> {
+	#start(
+		workflow: WorkflowInterface,
+		phase: PhaseInterface,
+		signal: AbortSignal,
+	): Promise<unknown> {
 		if (signal.aborted || matchesTerminal(phase.status)) return Promise.resolve()
 		const tasks = phase.tasks.tasks()
 		// A phase with no task derives the `pending` status forever, so the runner moves it through the `skip` row.
@@ -581,11 +904,9 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 				event: 'skip',
 				retryable: false,
 			})
-			if (transition.accepted) {
-				phase.skip()
-				this.#record(workflow, { event: 'skip', path: [phase.id], rule: transition.rule })
-			}
-			return Promise.resolve()
+			if (!transition.accepted) return Promise.resolve()
+			phase.skip()
+			return this.#record(workflow, { event: 'skip', path: [phase.id], rule: transition.rule })
 		}
 		const construction = attempt(() =>
 			createQueue<TaskInterface, LifecycleEvent | undefined>({
@@ -615,8 +936,9 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 			phase.emitter.off('skip', abort)
 			phase.emitter.off('add', append)
 		})
+		// A recovered `running` task holds no attempt yet, so it launches beside the pending ones.
 		for (const task of tasks) {
-			if (task.status === 'pending') void this.#launch(phase, task)
+			if (!matchesTerminal(task.status)) void this.#launch(phase, task)
 		}
 		return this.#drain(phase).then(this.#conclude.bind(this, phase))
 	}
@@ -710,12 +1032,14 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		}
 		task.start()
 		const ordinal = task.attempts
-		this.#record(task.workflow, {
+		const started = this.#record(task.workflow, {
 			event: 'start',
 			path: computeTaskPath(task),
 			attempt: ordinal,
 			rule: transition.rule,
 		})
+		// The `start` entry precedes the lease; a failed write has already aborted the run.
+		if (this.#persistences.has(task.workflow) && !(await started)) return undefined
 		const handle = createAbort({ id: `${abort.id}:${ordinal}`, signal: abort.signal })
 		const deadline =
 			task.timeout === undefined
@@ -741,7 +1065,10 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 				rejected: handled === undefined || !handled.success,
 				retryable: matchesRetryable(task.attempts, task.retries),
 			})
-			return this.#apply(task, settlement, handled ?? failure(signal.reason))
+			const [event, written] = this.#apply(task, settlement, handled ?? failure(signal.reason))
+			// The settlement entry precedes the queue entry's settle, which the next phase waits on.
+			if (this.#persistences.has(task.workflow)) await written
+			return event
 		} finally {
 			task.emitter.off('report', arm)
 			task.emitter.off('pulse', arm)
@@ -850,16 +1177,16 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		task: TaskInterface,
 		settlement: SettlementResult,
 		outcome: Result<JSONValue, unknown>,
-	): LifecycleEvent | undefined {
+	): readonly [LifecycleEvent | undefined, Promise<boolean>] {
 		const { event } = settlement
 		const transition = this.#lifecycle.transition({
 			from: task.status,
 			event,
 			retryable: matchesRetryable(task.attempts, task.retries),
 		})
-		if (!transition.accepted) return undefined
-		// The next attempt launches through the same table from the phase queue.
-		if (event === 'start') return event
+		if (!transition.accepted) return [undefined, Promise.resolve(true)]
+		// The next attempt launches through the same table from the phase queue, whose `start` entry records it.
+		if (event === 'start') return [event, Promise.resolve(true)]
 		if (event === 'complete' && outcome.success) task.complete(outcome.value)
 		else if (event === 'fail') {
 			task.fail(
@@ -872,9 +1199,9 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 				}),
 			)
 		}
-		this.#enact(task, event, transition.rule)
+		const written = this.#enact(task, event, transition.rule)
 		if (event === 'fail' && task.phase.bail) this.#abort(task.phase)
-		return event
+		return [event, written]
 	}
 
 	// Settles each task no attempt holds: a running task as an aborted attempt, a pending one by its cause.
@@ -891,15 +1218,15 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 						}).event
 					: computeSweepEvent(workflow.status, task.phase.status)
 			const transition = this.#lifecycle.transition({ from: task.status, event, retryable: false })
-			if (transition.accepted) this.#enact(task, event, transition.rule)
+			if (transition.accepted) void this.#enact(task, event, transition.rule)
 		}
 	}
 
 	// Moves a task by `stop` or `skip` and records any accepted event with its result.
-	#enact(task: TaskInterface, event: LifecycleEvent, rule: string): void {
+	#enact(task: TaskInterface, event: LifecycleEvent, rule: string): Promise<boolean> {
 		if (event === 'stop') task.stop()
 		else if (event === 'skip') task.skip()
-		this.#record(task.workflow, {
+		return this.#record(task.workflow, {
 			event,
 			path: computeTaskPath(task),
 			rule,
@@ -907,17 +1234,21 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		})
 	}
 
-	#record(workflow: WorkflowInterface, entry: WorkflowEntryInput): void {
+	// Journals one entry of a durable run in call order; a failed write aborts the run, which settles with the fault.
+	#record(workflow: WorkflowInterface, entry: WorkflowEntryInput): Promise<boolean> {
 		const persistence = this.#persistences.get(workflow)
-		if (persistence === undefined) return
-		void persistence.record(entry).then(undefined, this.#fault.bind(this, workflow))
+		if (persistence === undefined || this.#finals.has(workflow)) return Promise.resolve(true)
+		return persistence
+			.record(entry)
+			.then(this.#check.bind(this, workflow), this.#lose.bind(this, workflow))
 	}
 
-	#finalize(workflow: WorkflowInterface): void {
-		const persistence = this.#persistences.get(workflow)
-		if (persistence === undefined) return
-		this.#persistences.delete(workflow)
-		const detach = persistence.detach.bind(persistence)
-		void persistence.finalize().then(detach, detach)
+	#check(workflow: WorkflowInterface, stored: boolean): boolean {
+		return stored || this.#lose(workflow)
+	}
+
+	#lose(workflow: WorkflowInterface): boolean {
+		this.#aborts.get(workflow)?.abort()
+		return false
 	}
 }

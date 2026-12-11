@@ -24,7 +24,12 @@ import {
 	InMemoryWorkflowSnapshotStore,
 	WORKFLOW_TABLES,
 } from '@src/core'
-import { createWorkflowRunner, WorkflowRunner } from '@src/core'
+import {
+	createWorkflowPersistence,
+	createWorkflowRunner,
+	WorkflowPersistence,
+	WorkflowRunner,
+} from '@src/core'
 import { createDatabase, createInMemoryDriver, isDatabaseError } from '@orkestrel/database'
 import { createLogicalReasoner, createReason, isReasonError } from '@orkestrel/reason'
 import { createRecorder, requireValue } from '@orkestrel/test'
@@ -552,14 +557,34 @@ describe('createWorkflowRunner', () => {
 		await runner.destroy()
 	})
 
-	it('throws a `SCHEDULE` error for a storage option, because durable runs are not wired', () => {
-		expect(() => createWorkflowRunner({ storage: createInMemoryWorkflowStorage() })).toThrow(
-			expect.objectContaining({
-				name: 'WorkflowError',
-				code: 'SCHEDULE',
-				context: { door: 'new WorkflowRunner', option: 'storage' },
-			}),
-		)
+	it('mounts a durable runner over a storage option and refuses a storage bag that lacks a store', async () => {
+		const storage = createInMemoryWorkflowStorage()
+		const runner = createWorkflowRunner({
+			storage,
+			owner: 'runner-a',
+			functions: { compile: () => null },
+		})
+		const result = await runner.execute({
+			id: 'release',
+			name: 'Release',
+			phases: [
+				{
+					id: 'build',
+					name: 'Build',
+					tasks: [{ id: 'compile', name: 'Compile', behavior: 'compile' }],
+				},
+			],
+		})
+		expect([result.durable, (await storage.journal.load('release'))[0]?.owner]).toStrictEqual([
+			true,
+			'runner-a',
+		])
+		expect(() =>
+			Reflect.apply(createWorkflowRunner, undefined, [
+				{ storage: { ...storage, jobs: storage.snapshots } },
+			]),
+		).toThrow(expect.objectContaining({ name: 'WorkflowError', code: 'SCHEDULE' }))
+		await runner.destroy()
 	})
 
 	it('passes the supplied clock to the runner it mounts', async () => {
@@ -678,5 +703,33 @@ describe('createWorkflowRunner', () => {
 		expect(() => createWorkflowRunner({ pacer: Object({ yield: 'now' }) })).toThrow(
 			expect.objectContaining({ code: 'SCHEDULE', context: { door: 'createWorkflowRunner' } }),
 		)
+	})
+})
+
+describe('createWorkflowPersistence', () => {
+	it('returns a `WorkflowPersistence` writer that resumes after the sequence it receives', async () => {
+		const storage = createInMemoryWorkflowStorage()
+		const workflow = createWorkflow({ id: 'release', name: 'Release', phases: [] })
+		const persistence = createWorkflowPersistence({
+			workflow,
+			storage,
+			owner: 'runner-a',
+			now: () => 3,
+			sequence: 2,
+		})
+		expect(persistence).toBeInstanceOf(WorkflowPersistence)
+		expect([
+			await persistence.record({ event: 'restore', path: [] }),
+			persistence.sequence,
+		]).toStrictEqual([true, 3])
+		expect(() =>
+			createWorkflowPersistence({
+				workflow,
+				storage,
+				owner: 'runner-a',
+				now: () => 3,
+				sequence: 1.5,
+			}),
+		).toThrow(expect.objectContaining({ code: 'SCHEDULE' }))
 	})
 })

@@ -13,6 +13,8 @@ import type {
 	WorkflowManagerInterface,
 	WorkflowManagerOptions,
 	WorkflowOptions,
+	WorkflowPersistenceInterface,
+	WorkflowPersistenceOptions,
 	WorkflowEntryRow,
 	WorkflowJournalStoreInterface,
 	WorkflowSnapshotRow,
@@ -65,9 +67,11 @@ import {
 	isSnapshotStore,
 	isWorkflowDatabase,
 	isWorkflowRegistry,
+	isWorkflowStorage,
 } from './validators.js'
 import { Workflow } from './Workflow.js'
 import { WorkflowManager } from './WorkflowManager.js'
+import { WorkflowPersistence } from './WorkflowPersistence.js'
 import { WorkflowRunner } from './WorkflowRunner.js'
 
 /**
@@ -418,6 +422,33 @@ export function createInMemoryWorkflowStorage(): WorkflowStorage {
 // === Runner
 
 /**
+ * Creates the {@link WorkflowPersistenceInterface} journal writer of one durable run over a live
+ * tree and its storage.
+ *
+ * @param options - The {@link WorkflowPersistenceOptions} bag
+ * @returns The writer, observing the tree's structural edits
+ * @throws Thrown when a field is missing, malformed, or unknown, as a `SCHEDULE`
+ * `WorkflowError` instance
+ *
+ * @example
+ * ```ts
+ * // RELEASE_TREE: a live workflow tree whose id is `release`
+ * const persistence = createWorkflowPersistence({
+ * 	workflow: RELEASE_TREE,
+ * 	storage: createInMemoryWorkflowStorage(),
+ * 	owner: 'runner-a',
+ * 	now: () => 1_700_000_000_000,
+ * })
+ * persistence.sequence // -1
+ * ```
+ */
+export function createWorkflowPersistence(
+	options: WorkflowPersistenceOptions,
+): WorkflowPersistenceInterface {
+	return new WorkflowPersistence(options)
+}
+
+/**
  * Creates a {@link WorkflowRunnerInterface} that runs live workflow trees, without a pool or with
  * one, over one evaluator, one clock, and one pacer.
  *
@@ -434,8 +465,8 @@ export function createInMemoryWorkflowStorage(): WorkflowStorage {
  *
  * @param options - The {@link WorkflowRunnerOptions} or {@link PooledWorkflowRunnerOptions} bag
  * @returns The runner, holding no run
- * @throws Thrown when an option is malformed or unknown, when the `storage` option is present, or
- * when the pool or the run queue refuses an option, as a `SCHEDULE` `WorkflowError` instance
+ * @throws Thrown when an option is malformed or unknown, or when the pool or the run queue refuses
+ * an option, as a `SCHEDULE` `WorkflowError` instance
  *
  * @example
  * ```ts
@@ -465,7 +496,7 @@ export function createWorkflowRunner(
 				(value): value is WorkflowRegistry<unknown> => isWorkflowRegistry(value),
 				{},
 			),
-			storage: optionalOption((value): value is WorkflowStorage => isObject(value)),
+			storage: optionalOption(isWorkflowStorage),
 			lifecycle: lazyOption(isLifecycle, () => new Lifecycle()),
 			concurrency: optionalOption(isNumber),
 			owner: lazyOption(isNonEmptyString, () => globalThis.crypto.randomUUID()),

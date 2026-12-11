@@ -5,6 +5,22 @@ import type {
 	PhaseSnapshot,
 	TaskFailure,
 	TaskResult,
+	WorkflowEntry,
+	WorkflowEntryEvent,
+	WorkflowEntryInput,
+	WorkflowSnapshot,
+} from '@src/core'
+import {
+	buildReplayError,
+	foldEntry,
+	inferCheckpoint,
+	LIFECYCLE_EVENTS,
+	matchesLifecycleEvent,
+	matchesTransient,
+	normalizeSnapshot,
+	phaseSnapshotToDefinition,
+	replacePhase,
+	taskSnapshotToDefinition,
 } from '@src/core'
 import {
 	admitDefinition,
@@ -88,6 +104,7 @@ import {
 	isNonEmptyString,
 	optionalOf,
 	resolveOptionFields,
+	success,
 } from '@orkestrel/contract'
 import { QueueError } from '@orkestrel/queue'
 import { createAtom, createCompound, createRule } from '@orkestrel/reason'
@@ -1883,6 +1900,340 @@ describe('computeRunReadiness', () => {
 			computeRunReadiness(settled, false, []),
 			computeRunReadiness(snapshot, false, []),
 		]).toStrictEqual(['ready', 'unresolved'])
+	})
+
+	it('reads a recovered running tree on to ready or unresolved, and a recovered terminal tree as terminal', () => {
+		const started = createWorkflow(RUNNER_DEFINITION)
+		started.phase('build')?.task('compile')?.start()
+		const stopped = createWorkflow(RUNNER_DEFINITION)
+		stopped.stop()
+		expect([
+			computeRunReadiness(started.snapshot(), false, ['compile'], true),
+			computeRunReadiness(started.snapshot(), false, [], true),
+			computeRunReadiness(stopped.snapshot(), false, ['compile'], true),
+		]).toStrictEqual(['ready', 'unresolved', 'terminal'])
+	})
+})
+
+describe('matchesTransient', () => {
+	it.for<[boolean, string, unknown]>([
+		[
+			true,
+			'a storage refusal whose cause is retryable',
+			new WorkflowError('busy', { code: 'STORAGE', cause: { context: { retryable: true } } }),
+		],
+		[
+			false,
+			'a storage refusal whose cause is not retryable',
+			new WorkflowError('full', { code: 'STORAGE', cause: { context: { retryable: false } } }),
+		],
+		[
+			false,
+			'a storage refusal with a plain error cause',
+			new WorkflowError('full', { code: 'STORAGE', cause: new Error('disk') }),
+		],
+		[
+			false,
+			'a claim refusal whose cause is retryable',
+			new WorkflowError('claimed', { code: 'CLAIM', cause: { context: { retryable: true } } }),
+		],
+		[
+			false,
+			'a foreign value carrying the retryable context',
+			{ code: 'STORAGE', cause: { context: { retryable: true } } },
+		],
+		[
+			false,
+			'a storage refusal whose cause context throws on read',
+			new WorkflowError('busy', {
+				code: 'STORAGE',
+				cause: Object.defineProperty({}, 'context', {
+					get: () => {
+						throw new Error('unreadable')
+					},
+				}),
+			}),
+		],
+	])('answers %s for %s', ([expected, , error]) => {
+		expect(matchesTransient(error)).toBe(expected)
+	})
+})
+
+describe('inferCheckpoint', () => {
+	it.for<{ entry: WorkflowEntryInput; checkpoint: string }>([
+		{ entry: { event: 'execute', path: [] }, checkpoint: 'initial' },
+		{ entry: { event: 'restore', path: [] }, checkpoint: 'initial' },
+		{ entry: { event: 'start', path: ['build', 'compile'], attempt: 1 }, checkpoint: 'attempt' },
+		{ entry: { event: 'fail', path: ['build', 'compile'] }, checkpoint: 'settlement' },
+		{ entry: { event: 'stop', path: ['build', 'compile'] }, checkpoint: 'settlement' },
+		{ entry: { event: 'add', path: ['build', 'compile'] }, checkpoint: 'change' },
+		{ entry: { event: 'skip', path: ['build'] }, checkpoint: 'change' },
+		{ entry: { event: 'pause', path: [] }, checkpoint: 'change' },
+	])(
+		'names the $checkpoint checkpoint for the $entry.event entry at path $entry.path',
+		({ entry, checkpoint }) => {
+			expect(inferCheckpoint(entry)).toBe(checkpoint)
+		},
+	)
+})
+
+describe('matchesLifecycleEvent', () => {
+	it('accepts each lifecycle event and refuses each other journal event', () => {
+		const others: readonly WorkflowEntryEvent[] = [
+			'execute',
+			'add',
+			'remove',
+			'move',
+			'update',
+			'pause',
+			'resume',
+			'restore',
+		]
+		expect(LIFECYCLE_EVENTS.every((event) => matchesLifecycleEvent(event))).toBe(true)
+		expect(others.some((event) => matchesLifecycleEvent(event))).toBe(false)
+	})
+})
+
+describe('buildReplayError', () => {
+	it('builds a `RESTORE` error naming the entry, its event, its path, and the reason', () => {
+		const error = buildReplayError(
+			{
+				id: 'release:0000000000000003',
+				run: 'release',
+				sequence: 3,
+				event: 'fail',
+				owner: 'a',
+				timestamp: 1,
+				path: ['build', 'compile'],
+			},
+			'it names no task',
+		)
+		expect([error.code, error.context]).toStrictEqual([
+			'RESTORE',
+			{ id: 'release:0000000000000003', event: 'fail' },
+		])
+		expect(error.message).toContain('it names no task')
+		expect(error.message).toContain('build')
+	})
+})
+
+describe('normalizeSnapshot', () => {
+	it('derives each phase and the workflow from their children and keeps each override', () => {
+		const snapshot = createWorkflow(FOLD_DEFINITION).snapshot()
+		const phase = requireValue(snapshot.phases[0])
+		const skipped: LifecycleStatus = 'skipped'
+		const stale: WorkflowSnapshot = {
+			...snapshot,
+			paused: true,
+			phases: [
+				{ ...phase, tasks: phase.tasks.map((task) => ({ ...task, status: skipped })) },
+				...snapshot.phases.slice(1),
+			],
+		}
+		const normalized = normalizeSnapshot(stale, LIFECYCLE_FIXTURE)
+		const overridden = normalizeSnapshot({ ...stale, override: 'stopped' }, LIFECYCLE_FIXTURE)
+		expect([normalized.phases[0]?.status, normalized.status, normalized.paused]).toStrictEqual([
+			'skipped',
+			'running',
+			true,
+		])
+		expect([overridden.status, overridden.paused]).toStrictEqual(['stopped', false])
+	})
+})
+
+const FOLD_DEFINITION = Object.freeze({
+	id: 'release',
+	name: 'Release',
+	phases: [
+		{ id: 'build', name: 'Build', tasks: [{ id: 'lint', name: 'Lint' }] },
+		{ id: 'ship', name: 'Ship', tasks: [{ id: 'upload', name: 'Upload' }] },
+	],
+})
+const FOLD_OPENING = createWorkflow(FOLD_DEFINITION, { now: () => 1 }).snapshot()
+const FOLD_START: WorkflowEntry = Object.freeze({
+	id: 'release:1',
+	run: 'release',
+	sequence: 1,
+	event: 'start',
+	owner: 'runner-a',
+	timestamp: 41,
+	path: ['build', 'lint'],
+})
+const FOLD_STARTED = foldEntry(FOLD_OPENING, FOLD_START, LIFECYCLE_FIXTURE)
+const FOLD_RUNNING = FOLD_STARTED.success ? FOLD_STARTED.value : FOLD_OPENING
+const FOLD_RESULT: TaskResult = Object.freeze({
+	task: {
+		id: 'lint',
+		name: 'Lint',
+		phase: { id: 'build', name: 'Build', workflow: { id: 'release', name: 'Release' } },
+	},
+	phase: { id: 'build', name: 'Build', workflow: { id: 'release', name: 'Release' } },
+	workflow: { id: 'release', name: 'Release' },
+	status: 'completed',
+	result: success('linted'),
+	timestamp: 42,
+})
+const FOLD_SHIPPED = replacePhase(FOLD_OPENING, {
+	...requireValue(FOLD_OPENING.phases[1]),
+	override: 'skipped',
+	status: 'skipped',
+})
+
+describe('foldEntry', () => {
+	it('moves a task through a start and restores a stored result verbatim', () => {
+		const stored = requireValue(
+			createWorkflow(FOLD_DEFINITION, { now: () => 9 })
+				.phase('build')
+				?.task('lint'),
+		)
+		stored.start()
+		stored.complete('linted')
+		const completed = foldEntry(
+			FOLD_RUNNING,
+			{ ...FOLD_START, sequence: 2, event: 'complete', result: requireValue(stored.result) },
+			LIFECYCLE_FIXTURE,
+		)
+		const lint = completed.success ? completed.value.phases[0]?.tasks[0] : undefined
+		expect([
+			FOLD_RUNNING.phases[0]?.tasks[0]?.activity?.updated,
+			FOLD_RUNNING.status,
+			lint?.status,
+			lint?.attempts,
+			lint?.result,
+			completed.success && completed.value.sequence,
+		]).toStrictEqual([41, 'running', 'completed', 1, stored.result, 2])
+	})
+
+	it('folds a restore claim, a gate, and a forced phase and workflow status', () => {
+		const restored = foldEntry(
+			FOLD_OPENING,
+			{ ...FOLD_START, event: 'restore', path: [] },
+			LIFECYCLE_FIXTURE,
+		)
+		const paused = foldEntry(
+			FOLD_OPENING,
+			{ ...FOLD_START, event: 'pause', path: [] },
+			LIFECYCLE_FIXTURE,
+		)
+		const skipped = foldEntry(
+			FOLD_OPENING,
+			{ ...FOLD_START, event: 'skip', path: ['ship'] },
+			LIFECYCLE_FIXTURE,
+		)
+		const stopped = foldEntry(
+			FOLD_OPENING,
+			{ ...FOLD_START, event: 'stop', path: [] },
+			LIFECYCLE_FIXTURE,
+		)
+		expect([
+			restored.success && restored.value.phases,
+			paused.success && paused.value.paused,
+			skipped.success && skipped.value.phases[1]?.status,
+			stopped.success && stopped.value.status,
+		]).toStrictEqual([FOLD_OPENING.phases, true, 'skipped', 'stopped'])
+	})
+
+	it.for<[string, WorkflowSnapshot, WorkflowEntry, string]>([
+		[
+			'a sequence gap',
+			FOLD_OPENING,
+			{ ...FOLD_START, sequence: 2 },
+			'it does not follow sequence 0',
+		],
+		[
+			'a refused transition',
+			FOLD_OPENING,
+			{ ...FOLD_START, event: 'complete', result: FOLD_RESULT },
+			'TASK_TRANSITIONS rule',
+		],
+		[
+			'a settlement without a result',
+			FOLD_RUNNING,
+			{ ...FOLD_START, sequence: 2, event: 'fail' },
+			'it carries no result',
+		],
+		[
+			'an unknown task',
+			FOLD_OPENING,
+			{ ...FOLD_START, path: ['build', 'deploy'] },
+			'it names no task',
+		],
+		[
+			'an unknown phase',
+			FOLD_OPENING,
+			{ ...FOLD_START, event: 'skip', path: ['deploy'] },
+			'it names no phase',
+		],
+		[
+			'a structural edit',
+			FOLD_OPENING,
+			{ ...FOLD_START, event: 'remove' },
+			'only its owning entity replays it',
+		],
+		[
+			'a start on the workflow',
+			FOLD_OPENING,
+			{ ...FOLD_START, path: [] },
+			'the workflow is pending',
+		],
+		[
+			'a stop on a stopped workflow',
+			{ ...FOLD_OPENING, override: 'stopped', status: 'stopped' },
+			{ ...FOLD_START, event: 'stop', path: [] },
+			'the workflow is stopped',
+		],
+		[
+			'a start on a phase',
+			FOLD_OPENING,
+			{ ...FOLD_START, path: ['build'] },
+			'the phase is pending',
+		],
+		[
+			'a skip on a skipped phase',
+			FOLD_SHIPPED,
+			{ ...FOLD_START, event: 'skip', path: ['ship'] },
+			'the phase is skipped',
+		],
+	])('refuses %s with a `RESTORE` error that names its reason', ([, snapshot, refused, reason]) => {
+		const folded = foldEntry(snapshot, refused, LIFECYCLE_FIXTURE)
+		expect(folded.success ? undefined : [folded.error.code, folded.error.message]).toStrictEqual([
+			'RESTORE',
+			expect.stringContaining(reason),
+		])
+	})
+})
+
+describe('replacePhase', () => {
+	it('replaces the phase whose id matches and keeps every other phase', () => {
+		const snapshot = createWorkflow(RUNNER_DEFINITION).snapshot()
+		const build = requireValue(snapshot.phases[0])
+		const replaced = replacePhase(snapshot, { ...build, override: 'skipped', status: 'skipped' })
+		expect([replaced.phases[0]?.override, replaced.phases.slice(1)]).toStrictEqual([
+			'skipped',
+			snapshot.phases.slice(1),
+		])
+	})
+})
+
+describe('phaseSnapshotToDefinition', () => {
+	it('projects a pending phase to the definition that rebuilds its snapshot', () => {
+		const phase = requireValue(createWorkflow(RUNNER_DEFINITION).snapshot().phases[0])
+		// An entity snapshot owns frozen copies, so the round trip compares values, not prototypes.
+		expect(phaseDefinitionToSnapshot(phaseSnapshotToDefinition(phase), !phase.bail)).toEqual(phase)
+	})
+})
+
+describe('taskSnapshotToDefinition', () => {
+	it('projects a pending task to the definition that rebuilds its snapshot', () => {
+		const task = requireValue(createWorkflow(RUNNER_DEFINITION).snapshot().phases[0]?.tasks[0])
+		expect(taskDefinitionToSnapshot(taskSnapshotToDefinition(task))).toEqual(task)
+		expect(taskSnapshotToDefinition(task)).toStrictEqual({
+			id: 'compile',
+			name: 'Compile',
+			behavior: 'compile',
+			retries: 1,
+			timeout: 50,
+		})
 	})
 })
 

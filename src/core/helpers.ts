@@ -2,6 +2,7 @@ import type {
 	AdmissionResult,
 	DerivationResult,
 	LifecycleEvent,
+	LifecycleInterface,
 	LifecycleStatus,
 	PhaseContext,
 	PhaseDefinition,
@@ -17,9 +18,12 @@ import type {
 	TaskResult,
 	TaskSnapshot,
 	TransitionResult,
+	WorkflowCheckpoint,
 	WorkflowContext,
 	WorkflowDefinition,
 	WorkflowEntry,
+	WorkflowEntryEvent,
+	WorkflowEntryInput,
 	WorkflowEntryRow,
 	WorkflowErrorCode,
 	WorkflowEventMap,
@@ -1398,13 +1402,16 @@ export function wrapPoolError(error: PoolError): WorkflowError {
  * @remarks
  * Reads in the order destroyed, running, terminal, empty, unresolved, then ready. A task is
  * unresolved when it can still run and names a `behavior` absent from `behaviors`; a task without
- * a `behavior` resolves to the `null` value.
+ * a `behavior` resolves to the `null` value. A recovered tree that a crash left `running` reads
+ * on past the running step, so it reads `ready` unless it holds no task or an unresolved one.
  *
  * @param snapshot - The snapshot of the tree the run would enter
  * @param destroyed - If `true`, the tree can no longer run, because the workflow entity or the
  * runner is destroyed, and the readiness is the `destroyed` value; if `false`, the readiness is read from
  * the snapshot
  * @param behaviors - The registry keys the runner resolves behaviors from
+ * @param recovered - If `true`, the tree was rebuilt from a journal and a `running` status reads on;
+ * if `false`, a `running` status reads `running`. Default: `false`
  * @returns The readiness of the tree
  *
  * @example
@@ -1417,9 +1424,10 @@ export function computeRunReadiness(
 	snapshot: WorkflowSnapshot,
 	destroyed: boolean,
 	behaviors: readonly string[],
+	recovered = false,
 ): RunReadiness {
 	if (destroyed) return 'destroyed'
-	if (snapshot.status === 'running') return 'running'
+	if (snapshot.status === 'running' && !recovered) return 'running'
 	if (matchesTerminal(snapshot.status)) return 'terminal'
 	const tasks = snapshot.phases.flatMap((phase) => phase.tasks)
 	if (tasks.length === 0) return 'empty'
@@ -1430,6 +1438,290 @@ export function computeRunReadiness(
 			!behaviors.includes(task.behavior),
 	)
 	return unresolved ? 'unresolved' : 'ready'
+}
+
+/**
+ * Checks whether a journal write refusal can be written again: a `STORAGE` {@link WorkflowError}
+ * whose `cause` carries a `context.retryable` field of `true`, the shape a `DRIVER` refusal of
+ * `@orkestrel/database` takes.
+ *
+ * @remarks
+ * Reads the cause structurally, because the runner modules import no `@orkestrel/database` guard.
+ *
+ * @param error - The value a journal `save` call rejected with
+ * @returns True if the refusal is a retryable storage refusal; false otherwise
+ *
+ * @example
+ * ```ts
+ * matchesTransient(new WorkflowError('Journal store save failed', { code: 'STORAGE', cause: { context: { retryable: true } } })) // true
+ * ```
+ */
+export function matchesTransient(error: unknown): boolean {
+	if (!isWorkflowError(error) || error.code !== 'STORAGE') return false
+	const cause: unknown = error.cause
+	const read = attempt(
+		() =>
+			isObject(cause) &&
+			'context' in cause &&
+			isObject(cause.context) &&
+			'retryable' in cause.context &&
+			cause.context.retryable === true,
+	)
+	return read.success && read.value
+}
+
+/**
+ * Infers the durability boundary a journal entry names when its write fails.
+ *
+ * @remarks
+ * An `execute` or `restore` entry is the `initial` claim; a task `start` entry is an `attempt`; any
+ * other lifecycle event on a task path is a `settlement`; every other entry (a gate, a forced phase
+ * or workflow status, a structural edit) is a `change`.
+ *
+ * @param entry - The entry whose write failed
+ * @returns The checkpoint the fault names
+ *
+ * @example
+ * ```ts
+ * inferCheckpoint({ event: 'start', path: ['build', 'compile'], attempt: 1 }) // 'attempt'
+ * ```
+ */
+export function inferCheckpoint(entry: WorkflowEntryInput): WorkflowCheckpoint {
+	if (entry.event === 'execute' || entry.event === 'restore') return 'initial'
+	if (entry.path.length !== 2 || !matchesLifecycleEvent(entry.event)) return 'change'
+	return entry.event === 'start' ? 'attempt' : 'settlement'
+}
+
+/**
+ * Checks whether a journal event is one of the {@link LifecycleEvent} literals.
+ *
+ * @param event - The journal event to check
+ * @returns True if `event` is a lifecycle event; false otherwise
+ *
+ * @example
+ * ```ts
+ * matchesLifecycleEvent('fail') // true
+ * ```
+ */
+export function matchesLifecycleEvent(event: WorkflowEntryEvent): event is LifecycleEvent {
+	return LIFECYCLE_EVENTS.some((candidate) => candidate === event)
+}
+
+/**
+ * Builds the `RESTORE` {@link WorkflowError} a journal entry that does not replay raises.
+ *
+ * @param entry - The entry the replay refuses
+ * @param reason - Why the entry does not replay over the folded snapshot
+ * @returns The error, carrying the entry `id` and `event` under `context`
+ *
+ * @example
+ * ```ts
+ * buildReplayError(ENTRY, 'it names no task').code // 'RESTORE'
+ * ```
+ */
+export function buildReplayError(entry: WorkflowEntry, reason: string): WorkflowError {
+	return new WorkflowError(
+		`Journal entry ${preview(entry.id)} records ${preview(entry.event)} at path ${preview(entry.path.join('/'))} and does not replay: ${reason}; remove the run's journal and snapshot rows to run the workflow id again`,
+		{ code: 'RESTORE', context: { id: entry.id, event: entry.event } },
+	)
+}
+
+/**
+ * Normalizes a workflow snapshot so each phase and the workflow hold the status their overrides
+ * and children derive, as the live entities recompute it.
+ *
+ * @remarks
+ * A phase reads its `override` field or the derivation over its tasks' statuses; the workflow
+ * reads its `override` field or the derivation over its phases' statuses and `bail` policies. A
+ * terminal workflow reads its dispatch gate open.
+ *
+ * @param snapshot - The snapshot whose statuses can be stale
+ * @param lifecycle - The evaluator the derivation reads
+ * @returns The snapshot with derived statuses
+ *
+ * @example
+ * ```ts
+ * normalizeSnapshot(FOLDED_SNAPSHOT, createLifecycle()).status // 'running'
+ * ```
+ */
+export function normalizeSnapshot(
+	snapshot: WorkflowSnapshot,
+	lifecycle: LifecycleInterface,
+): WorkflowSnapshot {
+	const phases = snapshot.phases.map((phase) => ({
+		...phase,
+		status:
+			phase.override ??
+			lifecycle.derive(computePhasePresence(phase.tasks.map((task) => task.status))).status,
+	}))
+	const status =
+		snapshot.override ??
+		lifecycle.derive(
+			computeWorkflowPresence(phases.map((phase) => ({ status: phase.status, bail: phase.bail }))),
+		).status
+	return { ...snapshot, status, paused: snapshot.paused && !matchesTerminal(status), phases }
+}
+
+/**
+ * Folds one non-structural journal entry into the snapshot of the entries before it, through the
+ * `TASK_TRANSITIONS` table for a task event.
+ *
+ * @remarks
+ * - A `restore` entry folds as the claim it is and changes no node.
+ * - A `pause` or `resume` entry at `path: []` closes or opens the workflow dispatch gate.
+ * - A `stop` or `skip` entry at a workflow or phase path forces that node, which must not be terminal.
+ * - A task entry moves the task to the status the table answers: a `start` consumes an attempt and
+ *   opens an empty activity frame stamped at the entry `timestamp`; a `complete` or `fail` restores
+ *   the stored `result` verbatim.
+ *
+ * Each entry must follow the snapshot's `sequence` by one. A structural entry (`add`, `remove`,
+ * `move`, `update`) re-admits through the entity that owns the edit, so this fold refuses it.
+ *
+ * @param snapshot - The fold of every entry before this one
+ * @param entry - The entry to fold
+ * @param lifecycle - The evaluator whose tables decide each move
+ * @returns The folded snapshot at the entry `sequence`, or the `RESTORE` error the replay raises
+ *
+ * @example
+ * ```ts
+ * foldEntry(OPENING_SNAPSHOT, START_ENTRY, createLifecycle()).success // true
+ * ```
+ */
+export function foldEntry(
+	snapshot: WorkflowSnapshot,
+	entry: WorkflowEntry,
+	lifecycle: LifecycleInterface,
+): Result<WorkflowSnapshot, WorkflowError> {
+	if (entry.sequence !== snapshot.sequence + 1) {
+		return failure(buildReplayError(entry, `it does not follow sequence ${snapshot.sequence}`))
+	}
+	const stamped = {
+		...snapshot,
+		sequence: entry.sequence,
+		updated: Math.max(snapshot.updated, entry.timestamp),
+	}
+	const [phaseId, taskId] = entry.path
+	if (entry.event === 'restore') return success(stamped)
+	if ((entry.event === 'pause' || entry.event === 'resume') && phaseId === undefined) {
+		return success({ ...stamped, paused: entry.event === 'pause' })
+	}
+	if (!matchesLifecycleEvent(entry.event)) {
+		return failure(buildReplayError(entry, 'only its owning entity replays it'))
+	}
+	const forced = entry.event === 'stop' ? 'stopped' : entry.event === 'skip' ? 'skipped' : undefined
+	if (phaseId === undefined) {
+		if (forced === undefined || matchesTerminal(snapshot.status)) {
+			return failure(buildReplayError(entry, `the workflow is ${snapshot.status}`))
+		}
+		return success(normalizeSnapshot({ ...stamped, override: forced }, lifecycle))
+	}
+	const phase = snapshot.phases.find((candidate) => candidate.id === phaseId)
+	if (phase === undefined) return failure(buildReplayError(entry, 'it names no phase'))
+	if (taskId === undefined) {
+		if (forced === undefined || matchesTerminal(phase.status)) {
+			return failure(buildReplayError(entry, `the phase is ${phase.status}`))
+		}
+		return success(
+			normalizeSnapshot(replacePhase(stamped, { ...phase, override: forced }), lifecycle),
+		)
+	}
+	const task = phase.tasks.find((candidate) => candidate.id === taskId)
+	if (task === undefined) return failure(buildReplayError(entry, 'it names no task'))
+	const answer = lifecycle.transition({
+		from: task.status,
+		event: entry.event,
+		retryable: matchesRetryable(task.attempts, task.retries),
+	})
+	if (!answer.accepted) {
+		return failure(
+			buildReplayError(
+				entry,
+				`TASK_TRANSITIONS rule ${answer.rule} refuses it while ${task.status}`,
+			),
+		)
+	}
+	const settled = entry.event === 'complete' || entry.event === 'fail'
+	if (settled && entry.result === undefined) {
+		return failure(buildReplayError(entry, 'it carries no result'))
+	}
+	const moved: TaskSnapshot = {
+		...task,
+		status: answer.to,
+		...(entry.event === 'start'
+			? {
+					attempts: task.attempts + 1,
+					activity: { operations: [], constraints: [], updated: entry.timestamp },
+				}
+			: {}),
+		...(settled && entry.result !== undefined ? { result: entry.result } : {}),
+	}
+	const tasks = phase.tasks.map((candidate) => (candidate.id === taskId ? moved : candidate))
+	return success(normalizeSnapshot(replacePhase(stamped, { ...phase, tasks }), lifecycle))
+}
+
+/**
+ * Replaces the phase whose `id` matches in a workflow snapshot, keeping every other phase.
+ *
+ * @param snapshot - The workflow snapshot
+ * @param phase - The phase snapshot that replaces the one with its `id`
+ * @returns The workflow snapshot with the phase replaced
+ *
+ * @example
+ * ```ts
+ * replacePhase(SNAPSHOT, { ...BUILD_PHASE, override: 'skipped' }).phases[0].override // 'skipped'
+ * ```
+ */
+export function replacePhase(snapshot: WorkflowSnapshot, phase: PhaseSnapshot): WorkflowSnapshot {
+	return {
+		...snapshot,
+		phases: snapshot.phases.map((candidate) => (candidate.id === phase.id ? phase : candidate)),
+	}
+}
+
+/**
+ * Projects a {@link PhaseSnapshot} to the {@link PhaseDefinition} that rebuilds it through
+ * `phaseDefinitionToSnapshot`, the `definition` of a journaled phase `add` entry.
+ *
+ * @param snapshot - The snapshot of a phase an `add` call admitted
+ * @returns The definition, carrying the phase's effective `bail` policy
+ *
+ * @example
+ * ```ts
+ * phaseSnapshotToDefinition({ id: 'test', name: 'Test', status: 'pending', bail: true, tasks: [] }).bail // true
+ * ```
+ */
+export function phaseSnapshotToDefinition(snapshot: PhaseSnapshot): PhaseDefinition {
+	return {
+		id: snapshot.id,
+		name: snapshot.name,
+		...(snapshot.description === undefined ? {} : { description: snapshot.description }),
+		tasks: snapshot.tasks.map((task) => taskSnapshotToDefinition(task)),
+		...(snapshot.concurrency === undefined ? {} : { concurrency: snapshot.concurrency }),
+		bail: snapshot.bail,
+	}
+}
+
+/**
+ * Projects a {@link TaskSnapshot} to the {@link TaskDefinition} that rebuilds it through
+ * `taskDefinitionToSnapshot`, the `definition` of a journaled task `add` entry.
+ *
+ * @param snapshot - The snapshot of a task an `add` call admitted
+ * @returns The definition
+ *
+ * @example
+ * ```ts
+ * taskSnapshotToDefinition({ id: 'lint', name: 'Lint', status: 'pending', metadata: {}, attempts: 0 }) // { id: 'lint', name: 'Lint' }
+ * ```
+ */
+export function taskSnapshotToDefinition(snapshot: TaskSnapshot): TaskDefinition {
+	return {
+		id: snapshot.id,
+		name: snapshot.name,
+		...(snapshot.description === undefined ? {} : { description: snapshot.description }),
+		...(snapshot.behavior === undefined ? {} : { behavior: snapshot.behavior }),
+		...(snapshot.retries === undefined ? {} : { retries: snapshot.retries }),
+		...(snapshot.timeout === undefined ? {} : { timeout: snapshot.timeout }),
+	}
 }
 
 /**

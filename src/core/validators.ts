@@ -24,6 +24,7 @@ import type {
 	WorkflowRegistry,
 	WorkflowSnapshot,
 	WorkflowSnapshotStoreInterface,
+	WorkflowStorage,
 	WorkflowTableMap,
 } from './types.js'
 import type { AbortInterface } from '@orkestrel/abort'
@@ -1067,6 +1068,39 @@ export function isWorkflowDatabase(value: unknown): value is DatabaseInterface<W
  */
 export function isWorkflowRegistry(value: unknown): value is WorkflowRegistry {
 	return holds(() => isRecord(value) && Object.values(value).every(isFunction))
+}
+
+/**
+ * Checks whether a value is a {@link WorkflowStorage}: an object whose `journal` holds `save`,
+ * `load`, `remove`, and `clear` methods, whose `snapshots` holds `get`, `set`, and `delete`
+ * methods, and whose `jobs` holds `save`, `load`, `remove`, and `clear` methods.
+ *
+ * @remarks
+ * Checks callability only, because each store is foreign to this check and admits its own
+ * arguments. A revoked proxy or a throwing accessor yields `false` rather than a throw.
+ *
+ * @param value - The value to check
+ * @returns True if `value` carries the three stores; false otherwise
+ *
+ * @example
+ * ```ts
+ * isWorkflowStorage(createInMemoryWorkflowStorage()) // true
+ * isWorkflowStorage({ journal: {} }) // false
+ * ```
+ */
+export function isWorkflowStorage(value: unknown): value is WorkflowStorage {
+	return holds(() =>
+		objectOf({
+			journal: objectOf({
+				save: isFunction,
+				load: isFunction,
+				remove: isFunction,
+				clear: isFunction,
+			}),
+			snapshots: objectOf({ get: isFunction, set: isFunction, delete: isFunction }),
+			jobs: objectOf({ save: isFunction, load: isFunction, remove: isFunction, clear: isFunction }),
+		})(value),
+	)
 }
 
 /**

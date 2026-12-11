@@ -1939,3 +1939,12 @@ export const UNBOUNDED_CONCURRENCY: number = Number.MAX_SAFE_INTEGER
  * `skip` event, and a `stop` event.
  */
 export const GATE_EVENTS = Object.freeze(['resume', 'skip', 'stop'] as const)
+
+// === Persistence
+
+/**
+ * Holds how many times a journal write that a retryable driver refusal left unstored is written
+ * again, each after a read of the run's own claim; the coordinator arms no timer and the store
+ * sets no busy timeout.
+ */
+export const JOURNAL_RETRIES: number = 3
