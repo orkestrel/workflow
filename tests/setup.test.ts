@@ -223,7 +223,7 @@ describe('recordSignalListeners', () => {
 		const second = new AbortController()
 		const unlisted = new AbortController()
 		const listens = recordSignalListeners([first.signal, second.signal])
-		const listener = (): void => undefined
+		const listener = createRecorder<readonly []>().handler
 		first.signal.addEventListener('abort', listener)
 		second.signal.removeEventListener('abort', listener)
 		expect(listens.calls).toStrictEqual([
@@ -285,13 +285,7 @@ describe('HostGlobals', () => {
 	})
 
 	it('wraps one function member of a host object and calls it on that host object', () => {
-		const host = {
-			value: 3,
-			other: 'kept',
-			read(): number {
-				return this.value
-			},
-		}
+		const host = new Map([['key', 3]])
 		Object.defineProperty(globalThis, 'FIXTURE_HOST', {
 			value: host,
 			configurable: true,
@@ -304,14 +298,14 @@ describe('HostGlobals', () => {
 				seen.handler(args)
 				return proceed(args)
 			},
-			'read',
+			'get',
 		)
 		const wrapped: unknown = Reflect.get(globalThis, 'FIXTURE_HOST')
-		expect(wrapped).not.toBe(host)
-		expect(Object.getPrototypeOf(Object(wrapped))).toBe(host)
-		expect(Object.keys(Object(wrapped))).toStrictEqual(['read'])
-		expect(Reflect.apply(Reflect.get(Object(wrapped), 'read'), wrapped, [9])).toBe(3)
-		expect(seen.calls).toStrictEqual([[[9]]])
+		expect(wrapped === host).toBe(false)
+		expect(Object.getPrototypeOf(Object(wrapped)) === host).toBe(true)
+		expect(Object.keys(Object(wrapped))).toStrictEqual(['get'])
+		expect(Reflect.apply(Reflect.get(Object(wrapped), 'get'), wrapped, ['key'])).toBe(3)
+		expect(seen.calls).toStrictEqual([[['key']]])
 		globals.restore()
 		expect(Reflect.get(globalThis, 'FIXTURE_HOST')).toBe(host)
 	})
@@ -364,13 +358,13 @@ describe('HostGlobals', () => {
 	})
 
 	it('restores an accessor as an accessor rather than as its value', () => {
-		const getter = (): number => 4
-		Object.defineProperty(globalThis, 'FIXTURE_ACCESSOR', { get: getter, configurable: true })
+		Object.defineProperty(globalThis, 'FIXTURE_ACCESSOR', { get: () => 4, configurable: true })
+		const original = Object.getOwnPropertyDescriptor(globalThis, 'FIXTURE_ACCESSOR')
 		globals.stub('FIXTURE_ACCESSOR', 99)
 		expect(Reflect.get(globalThis, 'FIXTURE_ACCESSOR')).toBe(99)
 		globals.restore()
 		const restored = Object.getOwnPropertyDescriptor(globalThis, 'FIXTURE_ACCESSOR')
-		expect(restored?.get).toBe(getter)
+		expect(restored?.get).toBe(original?.get)
 		expect(Reflect.get(globalThis, 'FIXTURE_ACCESSOR')).toBe(4)
 	})
 })

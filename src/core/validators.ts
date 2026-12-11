@@ -3,16 +3,20 @@ import type {
 	LifecycleInterface,
 	LifecycleStatus,
 	PhaseContext,
+	PhaseDefinition,
 	PhaseInterface,
 	PhaseSnapshot,
+	PhaseUpdate,
 	TaskActivity,
 	TaskActivityInput,
 	TaskContext,
+	TaskDefinition,
 	TaskFailure,
 	TaskProgress,
 	TaskResult,
 	TaskSnapshot,
 	TaskSpan,
+	TaskUpdate,
 	WorkflowContext,
 	WorkflowEntry,
 	WorkflowInterface,
@@ -39,6 +43,8 @@ import {
 	isSafeInteger,
 	isString,
 	objectOf,
+	recordOf,
+	whereOf,
 } from '@orkestrel/contract'
 import { isLogicalDefinition } from '@orkestrel/reason'
 import { LIFECYCLE_STATUSES, TASK_FAILURE_ORIGINS, WORKFLOW_ENTRY_EVENTS } from './constants.js'
@@ -735,18 +741,142 @@ export function isSequence(value: unknown): value is number {
 }
 
 /**
+ * Checks whether a value is a {@link TaskDefinition} the `taskDefinitionContract` contract admits,
+ * with no undeclared member.
+ *
+ * @remarks
+ * A hand guard for the per-entry read of a journal store, kept in directional parity with the
+ * contract over the JSON values a store reads. An optional member is either absent or of its
+ * declared type, never a present `undefined`. The `timeout` setting is a positive safe integer;
+ * the contract also refuses one past the `MAX_TIMEOUT_MS` constant of `@orkestrel/timeout`, which
+ * this module does not import, and a workflow admits a definition through the contract.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a task definition; false otherwise
+ *
+ * @example
+ * ```ts
+ * isTaskDefinition({ id: 'lint', name: 'Lint', retries: 1 }) // true
+ * isTaskDefinition({ id: 'lint', name: 'Lint', tasks: [] }) // false
+ * ```
+ */
+export function isTaskDefinition(value: unknown): value is TaskDefinition {
+	return holds(() =>
+		recordOf(
+			{
+				id: isNonEmptyString,
+				name: isNonEmptyString,
+				description: isString,
+				behavior: isNonEmptyString,
+				retries: whereOf(isSafeInteger, (count) => count >= 0),
+				timeout: whereOf(isSafeInteger, (span) => span >= 1),
+			},
+			['description', 'behavior', 'retries', 'timeout'],
+		)(value),
+	)
+}
+
+/**
+ * Checks whether a value is a {@link PhaseDefinition} the `phaseDefinitionContract` contract
+ * admits, with no undeclared member at any level.
+ *
+ * @remarks
+ * A hand guard kept in directional parity with the contract, as {@link isTaskDefinition} is: the
+ * `tasks` member is a dense array of task definitions, and `concurrency` is a positive safe
+ * integer.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a phase definition; false otherwise
+ *
+ * @example
+ * ```ts
+ * isPhaseDefinition({ id: 'verify', name: 'Verify', tasks: [{ id: 'lint', name: 'Lint' }] }) // true
+ * isPhaseDefinition({ id: 'verify', name: 'Verify', tasks: 7 }) // false
+ * ```
+ */
+export function isPhaseDefinition(value: unknown): value is PhaseDefinition {
+	return holds(() =>
+		recordOf(
+			{
+				id: isNonEmptyString,
+				name: isNonEmptyString,
+				description: isString,
+				tasks: arrayOf(isTaskDefinition),
+				concurrency: whereOf(isSafeInteger, (limit) => limit >= 1),
+				bail: isBoolean,
+			},
+			['description', 'concurrency', 'bail'],
+		)(value),
+	)
+}
+
+/**
+ * Checks whether a value is a {@link TaskUpdate} the `taskUpdateContract` contract admits, with no
+ * undeclared member.
+ *
+ * @remarks
+ * A hand guard kept in directional parity with the contract, as {@link isTaskDefinition} is. Every
+ * member is optional, so an empty record passes.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a task update; false otherwise
+ *
+ * @example
+ * ```ts
+ * isTaskUpdate({ name: 'Lint sources' }) // true
+ * isTaskUpdate({ concurrency: 2 }) // false
+ * ```
+ */
+export function isTaskUpdate(value: unknown): value is TaskUpdate {
+	return holds(() => recordOf({ name: isNonEmptyString, description: isString }, true)(value))
+}
+
+/**
+ * Checks whether a value is a {@link PhaseUpdate} the `phaseUpdateContract` contract admits, with
+ * no undeclared member.
+ *
+ * @remarks
+ * A hand guard kept in directional parity with the contract, as {@link isTaskDefinition} is. Every
+ * member is optional, so an empty record passes.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a phase update; false otherwise
+ *
+ * @example
+ * ```ts
+ * isPhaseUpdate({ concurrency: 4, bail: true }) // true
+ * isPhaseUpdate({ concurrency: 0 }) // false
+ * ```
+ */
+export function isPhaseUpdate(value: unknown): value is PhaseUpdate {
+	return holds(() =>
+		recordOf(
+			{
+				name: isNonEmptyString,
+				description: isString,
+				concurrency: whereOf(isSafeInteger, (limit) => limit >= 1),
+				bail: isBoolean,
+			},
+			true,
+		)(value),
+	)
+}
+
+/**
  * Checks whether a value is a well-formed {@link WorkflowEntry} with no undeclared member.
  *
  * @remarks
- * The check stops at these facts: each declared member has its declared type; `id` equals the
+ * The check holds these facts: each declared member has its declared type; `id` equals the
  * `buildEntryId` value of `run` and `sequence`; `path` holds at most two non-empty ids; `execute`,
  * `restore`, `pause`, and `resume` take `path: []`; `rule` is absent from a structural edit;
  * `attempt` comes only with a task `start`, and `result`, a {@link TaskResult}, only with a task
  * `complete` or `fail`; `snapshot` comes with `execute` alone, as a coherent
- * {@link WorkflowSnapshot} whose `id` is the run; `definition` and `index` come with `add` alone,
- * and `index` alone with `move`; `patch` comes with `update` alone. A definition and a patch are
- * checked as records holding an `id` and as non-empty records, because the fold admits each
- * through its contract when it applies the entry.
+ * {@link WorkflowSnapshot} whose `id` is the run; `definition` and `index`, a non-negative safe
+ * integer, come with `add` alone, and `index` alone with `move`; `patch`, a non-empty record, comes
+ * with `update` alone. The `path` length chooses the contract of `definition` and `patch`: one id
+ * targets a phase ({@link isPhaseDefinition} and {@link isPhaseUpdate}), two ids target a task
+ * ({@link isTaskDefinition} and {@link isTaskUpdate}), and an `add` or `update` entry at
+ * `path: []` fails.
  *
  * @param value - The value to check
  * @returns True if `value` is a well-formed entry; false otherwise
@@ -804,25 +934,33 @@ export function isWorkflowEntry(value: unknown): value is WorkflowEntry {
 		) {
 			return false
 		}
-		const task = path.length === 2
-		const gate =
+		const nested = path.length === 2
+		const gated =
 			event === 'execute' || event === 'restore' || event === 'pause' || event === 'resume'
 		const structural =
 			event === 'add' || event === 'remove' || event === 'move' || event === 'update'
 		return (
-			(!gate || path.length === 0) &&
+			(!gated || path.length === 0) &&
 			(!structural || rule === undefined) &&
-			(attempt === undefined || (event === 'start' && task && isAttempt(attempt))) &&
+			(attempt === undefined || (event === 'start' && nested && isAttempt(attempt))) &&
 			(result === undefined ||
-				((event === 'complete' || event === 'fail') && task && isTaskResult(result))) &&
+				((event === 'complete' || event === 'fail') && nested && isTaskResult(result))) &&
 			(event === 'execute'
 				? isWorkflowSnapshot(snapshot) && snapshot.id === run
 				: snapshot === undefined) &&
 			(event === 'add'
-				? isRecord(definition) && isNonEmptyString(definition.id)
+				? path.length === 1
+					? isPhaseDefinition(definition)
+					: nested && isTaskDefinition(definition)
 				: definition === undefined) &&
-			(event === 'add' || event === 'move' ? isSequence(index) : index === undefined) &&
-			(event === 'update' ? isRecord(patch) && Object.keys(patch).length > 0 : patch === undefined)
+			(event === 'add' || event === 'move'
+				? isSafeInteger(index) && index >= 0
+				: index === undefined) &&
+			(event === 'update'
+				? (path.length === 1 ? isPhaseUpdate(patch) : nested && isTaskUpdate(patch)) &&
+					isRecord(patch) &&
+					Object.keys(patch).length > 0
+				: patch === undefined)
 		)
 	})
 }

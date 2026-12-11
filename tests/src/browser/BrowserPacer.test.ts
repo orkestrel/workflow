@@ -28,20 +28,6 @@ describe('BrowserPacer', () => {
 			expect(order.calls).toEqual([['microtask'], ['yield']])
 		})
 
-		it('posts one task through the host scheduler', async () => {
-			const posts = createRecorder<readonly [unknown]>()
-			globals.wrap(
-				'scheduler',
-				(proceed, args) => {
-					posts.handler(args)
-					return proceed(args)
-				},
-				'postTask',
-			)
-			await new BrowserPacer().yield()
-			expect(posts.count).toBe(1)
-		})
-
 		it.each([
 			['user', 'user-blocking'],
 			['normal', 'user-visible'],

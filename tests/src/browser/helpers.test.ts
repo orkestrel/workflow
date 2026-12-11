@@ -21,7 +21,7 @@ describe('readHostPair', () => {
 			clears.handler(this, handle)
 		})
 		const pair = readHostPair('FIXTURE_REQUEST', 'FIXTURE_CLEAR')
-		const callback = (): void => undefined
+		const callback = createRecorder<readonly []>().handler
 		expect(pair?.request(callback)).toBe(41)
 		pair?.clear(41)
 		expect(requests.calls).toStrictEqual([[globalThis, callback]])
@@ -43,11 +43,11 @@ describe('readHostPair', () => {
 	})
 
 	it.each([
-		['only the request function is absent', undefined, () => undefined],
-		['only the clear function is absent', () => 1, undefined],
+		['only the request function is absent', undefined, Math.abs],
+		['only the clear function is absent', Math.abs, undefined],
 		['neither function is present', undefined, undefined],
-		['the request member is not a function', 'request', () => undefined],
-		['the clear member is not a function', () => 1, { clear: true }],
+		['the request member is not a function', 'request', Math.abs],
+		['the clear member is not a function', Math.abs, { clear: true }],
 	] satisfies ReadonlyArray<readonly [string, unknown, unknown]>)(
 		'returns `undefined` when %s',
 		(_title, request, clear) => {

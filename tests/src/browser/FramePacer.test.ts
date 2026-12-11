@@ -27,16 +27,6 @@ describe('FramePacer', () => {
 			expect(order.calls).toEqual([['microtask'], ['yield']])
 		})
 
-		it('requests one animation frame from the host', async () => {
-			const requests = createRecorder<readonly [unknown]>()
-			globals.wrap('requestAnimationFrame', (proceed, args) => {
-				requests.handler(args)
-				return proceed(args)
-			})
-			await new FramePacer().yield()
-			expect(requests.count).toBe(1)
-		})
-
 		it.each(PACER_PRIORITIES)(
 			'resolves to `undefined` under the %s priority and passes the host no extra argument',
 			async (priority) => {

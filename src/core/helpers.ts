@@ -944,26 +944,26 @@ export function buildTaskResult(
  * of a corrupt row. Reads nothing from a foreign rejection, so a revoked proxy wraps whole.
  *
  * @param error - The value the store rejected with
- * @param id - The workflow id the store call named
  * @param operation - The store method that rejected
- * @returns The error, carrying the rejection as the `cause` property and the `id` and
- * `operation` values under the `context` field
+ * @param id - The workflow id the store call named
+ * @returns The error, carrying the rejection as the `cause` property and the `operation` and `id`
+ * values under the `context` field
  *
  * @example
  * ```ts
- * wrapStoreError(new Error('disk full'), 'release', 'set').context // { id: 'release', operation: 'set' }
+ * wrapSnapshotError(new Error('disk full'), 'set', 'release').context // { operation: 'set', id: 'release' }
  * ```
  */
-export function wrapStoreError(
+export function wrapSnapshotError(
 	error: unknown,
-	id: string,
 	operation: keyof WorkflowSnapshotStoreInterface,
+	id: string,
 ): WorkflowError {
 	if (isWorkflowError(error)) return error
 	return new WorkflowError(`Snapshot store ${operation} failed for workflow ${preview(id)}`, {
 		code: 'STORAGE',
 		cause: error,
-		context: { id, operation },
+		context: { operation, id },
 	})
 }
 

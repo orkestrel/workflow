@@ -27,16 +27,6 @@ describe('IdlePacer', () => {
 			expect(order.calls).toEqual([['microtask'], ['yield']])
 		})
 
-		it('requests one idle callback from the host', async () => {
-			const requests = createRecorder<readonly [unknown]>()
-			globals.wrap('requestIdleCallback', (proceed, args) => {
-				requests.handler(args)
-				return proceed(args)
-			})
-			await new IdlePacer().yield()
-			expect(requests.count).toBe(1)
-		})
-
 		it.each(PACER_PRIORITIES)(
 			'resolves to `undefined` under the %s priority and passes the host no extra argument',
 			async (priority) => {

@@ -24,12 +24,26 @@ import {
 	isSnapshotStore,
 	isWorkflow,
 } from '@src/core'
-import { isSequence, isWorkflowDatabase, isWorkflowEntry, WORKFLOW_TABLES } from '@src/core'
+import {
+	isPhaseDefinition,
+	isPhaseUpdate,
+	isSequence,
+	isTaskDefinition,
+	isTaskUpdate,
+	isWorkflowDatabase,
+	isWorkflowEntry,
+	phaseDefinitionContract,
+	phaseUpdateContract,
+	taskDefinitionContract,
+	taskUpdateContract,
+	WORKFLOW_TABLES,
+} from '@src/core'
 import { createFlowPacer, isFlowPacer, isWorkflowRegistry } from '@src/core'
 import { createAbort } from '@orkestrel/abort'
 import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
 import { createLogicalReasoner, createReason } from '@orkestrel/reason'
 import { describe, expect, it } from 'vitest'
+import { ENTRY_FIXTURE } from '../../setup.js'
 
 const WORKFLOW_CONTEXT = { id: 'release', name: 'Release' }
 const PHASE_CONTEXT = { id: 'build', name: 'Build', workflow: WORKFLOW_CONTEXT }
@@ -925,19 +939,90 @@ describe('isAttempt', () => {
 
 // === Stores
 
-const PAUSE_ENTRY = {
-	id: 'release:0000000000000009',
-	run: 'release',
-	sequence: 9,
-	event: 'pause',
-	owner: 'writer-a',
-	timestamp: 1_009,
-	path: [],
-}
 const ENTRY_AT = { owner: 'writer-a', timestamp: 1_000, run: 'release' }
+const LINT_TASK = { id: 'lint', name: 'Lint' }
+const VERIFY_PHASE = { id: 'verify', name: 'Verify', tasks: [LINT_TASK] }
+const EXECUTE_ENTRY = {
+	...ENTRY_AT,
+	id: 'release:0000000000000000',
+	sequence: 0,
+	event: 'execute',
+	path: [],
+	snapshot: WORKFLOW_SNAPSHOT,
+}
+const TASK_ENTRY = { ...ENTRY_FIXTURE, path: ['build', 'compile'] }
+const TASK_ADD_ENTRY = {
+	...ENTRY_FIXTURE,
+	event: 'add',
+	path: ['build', 'lint'],
+	definition: LINT_TASK,
+	index: 0,
+}
+const PARITY_CASES: ReadonlyArray<readonly [string, unknown]> = [
+	['a task definition', LINT_TASK],
+	[
+		'a task definition carrying every optional member',
+		{ ...LINT_TASK, description: '', behavior: 'eslint', retries: 0, timeout: 1 },
+	],
+	['a task definition with a `-0` retry count', { ...LINT_TASK, retries: -0 }],
+	['a task definition with the largest safe retry count', { ...LINT_TASK, retries: Number.MAX_SAFE_INTEGER }],
+	['a null-prototype task definition', Object.assign(Object.create(null), LINT_TASK)],
+	['a task definition with a present `undefined` description', { ...LINT_TASK, description: undefined }],
+	['a task definition with an empty behavior', { ...LINT_TASK, behavior: '' }],
+	['a task definition with a negative retry count', { ...LINT_TASK, retries: -1 }],
+	['a task definition with a fractional retry count', { ...LINT_TASK, retries: 1.5 }],
+	['a task definition with an unsafe retry count', { ...LINT_TASK, retries: Number.MAX_SAFE_INTEGER + 1 }],
+	['a task definition with a `NaN` retry count', { ...LINT_TASK, retries: Number.NaN }],
+	['a task definition with a timeout of 0', { ...LINT_TASK, timeout: 0 }],
+	['a task definition with an empty id', { ...LINT_TASK, id: '' }],
+	['a task definition without a name', { id: 'lint' }],
+	['a task definition with an undeclared member', { ...LINT_TASK, region: 'eu' }],
+	['a task definition carrying a `tasks` member', { ...LINT_TASK, tasks: [] }],
+	['a class instance carrying task members', Object.assign(new (class Lint {})(), LINT_TASK)],
+	['an object inheriting task members', Object.create(LINT_TASK)],
+	[
+		'a task definition with a non-enumerable undeclared member',
+		Object.defineProperty({ ...LINT_TASK }, 'region', { value: 'eu', enumerable: false }),
+	],
+	['a phase definition', VERIFY_PHASE],
+	[
+		'a phase definition carrying every optional member',
+		{ ...VERIFY_PHASE, description: 'Checks', concurrency: 1, bail: false },
+	],
+	['a phase definition with no task', { ...VERIFY_PHASE, tasks: [] }],
+	['a phase definition without tasks', { id: 'verify', name: 'Verify' }],
+	['a phase definition whose tasks member is a number', { ...VERIFY_PHASE, tasks: 7 }],
+	['a phase definition holding a malformed task', { ...VERIFY_PHASE, tasks: [{ ...LINT_TASK, timeout: 0 }] }],
+	['a phase definition holding a sparse task list', { ...VERIFY_PHASE, tasks: [, LINT_TASK] }],
+	['a phase definition holding a phase', { ...VERIFY_PHASE, tasks: [VERIFY_PHASE] }],
+	['a phase definition with a concurrency of 0', { ...VERIFY_PHASE, concurrency: 0 }],
+	['a phase definition with a `-0` concurrency', { ...VERIFY_PHASE, concurrency: -0 }],
+	['a phase definition with a string bail', { ...VERIFY_PHASE, bail: 'yes' }],
+	['an empty update', {}],
+	['a name update', { name: 'Lint again' }],
+	['a description update', { description: '' }],
+	['a concurrency update', { concurrency: 2 }],
+	['a bail update', { bail: true }],
+	['a phase update carrying every member', { name: 'Check', description: 'x', concurrency: 3, bail: false }],
+	['an empty name update', { name: '' }],
+	['a present `undefined` name update', { name: undefined }],
+	['a concurrency update of 0', { concurrency: 0 }],
+	['a string bail update', { bail: 'yes' }],
+	['an id update', { id: 'lint' }],
+	['an array', []],
+	['a null value', null],
+	['a string', 'lint'],
+	['a number', 7],
+]
+const PARITY_GUARDS = [
+	{ name: 'isTaskDefinition', guard: isTaskDefinition, contract: taskDefinitionContract },
+	{ name: 'isPhaseDefinition', guard: isPhaseDefinition, contract: phaseDefinitionContract },
+	{ name: 'isTaskUpdate', guard: isTaskUpdate, contract: taskUpdateContract },
+	{ name: 'isPhaseUpdate', guard: isPhaseUpdate, contract: phaseUpdateContract },
+]
 
 describe('isSequence', () => {
-	it.each([0, 9, Number.MAX_SAFE_INTEGER])('accepts %s', (value) => {
+	it.each([0, -0, 9, Number.MAX_SAFE_INTEGER])('accepts %s', (value) => {
 		expect(isSequence(value)).toBe(true)
 	})
 
@@ -949,20 +1034,28 @@ describe('isSequence', () => {
 	)
 })
 
+describe.each(PARITY_GUARDS)('$name', ({ guard, contract }) => {
+	it.for(PARITY_CASES)('agrees with its contract on %s', ([, value]) => {
+		expect(guard(value)).toBe(contract.is(value))
+	})
+
+	it('meets both an accepted and a refused case of its contract in the shared table', () => {
+		expect(
+			[...new Set(PARITY_CASES.map(([, value]) => contract.is(value)))].toSorted(),
+		).toStrictEqual([false, true])
+	})
+
+	it('returns false when reading a member throws', () => {
+		expect(guard(Object.defineProperty({}, 'name', UNREADABLE))).toBe(false)
+	})
+})
+
 describe('isWorkflowEntry', () => {
 	it.for<[string, unknown]>([
-		['a workflow `pause` entry', PAUSE_ENTRY],
-		[
-			'an `execute` entry carrying the snapshot of its run',
-			{
-				...ENTRY_AT,
-				id: 'release:0000000000000000',
-				sequence: 0,
-				event: 'execute',
-				path: [],
-				snapshot: WORKFLOW_SNAPSHOT,
-			},
-		],
+		['a workflow `pause` entry', ENTRY_FIXTURE],
+		['a workflow `resume` entry', { ...ENTRY_FIXTURE, event: 'resume' }],
+		['a workflow `restore` entry', { ...ENTRY_FIXTURE, event: 'restore' }],
+		['an `execute` entry carrying the snapshot of its run', EXECUTE_ENTRY],
 		[
 			'a task `start` entry carrying its rule and attempt',
 			{
@@ -986,21 +1079,21 @@ describe('isWorkflowEntry', () => {
 				result: COMPLETED_RESULT,
 			},
 		],
+		['a task `fail` entry carrying its failed result', { ...TASK_ENTRY, event: 'fail', result: FAILED_RESULT }],
 		[
 			'a phase `skip` entry',
 			{ ...ENTRY_AT, id: 'release:0000000000000003', sequence: 3, event: 'skip', path: ['build'] },
 		],
+		['a phase `stop` entry', { ...ENTRY_FIXTURE, event: 'stop', path: ['build'] }],
+		['a task `remove` entry', { ...ENTRY_FIXTURE, event: 'remove', path: ['build', 'lint'] }],
+		['an `add` entry carrying a task definition and an index', TASK_ADD_ENTRY],
 		[
-			'an `add` entry carrying a definition and an index',
-			{
-				...ENTRY_AT,
-				id: 'release:0000000000000004',
-				sequence: 4,
-				event: 'add',
-				path: ['build'],
-				definition: { id: 'lint', name: 'Lint' },
-				index: 0,
-			},
+			'an `add` entry carrying a phase definition at a phase path',
+			{ ...TASK_ADD_ENTRY, path: ['verify'], definition: VERIFY_PHASE, index: 1 },
+		],
+		[
+			'an `update` entry carrying a phase patch at a phase path',
+			{ ...ENTRY_FIXTURE, event: 'update', path: ['build'], patch: { concurrency: 4, bail: true } },
 		],
 		[
 			'a `move` entry carrying an index',
@@ -1029,46 +1122,98 @@ describe('isWorkflowEntry', () => {
 	})
 
 	it.for<[string, unknown]>([
-		['a missing owner', { ...PAUSE_ENTRY, owner: undefined }],
-		['an empty owner', { ...PAUSE_ENTRY, owner: '' }],
-		['an empty run', { ...PAUSE_ENTRY, run: '', id: ':0000000000000009' }],
-		['an unpadded id', { ...PAUSE_ENTRY, id: 'release:9' }],
-		['an id of another sequence', { ...PAUSE_ENTRY, id: 'release:0000000000000010' }],
-		['a negative sequence', { ...PAUSE_ENTRY, sequence: -1 }],
-		['an unknown event', { ...PAUSE_ENTRY, event: 'resend' }],
-		['an empty rule', { ...PAUSE_ENTRY, rule: '' }],
-		['a negative timestamp', { ...PAUSE_ENTRY, timestamp: -1 }],
-		['an undeclared member', { ...PAUSE_ENTRY, region: 'eu' }],
-		['a path of three ids', { ...PAUSE_ENTRY, event: 'skip', path: ['build', 'compile', 'emit'] }],
-		['a path holding an empty id', { ...PAUSE_ENTRY, event: 'skip', path: [''] }],
-		['a `pause` entry on a phase', { ...PAUSE_ENTRY, path: ['build'] }],
+		['a missing owner', { ...ENTRY_FIXTURE, owner: undefined }],
+		['an empty owner', { ...ENTRY_FIXTURE, owner: '' }],
+		['an empty run', { ...ENTRY_FIXTURE, run: '', id: ':0000000000000009' }],
+		['an unpadded id', { ...ENTRY_FIXTURE, id: 'release:9' }],
+		['an id of another sequence', { ...ENTRY_FIXTURE, id: 'release:0000000000000010' }],
+		['a negative sequence', { ...ENTRY_FIXTURE, sequence: -1 }],
+		['an unknown event', { ...ENTRY_FIXTURE, event: 'resend' }],
+		['an empty rule', { ...ENTRY_FIXTURE, rule: '' }],
+		['a negative timestamp', { ...ENTRY_FIXTURE, timestamp: -1 }],
+		['an undeclared member', { ...ENTRY_FIXTURE, region: 'eu' }],
+		['a path of three ids', { ...ENTRY_FIXTURE, event: 'skip', path: ['build', 'compile', 'emit'] }],
+		['a path holding an empty id', { ...ENTRY_FIXTURE, event: 'skip', path: [''] }],
+		['a `pause` entry on a phase', { ...ENTRY_FIXTURE, path: ['build'] }],
+		['an `execute` entry on a phase', { ...EXECUTE_ENTRY, path: ['build'] }],
+		['a `restore` entry on a phase', { ...ENTRY_FIXTURE, event: 'restore', path: ['build'] }],
+		['a `resume` entry on a phase', { ...ENTRY_FIXTURE, event: 'resume', path: ['build'] }],
 		[
 			'a rule on a structural edit',
-			{ ...PAUSE_ENTRY, event: 'remove', path: ['build'], rule: 'r' },
+			{ ...ENTRY_FIXTURE, event: 'remove', path: ['build'], rule: 'r' },
 		],
 		[
 			'an attempt on a phase start',
-			{ ...PAUSE_ENTRY, event: 'start', path: ['build'], attempt: 1 },
+			{ ...ENTRY_FIXTURE, event: 'start', path: ['build'], attempt: 1 },
 		],
-		['an attempt of 0', { ...PAUSE_ENTRY, event: 'start', path: ['build', 'compile'], attempt: 0 }],
-		['a result on a `skip` entry', { ...PAUSE_ENTRY, event: 'skip', result: COMPLETED_RESULT }],
-		['an `execute` entry without a snapshot', { ...PAUSE_ENTRY, event: 'execute' }],
+		['an attempt of 0', { ...TASK_ENTRY, event: 'start', attempt: 0 }],
+		[
+			'an attempt on a task `complete` entry',
+			{ ...TASK_ENTRY, event: 'complete', result: COMPLETED_RESULT, attempt: 1 },
+		],
+		[
+			'a result on a task `start` entry',
+			{ ...TASK_ENTRY, event: 'start', attempt: 1, result: COMPLETED_RESULT },
+		],
+		[
+			'a result on a phase `complete` entry',
+			{ ...ENTRY_FIXTURE, event: 'complete', path: ['build'], result: COMPLETED_RESULT },
+		],
+		[
+			'a malformed result on a task `complete` entry',
+			{ ...TASK_ENTRY, event: 'complete', result: { ...COMPLETED_RESULT, status: 'done' } },
+		],
+		['a result on a `skip` entry', { ...ENTRY_FIXTURE, event: 'skip', result: COMPLETED_RESULT }],
+		['an `execute` entry without a snapshot', { ...ENTRY_FIXTURE, event: 'execute' }],
 		[
 			'an `execute` entry carrying the snapshot of another run',
-			{ ...PAUSE_ENTRY, event: 'execute', snapshot: { ...WORKFLOW_SNAPSHOT, id: 'hotfix' } },
-		],
-		['a snapshot on a `pause` entry', { ...PAUSE_ENTRY, snapshot: WORKFLOW_SNAPSHOT }],
-		[
-			'an `add` entry without an index',
-			{ ...PAUSE_ENTRY, event: 'add', definition: { id: 'lint' } },
+			{ ...EXECUTE_ENTRY, snapshot: { ...WORKFLOW_SNAPSHOT, id: 'hotfix' } },
 		],
 		[
-			'an `add` entry whose definition has no id',
-			{ ...PAUSE_ENTRY, event: 'add', definition: {}, index: 0 },
+			'an `execute` entry carrying an incoherent snapshot of its run',
+			{ ...EXECUTE_ENTRY, snapshot: { ...WORKFLOW_SNAPSHOT, status: 'pending' } },
 		],
-		['an index on a `pause` entry', { ...PAUSE_ENTRY, index: 0 }],
-		['an `update` entry with an empty patch', { ...PAUSE_ENTRY, event: 'update', patch: {} }],
-		['a patch on a `pause` entry', { ...PAUSE_ENTRY, patch: { name: 'Lint' } }],
+		['a snapshot on a `pause` entry', { ...ENTRY_FIXTURE, snapshot: WORKFLOW_SNAPSHOT }],
+		['a definition on a `pause` entry', { ...ENTRY_FIXTURE, definition: LINT_TASK }],
+		['an `add` entry without an index', { ...TASK_ADD_ENTRY, index: undefined }],
+		['an `add` entry with an index of -1', { ...TASK_ADD_ENTRY, index: -1 }],
+		['an `add` entry with a fractional index', { ...TASK_ADD_ENTRY, index: 0.5 }],
+		['an `add` entry whose definition has no id', { ...TASK_ADD_ENTRY, definition: { name: 'Lint' } }],
+		[
+			'an `add` entry whose definition fails the task contract',
+			{ ...TASK_ADD_ENTRY, definition: { ...LINT_TASK, timeout: 0 } },
+		],
+		[
+			'an `add` entry carrying a task definition at a phase path',
+			{ ...TASK_ADD_ENTRY, path: ['lint'] },
+		],
+		[
+			'an `add` entry carrying a phase definition at a task path',
+			{ ...TASK_ADD_ENTRY, path: ['build', 'verify'], definition: VERIFY_PHASE },
+		],
+		[
+			'an `add` entry at the workflow path',
+			{ ...TASK_ADD_ENTRY, path: [], definition: VERIFY_PHASE },
+		],
+		['a `move` entry without an index', { ...ENTRY_FIXTURE, event: 'move', path: ['build', 'lint'] }],
+		['an index on a `pause` entry', { ...ENTRY_FIXTURE, index: 0 }],
+		[
+			'an `update` entry with an empty patch',
+			{ ...TASK_ENTRY, event: 'update', patch: {} },
+		],
+		[
+			'an `update` entry carrying a phase patch at a task path',
+			{ ...TASK_ENTRY, event: 'update', patch: { concurrency: 2 } },
+		],
+		[
+			'an `update` entry whose patch fails the phase contract',
+			{ ...ENTRY_FIXTURE, event: 'update', path: ['build'], patch: { concurrency: 0 } },
+		],
+		[
+			'an `update` entry at the workflow path',
+			{ ...ENTRY_FIXTURE, event: 'update', patch: { name: 'Lint' } },
+		],
+		['a patch on a `pause` entry', { ...ENTRY_FIXTURE, patch: { name: 'Lint' } }],
 		['a string', 'release:0000000000000009'],
 		['a null value', null],
 	])('rejects %s', ([, value]) => {
@@ -1076,9 +1221,9 @@ describe('isWorkflowEntry', () => {
 	})
 
 	it('returns false when reading a member throws', () => {
-		expect(isWorkflowEntry(Object.defineProperty({ ...PAUSE_ENTRY }, 'owner', UNREADABLE))).toBe(
-			false,
-		)
+		expect(
+			isWorkflowEntry(Object.defineProperty({ ...ENTRY_FIXTURE }, 'owner', UNREADABLE)),
+		).toBe(false)
 	})
 })
 
@@ -1091,13 +1236,22 @@ describe('isWorkflowDatabase', () => {
 		]).toEqual([true, true])
 	})
 
+	it('accepts a function value whose `table` member is a function', () => {
+		expect(isWorkflowDatabase(Object.assign(() => undefined, { table: Math.abs }))).toBe(true)
+	})
+
 	it.for<[string, unknown]>([
 		['an empty object', {}],
 		['a `table` member that is no function', { table: 'entries' }],
+		['an array carrying a `table` function', Object.assign([], { table: Math.abs })],
 		['a null value', null],
 		['a string', 'database'],
 	])('rejects %s', ([, value]) => {
 		expect(isWorkflowDatabase(value)).toBe(false)
+	})
+
+	it('returns false when reading the `table` member throws', () => {
+		expect(isWorkflowDatabase(Object.defineProperty({}, 'table', UNREADABLE))).toBe(false)
 	})
 
 	it('rejects a revoked proxy', () => {

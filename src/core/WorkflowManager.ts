@@ -24,7 +24,7 @@ import {
 	admitDefinition,
 	buildWorkflowOptionError,
 	definitionToSnapshot,
-	wrapStoreError,
+	wrapSnapshotError,
 } from './helpers.js'
 import { isClock, isLifecycle, isSnapshotStore } from './validators.js'
 import { Workflow } from './Workflow.js'
@@ -231,7 +231,7 @@ export class WorkflowManager implements WorkflowManagerInterface {
 		try {
 			return success(await store.get(id))
 		} catch (error) {
-			return failure(wrapStoreError(error, id, 'get'))
+			return failure(wrapSnapshotError(error, 'get', id))
 		}
 	}
 
@@ -268,7 +268,7 @@ export class WorkflowManager implements WorkflowManagerInterface {
 		try {
 			await store.set(snapshot)
 		} catch (error) {
-			throw wrapStoreError(error, id, 'set')
+			throw wrapSnapshotError(error, 'set', id)
 		}
 	}
 
