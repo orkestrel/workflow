@@ -1,15 +1,51 @@
 import type { Expression } from '@orkestrel/reason'
+import type { TaskResult } from '@src/core'
 import {
+	admitDefinition,
+	admitPatch,
+	buildPhaseContext,
 	buildRuleError,
+	buildTaskContext,
+	buildWorkflowContext,
+	buildWorkflowOptionError,
 	computeSubjectKey,
+	definitionToSnapshot,
+	describeWorkflowFaults,
+	findFailure,
 	findSubjectAnswer,
+	insertEntry,
+	isWorkflowError,
+	isWorkflowSnapshot,
+	matchesContext,
+	matchesKeys,
+	moveEntry,
+	phaseContract,
+	phaseDefinitionToSnapshot,
 	ruleToAdmission,
 	ruleToDerivation,
 	ruleToSettlement,
 	ruleToTransition,
+	scanDuplicateIds,
+	scanSnapshotContext,
+	taskDefinitionToSnapshot,
+	taskUpdateContract,
+	workflowContract,
 } from '@src/core'
+import { wrapQueueError } from '@src/core'
+import { FAULT_TEXT_LIMIT } from '@orkestrel/contract'
+import { QueueError } from '@orkestrel/queue'
 import { createAtom, createCompound, createRule } from '@orkestrel/reason'
 import { describe, expect, it } from 'vitest'
+
+const DEFINITION_TASK = {
+	id: 'compile',
+	name: 'Compile',
+	behavior: 'tsc',
+	retries: 2,
+	timeout: 5000,
+}
+const DEFINITION_PHASE = { id: 'build', name: 'Build', tasks: [DEFINITION_TASK], concurrency: 2 }
+const DEFINITION = { id: 'release', name: 'Release', phases: [DEFINITION_PHASE] }
 
 describe('computeSubjectKey', () => {
 	it('serializes the entries in sorted key order', () => {
@@ -167,14 +203,14 @@ describe('buildRuleError', () => {
 })
 
 describe('ruleToTransition', () => {
-	it('projects a `yes` and a `no` accepted answer into frozen answers', () => {
+	it('projects an `accepted` flag and a `refused` flag into frozen answers', () => {
 		const accepted = ruleToTransition(
 			createRule(
 				'accepted',
 				[createAtom('from', 'equals', 'pending')],
 				createCompound('and', [
 					createAtom('to', 'equals', 'running'),
-					createAtom('accepted', 'equals', 'yes'),
+					createAtom('accepted', 'equals', true),
 				]),
 			),
 		)
@@ -184,7 +220,7 @@ describe('ruleToTransition', () => {
 				[createAtom('from', 'equals', 'failed')],
 				createCompound('and', [
 					createAtom('to', 'equals', 'failed'),
-					createAtom('accepted', 'equals', 'no'),
+					createAtom('refused', 'equals', true),
 				]),
 			),
 		)
@@ -196,31 +232,48 @@ describe('ruleToTransition', () => {
 	})
 
 	it.for<[string, Expression, Readonly<Record<string, unknown>>]>([
-		['no accepted answer', createAtom('to', 'equals', 'running'), { to: 'running' }],
+		['a silent row with neither flag', createAtom('to', 'equals', 'running'), { to: 'running' }],
+		[
+			'both flags',
+			createCompound('and', [
+				createAtom('to', 'equals', 'running'),
+				createAtom('accepted', 'equals', true),
+				createAtom('refused', 'equals', true),
+			]),
+			{ to: 'running', accepted: true, refused: true },
+		],
 		[
 			'an unknown status',
 			createCompound('and', [
 				createAtom('to', 'equals', 'paused'),
-				createAtom('accepted', 'equals', 'yes'),
+				createAtom('accepted', 'equals', true),
 			]),
-			{ to: 'paused', accepted: 'yes' },
+			{ to: 'paused', accepted: true },
 		],
 		[
-			'an unknown accepted answer',
+			'a `yes` string answer',
 			createCompound('and', [
 				createAtom('to', 'equals', 'running'),
-				createAtom('accepted', 'equals', 'refused'),
+				createAtom('accepted', 'equals', 'yes'),
 			]),
-			{ to: 'running', accepted: 'refused' },
+			{ to: 'running', accepted: 'yes' },
+		],
+		[
+			'a `false` accepted answer',
+			createCompound('and', [
+				createAtom('to', 'equals', 'running'),
+				createAtom('accepted', 'equals', false),
+			]),
+			{ to: 'running', accepted: false },
 		],
 		[
 			'an extra key',
 			createCompound('and', [
 				createAtom('to', 'equals', 'running'),
-				createAtom('accepted', 'equals', 'yes'),
+				createAtom('accepted', 'equals', true),
 				createAtom('origin', 'equals', 'handler'),
 			]),
-			{ to: 'running', accepted: 'yes', origin: 'handler' },
+			{ to: 'running', accepted: true, origin: 'handler' },
 		],
 	])('throws an `INVARIANT` error for a conclusion with %s', ([, conclusion, conclusions]) => {
 		expect(() =>
@@ -278,17 +331,16 @@ describe('ruleToAdmission', () => {
 	it('projects a refusal, a stop, and a dispatch into frozen answers', () => {
 		const answers = [
 			createCompound('and', [
-				createAtom('admitted', 'equals', 'no'),
-				createAtom('stopped', 'equals', 'no'),
+				createAtom('refused', 'equals', true),
 				createAtom('code', 'equals', 'CLAIM'),
 			]),
 			createCompound('and', [
-				createAtom('admitted', 'equals', 'yes'),
-				createAtom('stopped', 'equals', 'yes'),
+				createAtom('admitted', 'equals', true),
+				createAtom('stopped', 'equals', true),
 			]),
 			createCompound('and', [
-				createAtom('admitted', 'equals', 'yes'),
-				createAtom('stopped', 'equals', 'no'),
+				createAtom('admitted', 'equals', true),
+				createAtom('dispatched', 'equals', true),
 			]),
 		].map((conclusion, index) =>
 			ruleToAdmission(
@@ -304,84 +356,90 @@ describe('ruleToAdmission', () => {
 	})
 
 	it.for<[string, Expression, Readonly<Record<string, unknown>>]>([
+		['a silent row with no flag', createAtom('code', 'equals', 'CLAIM'), { code: 'CLAIM' }],
+		['a refusal with no code', createAtom('refused', 'equals', true), { refused: true }],
 		[
-			'a refusal with no code',
+			'both an admission flag and a refusal flag',
 			createCompound('and', [
-				createAtom('admitted', 'equals', 'no'),
-				createAtom('stopped', 'equals', 'no'),
+				createAtom('admitted', 'equals', true),
+				createAtom('refused', 'equals', true),
+				createAtom('code', 'equals', 'CLAIM'),
 			]),
-			{ admitted: 'no', stopped: 'no' },
+			{ admitted: true, refused: true, code: 'CLAIM' },
+		],
+		[
+			'an admission with neither departure flag',
+			createAtom('admitted', 'equals', true),
+			{ admitted: true },
+		],
+		[
+			'an admission with both departure flags',
+			createCompound('and', [
+				createAtom('admitted', 'equals', true),
+				createAtom('stopped', 'equals', true),
+				createAtom('dispatched', 'equals', true),
+			]),
+			{ admitted: true, stopped: true, dispatched: true },
 		],
 		[
 			'a refusal that stops',
 			createCompound('and', [
-				createAtom('admitted', 'equals', 'no'),
-				createAtom('stopped', 'equals', 'yes'),
+				createAtom('refused', 'equals', true),
+				createAtom('stopped', 'equals', true),
 				createAtom('code', 'equals', 'CLAIM'),
 			]),
-			{ admitted: 'no', stopped: 'yes', code: 'CLAIM' },
+			{ refused: true, stopped: true, code: 'CLAIM' },
 		],
 		[
 			'an admission with a code',
 			createCompound('and', [
-				createAtom('admitted', 'equals', 'yes'),
-				createAtom('stopped', 'equals', 'no'),
+				createAtom('admitted', 'equals', true),
+				createAtom('dispatched', 'equals', true),
 				createAtom('code', 'equals', 'CLAIM'),
 			]),
-			{ admitted: 'yes', stopped: 'no', code: 'CLAIM' },
+			{ admitted: true, dispatched: true, code: 'CLAIM' },
 		],
 		[
 			'an unknown code',
 			createCompound('and', [
-				createAtom('admitted', 'equals', 'no'),
-				createAtom('stopped', 'equals', 'no'),
+				createAtom('refused', 'equals', true),
 				createAtom('code', 'equals', 'LOST'),
 			]),
-			{ admitted: 'no', stopped: 'no', code: 'LOST' },
+			{ refused: true, code: 'LOST' },
 		],
 		[
-			'an unknown answer',
-			createCompound('and', [
-				createAtom('admitted', 'equals', 'maybe'),
-				createAtom('stopped', 'equals', 'no'),
-			]),
-			{ admitted: 'maybe', stopped: 'no' },
-		],
-		[
-			'an unknown answer on a refusal',
-			createCompound('and', [
-				createAtom('admitted', 'equals', 'maybe'),
-				createAtom('stopped', 'equals', 'no'),
-				createAtom('code', 'equals', 'CLAIM'),
-			]),
-			{ admitted: 'maybe', stopped: 'no', code: 'CLAIM' },
-		],
-		[
-			'an unknown stop answer',
+			'a `yes` string admission',
 			createCompound('and', [
 				createAtom('admitted', 'equals', 'yes'),
-				createAtom('stopped', 'equals', 'maybe'),
+				createAtom('dispatched', 'equals', true),
 			]),
-			{ admitted: 'yes', stopped: 'maybe' },
+			{ admitted: 'yes', dispatched: true },
+		],
+		[
+			'a `false` admitted answer',
+			createCompound('and', [
+				createAtom('admitted', 'equals', false),
+				createAtom('dispatched', 'equals', true),
+			]),
+			{ admitted: false, dispatched: true },
 		],
 		[
 			'an extra key',
 			createCompound('and', [
-				createAtom('admitted', 'equals', 'yes'),
-				createAtom('stopped', 'equals', 'no'),
+				createAtom('admitted', 'equals', true),
+				createAtom('dispatched', 'equals', true),
 				createAtom('event', 'equals', 'start'),
 			]),
-			{ admitted: 'yes', stopped: 'no', event: 'start' },
+			{ admitted: true, dispatched: true, event: 'start' },
 		],
 		[
 			'a refusal with an extra key',
 			createCompound('and', [
-				createAtom('admitted', 'equals', 'no'),
-				createAtom('stopped', 'equals', 'no'),
+				createAtom('refused', 'equals', true),
 				createAtom('code', 'equals', 'CLAIM'),
 				createAtom('event', 'equals', 'start'),
 			]),
-			{ admitted: 'no', stopped: 'no', code: 'CLAIM', event: 'start' },
+			{ refused: true, code: 'CLAIM', event: 'start' },
 		],
 	])('throws an `INVARIANT` error for a conclusion with %s', ([, conclusion, conclusions]) => {
 		expect(() =>
@@ -465,4 +523,392 @@ describe('ruleToSettlement', () => {
 			}),
 		)
 	})
+})
+
+describe('describeWorkflowFaults', () => {
+	it('names an unreadable value when no fault and no repeated id is listed', () => {
+		expect(describeWorkflowFaults('Workflow definition', workflowContract.schema, [], [])).toBe(
+			'Workflow definition refused: it could not be read; send plain JSON data',
+		)
+	})
+
+	it('lists the repeated ids before the faults under one heading', () => {
+		const text = describeWorkflowFaults(
+			'Workflow definition',
+			workflowContract.schema,
+			[{ reason: 'extra', path: ['bails'] }],
+			[['phases', '1', 'id']],
+		)
+		const lines = text.split('\n')
+		expect(lines[0]).toBe('Workflow definition refused; correct each line and send it again:')
+		expect(lines[1]).toMatch(
+			/^Repeated ids at .*phases.*; give each phase, and each task within one phase, a unique id$/u,
+		)
+		expect(lines.slice(2).join('\n')).toContain('bails')
+	})
+
+	it('stays within the `FAULT_TEXT_LIMIT` constant for many faults and repeated ids', () => {
+		const faults = Array.from({ length: 300 }, (_, index) => ({
+			reason: 'extra' as const,
+			path: [`unexpected${index}`],
+		}))
+		const duplicates = Array.from({ length: 300 }, (_, index) => ['phases', String(index), 'id'])
+		const text = describeWorkflowFaults(
+			'Workflow definition',
+			workflowContract.schema,
+			faults,
+			duplicates,
+		)
+		expect(text.length).toBeLessThanOrEqual(FAULT_TEXT_LIMIT)
+		expect(text).toContain('unexpected0')
+	})
+})
+
+describe('admitDefinition', () => {
+	it('returns an owned copy of an admitted definition', () => {
+		const admitted = admitDefinition(
+			workflowContract,
+			DEFINITION,
+			'SCHEDULE',
+			'Workflow definition',
+		)
+		expect(admitted).toEqual({ success: true, value: DEFINITION })
+		expect(admitted.success && admitted.value !== DEFINITION).toBe(true)
+		expect(admitted.success && admitted.value.phases !== DEFINITION.phases).toBe(true)
+	})
+
+	it('refuses with every contract fault and every repeated id listed in the context', () => {
+		const refused = admitDefinition(
+			workflowContract,
+			{ ...DEFINITION, bails: true, phases: [DEFINITION_PHASE, DEFINITION_PHASE] },
+			'SCHEDULE',
+			'Workflow definition',
+		)
+		expect(refused.success).toBe(false)
+		expect(!refused.success && isWorkflowError(refused.error)).toBe(true)
+		expect(!refused.success && refused.error.code).toBe('SCHEDULE')
+		expect(!refused.success && refused.error.context).toStrictEqual({
+			faults: [{ reason: 'extra', path: ['bails'] }],
+			duplicates: [['phases', '1', 'id']],
+		})
+		expect(!refused.success && refused.error.message).toMatch(/Repeated ids at[\s\S]*bails/u)
+	})
+
+	it('refuses a definition whose only fault is a repeated task id', () => {
+		const refused = admitDefinition(
+			phaseContract,
+			{ ...DEFINITION_PHASE, tasks: [DEFINITION_TASK, DEFINITION_TASK] },
+			'MUTATION',
+			'Phase definition',
+		)
+		expect(!refused.success && refused.error.code).toBe('MUTATION')
+		expect(!refused.success && refused.error.context).toStrictEqual({
+			faults: [],
+			duplicates: [['tasks', '1', 'id']],
+		})
+	})
+
+	it('refuses a value that is no record with a `type` fault', () => {
+		const refused = admitDefinition(workflowContract, 'release', 'SCHEDULE', 'Workflow definition')
+		expect(!refused.success && refused.error.context?.faults).toMatchObject([
+			{ reason: 'type', path: [] },
+		])
+	})
+})
+
+describe('admitPatch', () => {
+	it('returns an owned copy of an admitted patch', () => {
+		const patch = { name: 'Compile again' }
+		const admitted = admitPatch(taskUpdateContract, patch, 'compile')
+		expect(admitted).toEqual({ success: true, value: patch })
+		expect(admitted.success && admitted.value !== patch).toBe(true)
+	})
+
+	it.for<[string, unknown, string]>([
+		['an empty patch', {}, 'changes nothing; set at least one of name, description'],
+		['an undeclared key', { id: 'link' }, 'id'],
+		['a numeric string, with no repair', { name: 3 }, 'name'],
+	])('refuses %s as a `MUTATION` failure naming the entry', ([, patch, text]) => {
+		const refused = admitPatch(taskUpdateContract, patch, 'compile')
+		expect(!refused.success && refused.error.code).toBe('MUTATION')
+		expect(!refused.success && refused.error.context?.id).toBe('compile')
+		expect(!refused.success && refused.error.message).toContain('"compile"')
+		expect(!refused.success && refused.error.message).toContain(text)
+	})
+})
+
+describe('scanDuplicateIds', () => {
+	it.for<[string, unknown, ReadonlyArray<readonly string[]>]>([
+		['a definition with unique ids', DEFINITION, []],
+		[
+			'a repeated phase id',
+			{ phases: [DEFINITION_PHASE, DEFINITION_PHASE] },
+			[['phases', '1', 'id']],
+		],
+		[
+			'a repeated task id within one phase',
+			{ phases: [{ tasks: [DEFINITION_TASK, { id: 'test' }, DEFINITION_TASK] }] },
+			[['phases', '0', 'tasks', '2', 'id']],
+		],
+		[
+			'a repeated task id of a phase definition',
+			{ tasks: [DEFINITION_TASK, DEFINITION_TASK] },
+			[['tasks', '1', 'id']],
+		],
+		[
+			'one task id in two phases',
+			{ phases: [DEFINITION_PHASE, { ...DEFINITION_PHASE, id: 'test' }] },
+			[],
+		],
+		['a value that is no record', 'release', []],
+	])('returns the path of each repeated id for %s', ([, value, paths]) => {
+		expect(scanDuplicateIds(value)).toStrictEqual(paths)
+	})
+
+	it('returns no path rather than throwing for a throwing accessor', () => {
+		const throwing = Object.defineProperty({}, 'phases', {
+			enumerable: true,
+			get: () => {
+				throw new Error('unreadable')
+			},
+		})
+		expect(scanDuplicateIds(throwing)).toStrictEqual([])
+	})
+})
+
+describe('buildWorkflowContext', () => {
+	it('copies the identity fields of a node and omits an absent description', () => {
+		const context = buildWorkflowContext({ id: 'release', name: 'Release' })
+		expect(context).toStrictEqual({ id: 'release', name: 'Release' })
+		expect(Object.isFrozen(context)).toBe(true)
+		expect(
+			buildWorkflowContext({ id: 'release', name: 'Release', description: 'Ships' }),
+		).toStrictEqual({
+			id: 'release',
+			name: 'Release',
+			description: 'Ships',
+		})
+	})
+})
+
+describe('buildPhaseContext', () => {
+	it('carries the workflow lineage', () => {
+		expect(
+			buildPhaseContext({ id: 'release', name: 'Release' }, { id: 'build', name: 'Build' }),
+		).toStrictEqual({
+			id: 'build',
+			name: 'Build',
+			workflow: { id: 'release', name: 'Release' },
+		})
+	})
+})
+
+describe('buildTaskContext', () => {
+	it('carries the phase and the workflow lineage', () => {
+		const phase = buildPhaseContext(
+			{ id: 'release', name: 'Release' },
+			{ id: 'build', name: 'Build' },
+		)
+		expect(buildTaskContext(phase, { id: 'compile', name: 'Compile' })).toStrictEqual({
+			id: 'compile',
+			name: 'Compile',
+			phase: { id: 'build', name: 'Build', workflow: { id: 'release', name: 'Release' } },
+		})
+	})
+})
+
+describe('matchesContext', () => {
+	it('compares the id, the name, and the description', () => {
+		const context = { id: 'build', name: 'Build' }
+		expect([
+			matchesContext(context, { id: 'build', name: 'Build' }),
+			matchesContext(context, { id: 'build', name: 'Build', description: 'Builds' }),
+			matchesContext(context, { id: 'build', name: 'Build all' }),
+			matchesContext(context, { id: 'test', name: 'Build' }),
+		]).toStrictEqual([true, false, false, false])
+	})
+})
+
+describe('matchesKeys', () => {
+	it('accepts a record whose own keys all appear in the list', () => {
+		expect([
+			matchesKeys({ id: 'build' }, ['id', 'name']),
+			matchesKeys({}, ['id']),
+			matchesKeys({ id: 'build', tasks: [] }, ['id', 'name']),
+		]).toStrictEqual([true, true, false])
+	})
+})
+
+describe('definitionToSnapshot', () => {
+	it('mints an all-pending snapshot at sequence 0 stamped with the given time', () => {
+		const snapshot = definitionToSnapshot(DEFINITION, 7)
+		expect(snapshot).toStrictEqual({
+			id: 'release',
+			name: 'Release',
+			status: 'pending',
+			bail: false,
+			paused: false,
+			phases: [
+				{
+					id: 'build',
+					name: 'Build',
+					status: 'pending',
+					bail: false,
+					concurrency: 2,
+					tasks: [
+						{
+							id: 'compile',
+							name: 'Compile',
+							status: 'pending',
+							metadata: {},
+							attempts: 0,
+							behavior: 'tsc',
+							retries: 2,
+							timeout: 5000,
+						},
+					],
+				},
+			],
+			sequence: 0,
+			created: 7,
+			updated: 7,
+		})
+		expect(isWorkflowSnapshot(snapshot)).toBe(true)
+	})
+
+	it('applies the effective `bail` to each phase that declares none', () => {
+		const definition = {
+			...DEFINITION,
+			bail: false,
+			phases: [DEFINITION_PHASE, { ...DEFINITION_PHASE, id: 'test', bail: false }],
+		}
+		const snapshot = definitionToSnapshot(definition, 7, true)
+		expect([snapshot.bail, ...snapshot.phases.map((phase) => phase.bail)]).toStrictEqual([
+			true,
+			true,
+			false,
+		])
+		expect(definitionToSnapshot({ ...DEFINITION, bail: true }, 7).bail).toBe(true)
+	})
+})
+
+describe('phaseDefinitionToSnapshot', () => {
+	it('inherits the workflow `bail` and omits an absent `concurrency`', () => {
+		expect(phaseDefinitionToSnapshot({ id: 'test', name: 'Test', tasks: [] }, true)).toStrictEqual({
+			id: 'test',
+			name: 'Test',
+			status: 'pending',
+			bail: true,
+			tasks: [],
+		})
+	})
+})
+
+describe('taskDefinitionToSnapshot', () => {
+	it('mints a fresh pending task with empty metadata and omits absent settings', () => {
+		expect(
+			taskDefinitionToSnapshot({ id: 'lint', name: 'Lint', description: 'Runs the linter' }),
+		).toStrictEqual({
+			id: 'lint',
+			name: 'Lint',
+			description: 'Runs the linter',
+			status: 'pending',
+			metadata: {},
+			attempts: 0,
+		})
+	})
+})
+
+describe('findFailure', () => {
+	it('returns the first failed result and `undefined` when none failed', () => {
+		const workflow = { id: 'release', name: 'Release' }
+		const phase = { ...workflow, id: 'build', workflow }
+		const completed: TaskResult = {
+			task: { id: 'compile', name: 'Compile', phase },
+			phase,
+			workflow,
+			status: 'completed',
+			result: { success: true, value: 'built' },
+			timestamp: 1,
+		}
+		const failed: TaskResult = {
+			...completed,
+			status: 'failed',
+			result: { success: false, error: { origin: 'handler', message: 'Exit 2' } },
+		}
+		expect(findFailure([completed, failed, { ...failed, timestamp: 2 }])).toBe(failed)
+		expect(findFailure([completed])).toBeUndefined()
+	})
+})
+
+describe('buildWorkflowOptionError', () => {
+	it('names the door in the message and the context and carries the code', () => {
+		const error = buildWorkflowOptionError('SCHEDULE', 'new Phase', {
+			reason: 'missing',
+			path: ['workflow'],
+			key: 'workflow',
+		})
+		expect(isWorkflowError(error)).toBe(true)
+		expect(error.code).toBe('SCHEDULE')
+		expect(error.context).toStrictEqual({ door: 'new Phase' })
+		expect(error.message).toContain('new Phase')
+	})
+})
+
+describe('insertEntry', () => {
+	it('returns a copy with the entry inserted and leaves the input unchanged', () => {
+		const entries = ['build', 'test']
+		expect(insertEntry(entries, 1, 'lint')).toStrictEqual(['build', 'lint', 'test'])
+		expect(insertEntry(entries, 2, 'ship')).toStrictEqual(['build', 'test', 'ship'])
+		expect(entries).toStrictEqual(['build', 'test'])
+	})
+})
+
+describe('moveEntry', () => {
+	it('returns a copy with the entry moved and leaves the input unchanged', () => {
+		const entries = ['build', 'test', 'ship']
+		expect(moveEntry(entries, 0, 2)).toStrictEqual(['test', 'ship', 'build'])
+		expect(moveEntry(entries, 2, 0)).toStrictEqual(['ship', 'build', 'test'])
+		expect(moveEntry(entries, 3, 0)).toStrictEqual(['build', 'test', 'ship'])
+		expect(moveEntry(entries, 1.5, 0)).toStrictEqual(['build', 'test', 'ship'])
+		expect(entries).toStrictEqual(['build', 'test', 'ship'])
+	})
+})
+
+describe('scanSnapshotContext', () => {
+	it('names the first malformed phase and task of a snapshot', () => {
+		const snapshot = definitionToSnapshot(DEFINITION, 7)
+		const phase = snapshot.phases[0]
+		const task = phase?.tasks[0]
+		expect(
+			scanSnapshotContext({
+				...snapshot,
+				phases: [{ ...phase, tasks: [{ ...task, attempts: -1 }] }],
+			}),
+		).toStrictEqual({ phase: 'build', task: 'compile' })
+		expect(scanSnapshotContext({ ...snapshot, phases: [{ ...phase, bail: 'no' }] })).toStrictEqual({
+			phase: 'build',
+		})
+		expect(scanSnapshotContext(snapshot)).toBeUndefined()
+		expect(scanSnapshotContext('release')).toBeUndefined()
+	})
+})
+
+// === Generic substrate
+
+describe('wrapQueueError', () => {
+	it.each(['invalid', 'stopped', 'timeout'] as const)(
+		'wraps a %s queue error as a `SCHEDULE` error with the queue error as its cause',
+		(code) => {
+			const error = new QueueError(`queue ${code}`, { code })
+			const wrapped = wrapQueueError(error)
+			expect(isWorkflowError(wrapped)).toBe(true)
+			expect([wrapped.code, wrapped.message, wrapped.cause, wrapped.context]).toStrictEqual([
+				'SCHEDULE',
+				`queue ${code}`,
+				error,
+				{ queue: code },
+			])
+		},
+	)
 })

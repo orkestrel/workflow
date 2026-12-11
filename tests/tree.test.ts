@@ -1,5 +1,5 @@
 import type { LogicalDefinition } from '@orkestrel/reason'
-import type { Matrix, MatrixDefinition } from '@orkestrel/test'
+import type { Matrix, MatrixDefinition, MatrixSubject, MatrixTime } from '@orkestrel/test'
 import { createNarrator, renderAccount } from '@orkestrel/interpret'
 import {
 	ADMISSION_SUBJECTS,
@@ -43,6 +43,21 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { scanHostGlobals, scanImports } from './setupServer.js'
 
+function listUnconcluded(
+	candidate: Matrix,
+	subjects: readonly MatrixSubject[],
+	keys: readonly string[],
+	time: MatrixTime,
+): readonly string[] {
+	return keys
+		.map((key) =>
+			scanMatrixSilent(candidate, subjects, key, time).map((finding) =>
+				finding.detail.slice(0, finding.detail.indexOf(': no row')),
+			),
+		)
+		.reduce((common, silent) => common.filter((subject) => silent.includes(subject)))
+}
+
 describe('lifecycle matrices', () => {
 	const matricesDirectory = new URL('./fixtures/matrices/', import.meta.url)
 	const lifecycle = createLifecycle()
@@ -53,7 +68,10 @@ describe('lifecycle matrices', () => {
 			const answer = lifecycle.transition(subject)
 			return {
 				subject: { ...subject, retryable: subject.retryable ? 'yes' : 'no' },
-				observed: { to: answer.to, accepted: answer.accepted ? 'yes' : 'no' },
+				observed: {
+					to: answer.to,
+					...(answer.accepted ? { accepted: 'yes' } : { refused: 'yes' }),
+				},
 				rule: answer.rule,
 			}
 		})
@@ -96,18 +114,42 @@ describe('lifecycle matrices', () => {
 		it('concludes every outcome key for every subject', () => {
 			const subjects = cases.map((entry) => entry.subject)
 			const keys = matrix.axes.filter((axis) => axis.part === 'outcome').map((axis) => axis.column)
-			expect(keys).toStrictEqual(['to', 'accepted'])
-			expect(keys.flatMap((key) => scanMatrixSilent(matrix, subjects, key, 'ruled'))).toStrictEqual(
-				[],
+			expect(keys).toStrictEqual(['to', 'accepted', 'refused'])
+			expect(scanMatrixSilent(matrix, subjects, 'to', 'ruled')).toStrictEqual([])
+			expect(scanMatrixSilent(matrix, subjects, 'to', 'today')).toStrictEqual([])
+			expect(scanMatrixSilent(matrix, [...subjects, unansweredSubject], 'to', 'ruled').length).toBe(
+				1,
 			)
-			expect(keys.flatMap((key) => scanMatrixSilent(matrix, subjects, key, 'today'))).toStrictEqual(
-				[],
+		})
+
+		it('concludes exactly one of the `accepted` and `refused` flags for every subject', () => {
+			const subjects = cases.map((entry) => entry.subject)
+			const accepting = cases.filter((entry) => 'accepted' in entry.observed).length
+			expect(accepting).not.toBe(0)
+			expect(accepting).not.toBe(cases.length)
+			expect(scanMatrixSilent(matrix, subjects, 'accepted', 'ruled')).toHaveLength(
+				cases.length - accepting,
+			)
+			expect(scanMatrixSilent(matrix, subjects, 'refused', 'ruled')).toHaveLength(accepting)
+			expect(listUnconcluded(matrix, subjects, ['accepted', 'refused'], 'ruled')).toStrictEqual([])
+			expect(listUnconcluded(matrix, subjects, ['accepted', 'refused'], 'today')).toStrictEqual([])
+			const silentRow = replaceMatrixRow(matrix, 'taskLifecycle-2', (row) => ({
+				...row,
+				outcomes: row.outcomes.filter((outcome) => outcome.key !== 'refused'),
+			}))
+			const covered = cases.filter((entry) => entry.rule === 'taskLifecycle-2').length
+			expect(covered).not.toBe(0)
+			expect(listUnconcluded(silentRow, subjects, ['accepted', 'refused'], 'ruled')).toHaveLength(
+				covered,
 			)
 			expect(
-				keys.map(
-					(key) => scanMatrixSilent(matrix, [...subjects, unansweredSubject], key, 'ruled').length,
+				listUnconcluded(
+					dropMatrixRow(matrix, 'taskLifecycle-2'),
+					subjects,
+					['accepted', 'refused'],
+					'ruled',
 				),
-			).toStrictEqual([1, 1])
+			).toHaveLength(covered)
 		})
 
 		it('grounds each retry word of a `why` cell in the `retryable` column', () => {
@@ -397,8 +439,9 @@ describe('lifecycle matrices', () => {
 					aborted: subject.aborted ? 'yes' : 'no',
 				},
 				observed: {
-					admitted: answer.admitted ? 'yes' : 'no',
-					stopped: answer.stopped ? 'yes' : 'no',
+					...(answer.admitted
+						? { admitted: 'yes', ...(answer.stopped ? { stopped: 'yes' } : { dispatched: 'yes' }) }
+						: { refused: 'yes' }),
 					...(answer.code === undefined ? {} : { code: answer.code }),
 				},
 				rule: answer.rule,
@@ -409,7 +452,7 @@ describe('lifecycle matrices', () => {
 			expect(matrix.findings).toStrictEqual([])
 			expect(scanMatrix(matrix)).toStrictEqual([])
 			expect(
-				scanMatrix(appendMatrixConflict(matrix, 'runAdmission-10', 'stopped', 'yes')).map(
+				scanMatrix(appendMatrixConflict(matrix, 'runAdmission-10', 'admitted', 'no')).map(
 					(finding) => finding.rule,
 				),
 			).toStrictEqual(['conflict', 'conflict'])
@@ -433,7 +476,7 @@ describe('lifecycle matrices', () => {
 				scanMatrixCases(
 					matrix,
 					cases.map((entry, index) =>
-						index === 0 ? { ...entry, observed: { ...entry.observed, admitted: 'no' } } : entry,
+						index === 0 ? { ...entry, observed: { ...entry.observed, code: 'CLAIM' } } : entry,
 					),
 					'ruled',
 				),
@@ -443,23 +486,47 @@ describe('lifecycle matrices', () => {
 		it('concludes every outcome key for every subject', () => {
 			const subjects = cases.map((entry) => entry.subject)
 			const keys = matrix.axes.filter((axis) => axis.part === 'outcome').map((axis) => axis.column)
-			expect(keys).toStrictEqual(['admitted', 'stopped', 'code'])
+			expect(keys).toStrictEqual(['admitted', 'refused', 'stopped', 'dispatched', 'code'])
+			const unansweredSubject = { tree: 'paused', valid: 'yes', claim: 'claimed', aborted: 'no' }
 			expect(
 				keys.map((key) => scanMatrixSilent(matrix, subjects, key, 'ruled').length),
-			).toStrictEqual([0, 0, cases.filter((entry) => !('code' in entry.observed)).length])
+			).toStrictEqual([
+				cases.filter((entry) => !('admitted' in entry.observed)).length,
+				cases.filter((entry) => !('refused' in entry.observed)).length,
+				cases.filter((entry) => !('stopped' in entry.observed)).length,
+				cases.filter((entry) => !('dispatched' in entry.observed)).length,
+				cases.filter((entry) => !('code' in entry.observed)).length,
+			])
 			expect(
-				keys
-					.slice(0, 2)
-					.map(
-						(key) =>
-							scanMatrixSilent(
-								matrix,
-								[...subjects, { tree: 'paused', valid: 'yes', claim: 'claimed', aborted: 'no' }],
-								key,
-								'ruled',
-							).length,
-					),
-			).toStrictEqual([1, 1])
+				scanMatrixSilent(matrix, [...subjects, unansweredSubject], 'code', 'ruled'),
+			).toHaveLength(cases.filter((entry) => !('code' in entry.observed)).length + 1)
+		})
+
+		it('concludes exactly one flag of the `admitted` and `refused` pair and of the `stopped` and `dispatched` pair', () => {
+			const subjects = cases.map((entry) => entry.subject)
+			const unansweredSubject = { tree: 'paused', valid: 'yes', claim: 'claimed', aborted: 'no' }
+			const entryKeys = ['admitted', 'refused']
+			expect(listUnconcluded(matrix, subjects, entryKeys, 'ruled')).toStrictEqual([])
+			expect(listUnconcluded(matrix, subjects, entryKeys, 'today')).toStrictEqual([])
+			expect(
+				listUnconcluded(matrix, [...subjects, unansweredSubject], entryKeys, 'ruled'),
+			).toHaveLength(1)
+			const departureKeys = ['stopped', 'dispatched', 'refused']
+			expect(listUnconcluded(matrix, subjects, departureKeys, 'ruled')).toStrictEqual([])
+			const silentRow = replaceMatrixRow(matrix, 'runAdmission-10', (row) => ({
+				...row,
+				outcomes: row.outcomes.filter((outcome) => outcome.key !== 'dispatched'),
+			}))
+			const dispatching = cases.filter((entry) => entry.rule === 'runAdmission-10').length
+			expect(dispatching).not.toBe(0)
+			expect(listUnconcluded(silentRow, subjects, departureKeys, 'ruled')).toHaveLength(dispatching)
+			const refusalRow = replaceMatrixRow(matrix, 'runAdmission-1', (row) => ({
+				...row,
+				outcomes: row.outcomes.filter((outcome) => outcome.key !== 'refused'),
+			}))
+			const refusing = cases.filter((entry) => entry.rule === 'runAdmission-1').length
+			expect(refusing).not.toBe(0)
+			expect(listUnconcluded(refusalRow, subjects, entryKeys, 'ruled')).toHaveLength(refusing)
 		})
 
 		it('grounds each readiness, claim, and flag word of a `why` cell in its columns', () => {
@@ -710,7 +777,12 @@ describe('lifecycle matrices', () => {
 							premise.check.operator,
 							premise.check.value,
 						]),
-						extractConclusions(rule.conclusion),
+						Object.fromEntries(
+							Object.entries(extractConclusions(rule.conclusion)).map(([key, value]) => [
+								key,
+								value === 'yes' ? true : value,
+							]),
+						),
 					]),
 				],
 			]
@@ -801,6 +873,122 @@ describe('lifecycle import set', () => {
 	})
 })
 
+describe('data layer import set', () => {
+	const sourceDirectory = new URL('../src/core/', import.meta.url)
+	const DATA_MODULES = ['shapers.ts', 'contracts.ts', 'cloners.ts', 'Collection.ts']
+	const LOCAL_MODULES = [
+		'types.ts',
+		'constants.ts',
+		'errors.ts',
+		'helpers.ts',
+		'validators.ts',
+		'shapers.ts',
+	]
+	const ALLOWED_PACKAGES = ['@orkestrel/contract', '@orkestrel/timeout']
+
+	it('imports only the `@orkestrel/contract` package, the `@orkestrel/timeout` package, and the data kind files', () => {
+		const moduleEntries = DATA_MODULES.map((path) => ({
+			path,
+			text: readFileSync(new URL(path, sourceDirectory), 'utf8'),
+		}))
+		const plantedEntries = [
+			{
+				path: 'planted.ts',
+				text: "import type { LifecycleInterface } from './types.js'\nimport { Lifecycle } from './Lifecycle.js'\nimport { Queue } from '@orkestrel/queue'\nimport type { DatabaseInterface } from '@orkestrel/database'\n",
+			},
+		]
+		const [findings, control] = [moduleEntries, plantedEntries].map((entries) =>
+			entries.flatMap((entry) =>
+				scanImports(entry.text).flatMap((finding) =>
+					(finding.specifier.startsWith('./') &&
+						LOCAL_MODULES.includes(finding.specifier.slice(2).replace(/\.js$/u, '.ts'))) ||
+					ALLOWED_PACKAGES.includes(finding.specifier)
+						? []
+						: [`${entry.path} ${finding.specifier}`],
+				),
+			),
+		)
+		expect(findings).toStrictEqual([])
+		expect(control).toStrictEqual([
+			'planted.ts ./Lifecycle.js',
+			'planted.ts @orkestrel/queue',
+			'planted.ts @orkestrel/database',
+		])
+		expect(moduleEntries.map((entry) => scanImports(entry.text).length)).not.toContain(0)
+	})
+
+	it('reads no host global in a data module', () => {
+		const [findings, control] = [
+			DATA_MODULES.map((path) => readFileSync(new URL(path, sourceDirectory), 'utf8')),
+			['const stamp = Date.now()\nqueueMicrotask(() => undefined)\n'],
+		].map((texts) => texts.flatMap((text) => scanHostGlobals(text)))
+		expect(findings).toStrictEqual([])
+		expect(control).toStrictEqual(['Date', 'queueMicrotask'])
+	})
+})
+
+describe('substrate import set', () => {
+	const sourceDirectory = new URL('../src/core/', import.meta.url)
+	const SUBSTRATE_MODULES = [
+		'FlowRunner.ts',
+		'FlowController.ts',
+		'FlowPacer.ts',
+		'HostOperation.ts',
+	]
+	const KIND_MODULES = ['types.ts', 'errors.ts', 'helpers.ts', 'validators.ts', 'factories.ts']
+	const ALLOWED_PACKAGES = [
+		'@orkestrel/abort',
+		'@orkestrel/contract',
+		'@orkestrel/emitter',
+		'@orkestrel/queue',
+	]
+
+	it('imports only the abort, contract, emitter, and queue packages, the kind files, and its own modules', () => {
+		const moduleEntries = SUBSTRATE_MODULES.map((path) => ({
+			path,
+			text: readFileSync(new URL(path, sourceDirectory), 'utf8'),
+		}))
+		const plantedEntries = [
+			{
+				path: 'planted.ts',
+				text: "import type { PoolOptions } from '@orkestrel/pool'\nimport type { ReasonInterface } from '@orkestrel/reason'\nimport { createDatabase } from '@orkestrel/database'\nimport { createWorker } from '@orkestrel/worker'\nimport { Lifecycle } from './Lifecycle.js'\nimport { TASK_TRANSITIONS } from './constants.js'\nimport { Task } from './Task.js'\nimport { createQueue } from '@orkestrel/queue'\nimport { FlowController } from './FlowController.js'\n",
+			},
+		]
+		const [findings, control] = [moduleEntries, plantedEntries].map((entries) =>
+			entries.flatMap((entry) =>
+				scanImports(entry.text).flatMap((finding) => {
+					const local = finding.specifier.startsWith('./')
+					const file = finding.specifier.slice(2).replace(/\.js$/u, '.ts')
+					const permitted = local
+						? SUBSTRATE_MODULES.includes(file) || KIND_MODULES.includes(file)
+						: ALLOWED_PACKAGES.includes(finding.specifier)
+					return permitted ? [] : [`${entry.path} ${finding.specifier}`]
+				}),
+			),
+		)
+		expect(findings).toStrictEqual([])
+		expect(control).toStrictEqual([
+			'planted.ts @orkestrel/pool',
+			'planted.ts @orkestrel/reason',
+			'planted.ts @orkestrel/database',
+			'planted.ts @orkestrel/worker',
+			'planted.ts ./Lifecycle.js',
+			'planted.ts ./constants.js',
+			'planted.ts ./Task.js',
+		])
+		expect(moduleEntries.map((entry) => scanImports(entry.text).length)).not.toContain(0)
+	})
+
+	it('reads no host global in a substrate module', () => {
+		const [findings, control] = [
+			SUBSTRATE_MODULES.map((path) => readFileSync(new URL(path, sourceDirectory), 'utf8')),
+			['const id = crypto.randomUUID()\nconst handle = setTimeout(() => undefined, 5)\n'],
+		].map((texts) => texts.flatMap((text) => scanHostGlobals(text)))
+		expect(findings).toStrictEqual([])
+		expect(control).toStrictEqual(['crypto', 'setTimeout'])
+	})
+})
+
 describe('lifecycle readback', () => {
 	const glossary = {
 		labels: {
@@ -856,11 +1044,16 @@ describe('lifecycle readback', () => {
 		expect(control).toStrictEqual([planted])
 	})
 
-	it('narrates the met rule of one subject per table and verifies the account', () => {
+	it('narrates the met rule of an accepting and a refusing subject per flag table and verifies each account', () => {
 		const narrator = createNarrator({ glossary })
 		const reasoner = createLogicalReasoner()
 		const readings = (
 			[
+				[
+					TASK_TRANSITIONS,
+					{ from: 'pending', event: 'start', retryable: false },
+					'taskLifecycle-1',
+				],
 				[
 					TASK_TRANSITIONS,
 					{ from: 'running', event: 'start', retryable: false },
@@ -880,8 +1073,18 @@ describe('lifecycle readback', () => {
 				],
 				[
 					RUN_ADMISSIONS,
+					{ tree: 'ready', valid: true, claim: 'lost', aborted: false },
+					'runAdmission-7',
+				],
+				[
+					RUN_ADMISSIONS,
 					{ tree: 'ready', valid: true, claim: 'unknown', aborted: false },
 					'runAdmission-8',
+				],
+				[
+					RUN_ADMISSIONS,
+					{ tree: 'ready', valid: true, claim: 'claimed', aborted: false },
+					'runAdmission-10',
 				],
 				[
 					ATTEMPT_SETTLEMENTS,
@@ -900,12 +1103,9 @@ describe('lifecycle readback', () => {
 					.passed,
 			}
 		})
-		expect(readings).toStrictEqual([
-			{ named: true, passed: true, tampered: false },
-			{ named: true, passed: true, tampered: false },
-			{ named: true, passed: true, tampered: false },
-			{ named: true, passed: true, tampered: false },
-		])
+		expect(readings).toStrictEqual(
+			Array.from({ length: 7 }, () => ({ named: true, passed: true, tampered: false })),
+		)
 	})
 
 	it('explains a missing subject field in one line', () => {

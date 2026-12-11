@@ -68,6 +68,14 @@ export const WORKFLOW_ERROR_CODES: readonly WorkflowErrorCode[] = Object.freeze(
 /** Lists both boolean values, the axis of every boolean subject field. */
 export const BOOLEAN_VALUES: readonly boolean[] = Object.freeze([true, false])
 
+// === Definition defaults
+
+/**
+ * Names the failure policy a workflow definition that declares no `bail` runs under: `false`
+ * records a failed task and completes the workflow.
+ */
+export const DEFAULT_BAIL: boolean = false
+
 // === Subject domains
 
 /**
@@ -146,10 +154,11 @@ export const SETTLEMENT_SUBJECTS: readonly SettlementSubject[] = Object.freeze(
  *
  * @remarks
  * Reads a {@link TransitionSubject}. Each rule's `id` field joins the table's `id` field and the
- * row number, as in the `taskLifecycle-7` id. Each conclusion asserts the `to` status and the
- * `accepted` answer, a `yes` value or a `no` value; a refused rule concludes the subject's own
- * `from` status. The `accepted` answer is a string because the reason engine refuses a
- * conclusion that asserts a `false` value.
+ * row number, as in the `taskLifecycle-7` id. Each conclusion asserts the `to` status and one of
+ * two complementary flags: the `accepted` flag `true` on an accepted event, or the `refused`
+ * flag `true` on a refused one; a refused rule concludes the subject's own `from` status. Two
+ * flags stand in for one boolean because the reason engine refuses a conclusion that asserts a
+ * `false` value, and a read of a derived key stays positive (`equals true` or `not true`).
  */
 export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 	reasoning: 'logical',
@@ -181,7 +190,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'yes' }),
+						check: Object.freeze({ field: 'accepted', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -209,7 +218,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -237,7 +246,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -265,7 +274,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'yes' }),
+						check: Object.freeze({ field: 'accepted', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -293,7 +302,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'yes' }),
+						check: Object.freeze({ field: 'accepted', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -325,7 +334,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'yes' }),
+						check: Object.freeze({ field: 'accepted', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -357,7 +366,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -385,7 +394,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'yes' }),
+						check: Object.freeze({ field: 'accepted', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -413,7 +422,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'yes' }),
+						check: Object.freeze({ field: 'accepted', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -441,7 +450,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'yes' }),
+						check: Object.freeze({ field: 'accepted', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -469,7 +478,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'yes' }),
+						check: Object.freeze({ field: 'accepted', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -497,7 +506,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -525,7 +534,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -553,7 +562,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -581,7 +590,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -609,7 +618,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -637,7 +646,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -665,7 +674,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -693,7 +702,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -721,7 +730,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -749,7 +758,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -777,7 +786,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -805,7 +814,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -833,7 +842,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -861,7 +870,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -889,7 +898,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -917,7 +926,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -945,7 +954,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -973,7 +982,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -1001,7 +1010,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -1029,7 +1038,7 @@ export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'accepted', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -1390,9 +1399,10 @@ export const STATUS_DERIVATIONS: LogicalDefinition = Object.freeze({
  *
  * @remarks
  * Reads an {@link AdmissionSubject}. Each rule's `id` field joins the table's `id` field and the
- * row number, as in the `runAdmission-8` id. Each conclusion asserts the `admitted` and `stopped`
- * answers, each a `yes` value or a `no` value, and, on a refusal, the `code` field. Both answers
- * are strings because the reason engine refuses a conclusion that asserts a `false` value.
+ * row number, as in the `runAdmission-8` id. A refusal asserts the `refused` flag `true` and the
+ * `code` field. An admission asserts the `admitted` flag `true` and one of the complementary
+ * `stopped` and `dispatched` flags `true`. Flags stand in for booleans because the reason engine
+ * refuses a conclusion that asserts a `false` value.
  */
 export const RUN_ADMISSIONS: LogicalDefinition = Object.freeze({
 	reasoning: 'logical',
@@ -1416,11 +1426,7 @@ export const RUN_ADMISSIONS: LogicalDefinition = Object.freeze({
 				operands: Object.freeze([
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'admitted', operator: 'equals', value: 'no' }),
-					}),
-					Object.freeze({
-						form: 'atom',
-						check: Object.freeze({ field: 'stopped', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 					Object.freeze({
 						form: 'atom',
@@ -1444,11 +1450,7 @@ export const RUN_ADMISSIONS: LogicalDefinition = Object.freeze({
 				operands: Object.freeze([
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'admitted', operator: 'equals', value: 'no' }),
-					}),
-					Object.freeze({
-						form: 'atom',
-						check: Object.freeze({ field: 'stopped', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 					Object.freeze({
 						form: 'atom',
@@ -1472,11 +1474,7 @@ export const RUN_ADMISSIONS: LogicalDefinition = Object.freeze({
 				operands: Object.freeze([
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'admitted', operator: 'equals', value: 'no' }),
-					}),
-					Object.freeze({
-						form: 'atom',
-						check: Object.freeze({ field: 'stopped', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 					Object.freeze({
 						form: 'atom',
@@ -1500,11 +1498,7 @@ export const RUN_ADMISSIONS: LogicalDefinition = Object.freeze({
 				operands: Object.freeze([
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'admitted', operator: 'equals', value: 'no' }),
-					}),
-					Object.freeze({
-						form: 'atom',
-						check: Object.freeze({ field: 'stopped', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 					Object.freeze({
 						form: 'atom',
@@ -1528,11 +1522,7 @@ export const RUN_ADMISSIONS: LogicalDefinition = Object.freeze({
 				operands: Object.freeze([
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'admitted', operator: 'equals', value: 'no' }),
-					}),
-					Object.freeze({
-						form: 'atom',
-						check: Object.freeze({ field: 'stopped', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 					Object.freeze({
 						form: 'atom',
@@ -1560,11 +1550,7 @@ export const RUN_ADMISSIONS: LogicalDefinition = Object.freeze({
 				operands: Object.freeze([
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'admitted', operator: 'equals', value: 'no' }),
-					}),
-					Object.freeze({
-						form: 'atom',
-						check: Object.freeze({ field: 'stopped', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 					Object.freeze({
 						form: 'atom',
@@ -1596,11 +1582,7 @@ export const RUN_ADMISSIONS: LogicalDefinition = Object.freeze({
 				operands: Object.freeze([
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'admitted', operator: 'equals', value: 'no' }),
-					}),
-					Object.freeze({
-						form: 'atom',
-						check: Object.freeze({ field: 'stopped', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'refused', operator: 'equals', value: true }),
 					}),
 					Object.freeze({
 						form: 'atom',
@@ -1632,11 +1614,11 @@ export const RUN_ADMISSIONS: LogicalDefinition = Object.freeze({
 				operands: Object.freeze([
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'admitted', operator: 'equals', value: 'yes' }),
+						check: Object.freeze({ field: 'admitted', operator: 'equals', value: true }),
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'stopped', operator: 'equals', value: 'yes' }),
+						check: Object.freeze({ field: 'stopped', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -1668,11 +1650,11 @@ export const RUN_ADMISSIONS: LogicalDefinition = Object.freeze({
 				operands: Object.freeze([
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'admitted', operator: 'equals', value: 'yes' }),
+						check: Object.freeze({ field: 'admitted', operator: 'equals', value: true }),
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'stopped', operator: 'equals', value: 'yes' }),
+						check: Object.freeze({ field: 'stopped', operator: 'equals', value: true }),
 					}),
 				]),
 			}),
@@ -1704,11 +1686,11 @@ export const RUN_ADMISSIONS: LogicalDefinition = Object.freeze({
 				operands: Object.freeze([
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'admitted', operator: 'equals', value: 'yes' }),
+						check: Object.freeze({ field: 'admitted', operator: 'equals', value: true }),
 					}),
 					Object.freeze({
 						form: 'atom',
-						check: Object.freeze({ field: 'stopped', operator: 'equals', value: 'no' }),
+						check: Object.freeze({ field: 'dispatched', operator: 'equals', value: true }),
 					}),
 				]),
 			}),

@@ -4,6 +4,22 @@ This memo carries the evidence for one design question to the `reason` campaign:
 
 Date of the readings: 2026-12-11. Versions: `@orkestrel/reason` 0.0.29, `@orkestrel/interpret` 0.0.41, Node 22.23.5.
 
+## Resolution
+
+The `@orkestrel/reason` family owner ruled on this memo on 2026-12-11. The ruling closes F2, keeps the refusal, and adopts option 1B, a positive-flag form of option 2. The sections that follow keep the evidence as it stood before the ruling.
+
+- **F2 holds as live code, not a stale rationale.** `@orkestrel/qualifier` projects `false` for every key that an unmet rule concludes (`reasonResultToProjection`, `qualifier/src/core/helpers.ts:223-237`, documented at `qualifier/guides/qualifier.md:496` and pinned by `qualifier/tests/src/core/Qualifier.test.ts:1084`). A met rule that asserted `false` would read the same to a later pass as a rule that never fired. `reason` keeps the refusal of a `false` conclusion permanently.
+- **Options 3, 4, and 5 are rejected.** Option 3 loses to the preceding F2 proof. Option 4 loses because the family adds no `Rule.payload` side channel. Option 5 loses to F7 (the ban is circumvented by spelling).
+- **Option 1B is adopted.** A binary answer becomes two complementary positive flags, and the caller reads exactly one of them:
+  - An accepting transition row concludes `accepted equals true`. A refusing transition row concludes `refused equals true`. Each row also concludes its `to` status.
+  - An admission row concludes `refused equals true` with its `code`, or `admitted equals true` with one of the complementary `stopped` and `dispatched` flags.
+  - Literal unions stay for genuine three-state and larger values (`to`, `status`, `event`, `origin`, `code`).
+  - The four tables conclude no `'yes'`, `'no'`, `'true'`, or `'false'` string and no `false` value.
+- **Projection stays native.** `ruleToTransition` and `ruleToAdmission` return a `boolean` for `accepted` and `admitted`. A rule that concludes neither flag, or both, throws `WorkflowError` with the `INVARIANT` code, and so does a rule that adds any other key.
+- **Reads of a derived flag use `equals true` or `not true`.** A read of a derived binary flag never uses `equals false`, because a closed key never meets it (F3).
+- **Matrices stay readable.** The `taskLifecycle` and `runAdmission` matrices carry one outcome column per flag with `yes` or a blank cell. A blank cell concludes nothing. `tests/tree.test.ts` scans every subject for exactly one flag of each pair, so a silent row fails loudly.
+- **Evidence.** `tests/src/core/helpers.test.ts` (projection and both failure shapes), `tests/src/core/Lifecycle.test.ts` (validation of the four tables, the zero-literal sweep, and a `@orkestrel/qualifier` pass that reads an unfired flag as `false`), and `tests/tree.test.ts` (matrix scans, parity of tables and matrices, and `Narrator` accounts for accepting and refusing rows).
+
 ## Decision requested
 
 Rule on the first question and the second question, then pick one option under § Options.
@@ -20,7 +36,7 @@ INVARIANT "Lifecycle tables did not settle"
 cause ReasonError INVALID: Validation failed: Conclusion on "accepted" may not assert false (x23)
 ```
 
-The package now concludes `'yes'` and `'no'` as strings and maps them to booleans in its projections. The question is whether that is the right permanent encoding.
+The package first concluded `'yes'` and `'no'` as strings and mapped them to booleans in its projections. The question was whether that is the right permanent encoding, and § Resolution records the answer.
 
 ## Findings
 
@@ -156,7 +172,7 @@ The workflow conformance scans read each matrix row as one stated answer. A row'
 - Reject option 5 in every case.
 - Decide the first question before any code. If the campaign wants one canonical false (absence, read with `not true`), keep the refusal and document `not true` as the negative read of a derived key (option 1 or 2).
 - If the campaign wants explicit negative answers, choose between option 3 (small change, two representations of false) and option 4 (larger change, no overlay ambiguity). The evidence favors option 4 for the workflow need, because the workflow reads its answers off the definition, not off derived facts (F4), and the fleet never concludes a derived `false` (F9). Option 3 is the smaller step if the campaign accepts the two-representation rule.
-- The workflow package keeps option 1 until a ruling lands. Moving to booleans later is bounded to the workflow constants file, its projection helpers, one matrix column, and the tests that read the encoding.
+- The workflow package kept option 1 until the ruling in § Resolution. The move to flags was bounded to the workflow constants file, its projection helpers, two matrices, and the tests that read the encoding.
 
 ## Not verified
 

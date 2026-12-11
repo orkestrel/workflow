@@ -12,6 +12,7 @@ import {
 	TASK_TRANSITIONS,
 	TRANSITION_SUBJECTS,
 } from '@src/core'
+import { createQualificationDefinition, createQualifier, createRuling } from '@orkestrel/qualifier'
 import {
 	createAtom,
 	createCompound,
@@ -19,6 +20,7 @@ import {
 	createLogicalReasoner,
 	createReason,
 	createRule,
+	extractConclusions,
 	isReasonError,
 	matchesFrozenTree,
 } from '@orkestrel/reason'
@@ -53,15 +55,164 @@ describe('Lifecycle', () => {
 
 		it('holds tables the logical reasoner validates without errors or warnings', () => {
 			const logical = createLogicalReasoner()
-			expect(
-				new Lifecycle().definitions.map((definition) => logical.validate(definition)),
-			).toStrictEqual([
+			const reason = createReason({ reasoners: [createLogicalReasoner()] })
+			const { definitions } = new Lifecycle()
+			expect(definitions.map((definition) => logical.validate(definition))).toStrictEqual([
 				{ valid: true, errors: [], warnings: [] },
 				{ valid: true, errors: [], warnings: [] },
 				{ valid: true, errors: [], warnings: [] },
 				{ valid: true, errors: [], warnings: [] },
 			])
+			expect(definitions.map((definition) => reason.validate(definition))).toStrictEqual([
+				{ valid: true, errors: [], warnings: [] },
+				{ valid: true, errors: [], warnings: [] },
+				{ valid: true, errors: [], warnings: [] },
+				{ valid: true, errors: [], warnings: [] },
+			])
+			reason.destroy()
 		})
+
+		it('concludes no `yes`, `no`, `true`, or `false` string and no `false` value in any rule', () => {
+			const { definitions } = new Lifecycle()
+			const concluded = definitions.flatMap((definition) =>
+				definition.rules.flatMap((rule) =>
+					Object.entries(extractConclusions(rule.conclusion)).map(([key, value]) => ({
+						rule: rule.id,
+						key,
+						value,
+					})),
+				),
+			)
+			const offending = concluded.filter(
+				({ value }) =>
+					value === false ||
+					value === 'yes' ||
+					value === 'no' ||
+					value === 'true' ||
+					value === 'false',
+			)
+			expect(concluded).not.toHaveLength(0)
+			expect(offending).toStrictEqual([])
+			expect(
+				[
+					...new Set(concluded.filter(({ value }) => value === true).map(({ key }) => key)),
+				].toSorted(),
+			).toStrictEqual(['accepted', 'admitted', 'dispatched', 'refused', 'stopped'])
+		})
+	})
+
+	describe('flags', () => {
+		const transitionFlags = new Map(
+			TASK_TRANSITIONS.rules.map((rule) => [rule.id, extractConclusions(rule.conclusion)]),
+		)
+		const admissionFlags = new Map(
+			RUN_ADMISSIONS.rules.map((rule) => [rule.id, extractConclusions(rule.conclusion)]),
+		)
+
+		it('concludes the `accepted` flag only for an accepting rule and the `refused` flag only for a refusing rule', () => {
+			const lifecycle = new Lifecycle()
+			const accepting = lifecycle.transition({ from: 'pending', event: 'start', retryable: true })
+			const refusing = lifecycle.transition({ from: 'failed', event: 'start', retryable: true })
+			expect([accepting, refusing]).toStrictEqual([
+				{ accepted: true, to: 'running', rule: 'taskLifecycle-1' },
+				{ accepted: false, to: 'failed', rule: 'taskLifecycle-17' },
+			])
+			expect(transitionFlags.get(accepting.rule)).toStrictEqual({
+				to: 'running',
+				accepted: true,
+			})
+			expect(transitionFlags.get(refusing.rule)).toStrictEqual({
+				to: 'failed',
+				refused: true,
+			})
+		})
+
+		it('concludes the `admitted`, `refused`, `stopped`, and `dispatched` flags one rule at a time', () => {
+			const lifecycle = new Lifecycle()
+			const refusing = lifecycle.admit({
+				tree: 'ready',
+				valid: true,
+				claim: 'lost',
+				aborted: false,
+			})
+			const stopping = lifecycle.admit({
+				tree: 'ready',
+				valid: true,
+				claim: 'unknown',
+				aborted: false,
+			})
+			const dispatching = lifecycle.admit({
+				tree: 'ready',
+				valid: true,
+				claim: 'claimed',
+				aborted: false,
+			})
+			expect([refusing, stopping, dispatching]).toStrictEqual([
+				{ admitted: false, stopped: false, code: 'CLAIM', rule: 'runAdmission-7' },
+				{ admitted: true, stopped: true, rule: 'runAdmission-8' },
+				{ admitted: true, stopped: false, rule: 'runAdmission-10' },
+			])
+			expect(admissionFlags.get(refusing.rule)).toStrictEqual({
+				refused: true,
+				code: 'CLAIM',
+			})
+			expect(admissionFlags.get(stopping.rule)).toStrictEqual({
+				admitted: true,
+				stopped: true,
+			})
+			expect(admissionFlags.get(dispatching.rule)).toStrictEqual({
+				admitted: true,
+				dispatched: true,
+			})
+		})
+
+		it.for<[string, Readonly<Record<string, unknown>>, string]>([
+			['accepting', { from: 'pending', event: 'start', retryable: true }, 'acceptedRead'],
+			['refusing', { from: 'failed', event: 'start', retryable: true }, 'refusedRead'],
+		])(
+			'projects the unfired complementary flag of an %s transition as `false` for a later `@orkestrel/qualifier` pass',
+			([, subject, ruleId]) => {
+				const readers = createLogicalDefinition('readers', 'Readers', [
+					createRule(
+						'acceptedRead',
+						[
+							createAtom(['qualification', 'taskLifecycle', 'accepted'], 'equals', true),
+							createAtom(['qualification', 'taskLifecycle', 'refused'], 'equals', false),
+						],
+						createAtom('reading', 'equals', 'accepting'),
+					),
+					createRule(
+						'refusedRead',
+						[
+							createAtom(['qualification', 'taskLifecycle', 'refused'], 'equals', true),
+							createAtom(['qualification', 'taskLifecycle', 'accepted'], 'equals', false),
+						],
+						createAtom('reading', 'equals', 'refusing'),
+					),
+				])
+				const definition = createQualificationDefinition(
+					'flagReaders',
+					'Flag readers',
+					[TASK_TRANSITIONS, readers],
+					{
+						rulings: [
+							createRuling('acceptedRead', 'readers', 'acceptedRead', 'condition'),
+							createRuling('refusedRead', 'readers', 'refusedRead', 'condition'),
+						],
+					},
+				)
+				const qualifier = createQualifier()
+				const result = qualifier.qualify(subject, definition)
+				expect(result.success).toBe(true)
+				expect([result.refusals, result.faults]).toStrictEqual([[], []])
+				expect(
+					result.findings
+						.filter((finding) => finding.state === 'met')
+						.map((finding) => finding.rule),
+				).toStrictEqual([ruleId])
+				qualifier.destroy()
+			},
+		)
 	})
 
 	describe('transition', () => {
@@ -426,7 +577,7 @@ describe('Lifecycle', () => {
 					[createAtom('from', 'equals', 'pending')],
 					createCompound('and', [
 						createAtom('to', 'equals', 'running'),
-						createAtom('accepted', 'equals', 'yes'),
+						createAtom('accepted', 'equals', true),
 					]),
 				),
 			])
@@ -455,14 +606,44 @@ describe('Lifecycle', () => {
 							{
 								subject: { from: 'pending', event: 'complete', retryable: true },
 								met: ['taskLifecycle-2', 'planted'],
-								refusals: [
-									{ cause: 'conflict', rule: 'planted', key: 'to', actual: 'running' },
-									{ cause: 'conflict', rule: 'planted', key: 'accepted', actual: 'yes' },
-								],
+								refusals: [{ cause: 'conflict', rule: 'planted', key: 'to', actual: 'running' }],
 								faults: [],
 							},
 						]),
 					}),
+				}),
+			)
+			reason.destroy()
+		})
+
+		it('throws an `INVARIANT` error naming each subject a planted `refused` rule makes ambiguous beside an `accepted` rule', () => {
+			const planted = createLogicalDefinition(TASK_TRANSITIONS.id, TASK_TRANSITIONS.name, [
+				...TASK_TRANSITIONS.rules,
+				createRule(
+					'planted',
+					[createAtom('from', 'equals', 'pending'), createAtom('event', 'equals', 'start')],
+					createCompound('and', [
+						createAtom('to', 'equals', 'running'),
+						createAtom('refused', 'equals', true),
+					]),
+				),
+			])
+			const reason = createSubstitutedReason(TASK_TRANSITIONS.id, planted)
+			expect(() => new Lifecycle({ reason })).toThrow(
+				expect.objectContaining({
+					code: 'INVARIANT',
+					context: {
+						definition: 'taskLifecycle',
+						faults: TRANSITION_SUBJECTS.filter(
+							(subject) => subject.from === 'pending' && subject.event === 'start',
+						).map((subject) =>
+							expect.objectContaining({
+								subject,
+								met: ['taskLifecycle-1', 'planted'],
+								refusals: [],
+							}),
+						),
+					},
 				}),
 			)
 			reason.destroy()
