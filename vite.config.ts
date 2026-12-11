@@ -324,6 +324,22 @@ export function config(override?: UserConfig): UserConfig {
 	return mergeOverride(project, override)
 }
 
+export function tree(override?: UserConfig): UserConfig {
+	const project: UserConfig = {
+		resolve,
+		test: {
+			name: { label: 'tree', color: 'magenta' },
+			include: ['tests/tree.test.ts'],
+			setupFiles: ['./tests/setup.ts', './tests/setupServer.ts'],
+			pool: 'threads',
+			isolate: false,
+			environment: 'node',
+			browser: { enabled: false },
+		},
+	}
+	return mergeOverride(project, override)
+}
+
 export function distribution(override?: UserConfig): UserConfig {
 	const project: UserConfig = {
 		resolve,
@@ -400,6 +416,16 @@ export default defineConfig({
 	test: {
 		// Keep off: Vitest fsModuleCache misses --no-save installs; saves under 7% (2026-12-05).
 		fsModuleCache: false,
-		projects: [srcCore, srcBrowser, srcServer, policy, config, distribution, probe, benchBrowser],
+		projects: [
+			srcCore,
+			srcBrowser,
+			srcServer,
+			policy,
+			config,
+			tree,
+			distribution,
+			probe,
+			benchBrowser,
+		],
 	},
 })

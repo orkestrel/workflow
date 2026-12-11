@@ -499,6 +499,60 @@ describe('Lifecycle', () => {
 			reason.destroy()
 		})
 
+		it('throws an INVARIANT error naming each subject whose result refuses beside its one met rule', () => {
+			const logical = createLogicalReasoner()
+			const unread = createLogicalDefinition(ATTEMPT_SETTLEMENTS.id, ATTEMPT_SETTLEMENTS.name, [
+				...ATTEMPT_SETTLEMENTS.rules,
+				createRule(
+					'unread',
+					[createAtom('budget', 'equals', 3)],
+					createAtom('verdict', 'equals', 'none'),
+				),
+			])
+			const reason = createReason({
+				reasoners: [
+					{
+						id: 'unread',
+						reasoning: 'logical',
+						supports: (definition) => logical.supports(definition),
+						validate: (definition) => logical.validate(definition),
+						reason: (subject, definition) =>
+							logical.reason(
+								subject,
+								definition.id === ATTEMPT_SETTLEMENTS.id ? unread : definition,
+							),
+					},
+				],
+				bail: false,
+			})
+			expect(() => new Lifecycle({ reason })).toThrow(
+				expect.objectContaining({
+					code: 'INVARIANT',
+					context: {
+						definition: 'attemptSettlement',
+						faults: expect.toSatisfy(
+							(faults: unknown) => Array.isArray(faults) && faults.length === 16,
+						),
+					},
+				}),
+			)
+			expect(() => new Lifecycle({ reason })).toThrow(
+				expect.objectContaining({
+					context: expect.objectContaining({
+						faults: expect.arrayContaining([
+							{
+								subject: { aborted: true, expired: false, rejected: false, retryable: true },
+								met: ['attemptSettlement-1'],
+								refusals: [],
+								faults: [{ reason: 'missing', path: 'budget', expected: 'number' }],
+							},
+						]),
+					}),
+				}),
+			)
+			reason.destroy()
+		})
+
 		it('throws an INVARIANT error with the engine error as cause when no logical reasoner is registered', () => {
 			const reason = createReason({ reasoners: [] })
 			expect(() => new Lifecycle({ reason })).toThrow(
