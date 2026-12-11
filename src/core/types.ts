@@ -655,7 +655,8 @@ export type WorkflowEntryEvent =
  * - `id` is `run`, a colon, and `sequence` zero-padded to a fixed width, the one-column primary
  *   key whose insert-only write is the ownership claim.
  * - `run` is the workflow id: the run id is the workflow id.
- * - `rule` is the id of the table rule that accepted the event, absent for a structural edit.
+ * - `rule` is the id of the table rule that accepted the event, absent for a structural edit, a
+ *   gate, an opening or recovery claim, and a `stop` or `skip` status a caller forced.
  * - `owner` is the writer's token, so a writer that saw an unknown outcome recognizes its own
  *   stored entry after a read.
  * - `timestamp` is when the entry was created, in milliseconds since the epoch.
