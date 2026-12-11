@@ -1805,7 +1805,7 @@ export type WorkflowRunnerEventMap = {
  *
  * @remarks
  * - `on` and `error` wire the {@link WorkflowRunnerEventMap} emitter.
- * - `scheduler` paces phase boundaries with a cooperative `yield`. Default: `createScheduler()`.
+ * - `pacer` paces phase boundaries with a cooperative `yield`. Default: `createFlowPacer()`.
  * - `functions` is the behavior registry every task resolves its `behavior` against at dispatch,
  *   for executed and recovered runs alike.
  * - `storage` makes every run durable and enables `restore`. Default: runs are not durable.
@@ -1823,7 +1823,7 @@ export interface WorkflowRunnerOptions {
 	readonly on?: EmitterHooks<WorkflowRunnerEventMap>
 	/** Holds the emitter's listener-error handler. */
 	readonly error?: EmitterErrorHandler
-	readonly scheduler?: SchedulerInterface
+	readonly pacer?: FlowPacerInterface
 	readonly functions?: WorkflowRegistry
 	readonly storage?: WorkflowStorage
 	readonly lifecycle?: LifecycleInterface
@@ -2045,35 +2045,36 @@ export interface WorkflowManagerInterface {
 
 // === Generic substrate
 
-/** Names the relative urgency hint for cooperative scheduling. */
-export type SchedulerPriority = 'user' | 'normal' | 'background'
+/** Names the relative urgency hint for cooperative pacing. */
+export type FlowPacerPriority = 'user' | 'normal' | 'background'
 
-/** Declares the options for a single cooperative yield/delay. */
-export interface SchedulerOptions {
+/** Declares the options for a single cooperative yield or delay. */
+export interface FlowPacerOptions {
 	/**
 	 * Carries a relative urgency hint.
 	 *
 	 * @remarks
-	 * Environment backends honour the hint; the cross-environment default treats all priorities
-	 * the same.
+	 * A host face can use the hint to choose the host's turn; the portable default treats every
+	 * priority the same.
 	 */
-	readonly priority?: SchedulerPriority
-	/** Carries a signal whose abort rejects a pending yield/delay with its `reason`. */
+	readonly priority?: FlowPacerPriority
+	/** Carries a signal whose abort rejects a pending yield or delay with its `reason`. */
 	readonly signal?: AbortSignal
 }
 
 /**
- * Declares a cooperative host-yield primitive that decides when the host regains control.
+ * Declares a cooperative pacing seam whose each method returns a promise that resolves when the
+ * host gives the caller its next turn, or after a delay; it takes no task and orders no work.
  *
  * @remarks
- * A loop decides what to do. The scheduler is abort-aware: a pending yield or delay rejects with
- * the signal's reason when aborted.
+ * A loop decides what to do. The pacer is abort-aware: a pending yield or delay rejects with the
+ * signal's reason when aborted.
  */
-export interface SchedulerInterface {
-	/** Yields control back to the host so other tasks (I/O, timers, rendering) can run. */
-	yield(options?: SchedulerOptions): Promise<void>
+export interface FlowPacerInterface {
+	/** Yields control back to the host so other work (I/O, timers, rendering) can run. */
+	yield(options?: FlowPacerOptions): Promise<void>
 	/** Waits at least `ms` milliseconds. */
-	delay(ms: number, options?: SchedulerOptions): Promise<void>
+	delay(ms: number, options?: FlowPacerOptions): Promise<void>
 }
 
 /**
