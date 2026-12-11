@@ -1,0 +1,232 @@
+# Upstream ledger: findings that belong to other packages
+
+This file lists every finding from the `@orkestrel/workflow` campaign that another package or campaign must answer, so each owner can fix one in a separate session and you can then return here. Each entry names where the finding bites in this package, which lets you trace a later upstream release back to the change owed here.
+
+Every unit that reports a cross-package finding appends an entry. The Orchestrator sets the status only after the owner answers. Readings date from 2026-12-11 on the branch `claude/workflow-on-reason`; the version in an entry is the version the reading ran against.
+
+## Status values
+
+- `open`: the owner has not answered.
+- `waiting`: the owner fixed it and a release is owed before this package can follow.
+- `closed`: the owner released the fix and this package followed, or the owner ruled the item out.
+- `info`: a reading for the owner, with no action owed.
+
+## Index
+
+| ID | Owner | Finding | Status |
+| --- | --- | --- | --- |
+| UP1 | `@orkestrel/contract` | `cloneJSONValue` drops the underlying fault, so a store fault never reaches an `open` caller | open |
+| UP2 | `@orkestrel/contract` | no guard-taking clone returns `T`, so the four tables stay hand-frozen | open |
+| UP3 | `@orkestrel/contract` | no uniqueness fault, so admission scans repeated ids itself | open |
+| UP4 | `@orkestrel/reason` | a matrix `yes` cell compiles to the string `'yes'`, which the parity test maps to `true` | open (owner to confirm) |
+| UP5 | `@orkestrel/reason` | a conclusion cannot assert boolean `false` | closed (option 1B) |
+| UP6 | `@orkestrel/interpret` | `Narrator.audit` reports 16 label gaps without a caller glossary; the family entry (D9) waits | info |
+| UP7 | `@orkestrel/emitter` | no teardown hook, so the `destroy` order between emitters is unobservable | open |
+| UP8 | `@orkestrel/queue` | the queue reports no attempt number, so the runner derives one | info |
+| UP9 | `@orkestrel/database` | the JSON driver is one process per file and rewrites the whole document on each write | info |
+| UP10 | `@orkestrel/database` | the IndexedDB driver has no measured claim exclusion across tabs | open |
+| UP11 | database-family campaign | its `.orkestrel` records are not on any reachable branch | open (you) |
+| UP12 | `@orkestrel/database` | the journal batch gap (DW1) awaits the `wf-stores` report | open (pending) |
+| UP13 | `@orkestrel/scaffold` | the vendored brief guide still lists `Task`, so the offline policy test reads one red | waiting |
+| UP14 | `@orkestrel/scaffold` | `scaffold surface` reports a hard-linked file as "not readable text" | open |
+| UP15 | `@orkestrel/scaffold` | `scaffold surface` reads no name from `tests/setup.ts` | info |
+| UP16 | `@orkestrel/scaffold` | `policy/no-mocking` bans `vi.stubGlobal`, and no rule names the way to test an absent host global | open |
+| UP17 | `@orkestrel/scaffold` | the matrix scanner admits `owed` only on a single-outcome row | info |
+| UP18 | `@orkestrel/scaffold` | `typescript.md` says `readonly T[]` and the lint gate refuses it | open |
+| UP19 | `@orkestrel/scaffold` | seven rule readings the faces audits could not settle | open |
+| UP20 | `@orkestrel/scaffold` | `policy/no-test-helper` passes repeated inline test infrastructure | open |
+| UP21 | `@orkestrel/scaffold` | `rejects.toThrow('TEXT')` passes for an `undefined` rejection | info |
+| UP22 | `@orkestrel/scaffold` | `lane.js` leaves an untracked `releases/` folder, writes `tmp/runs/`, and caps `--solo` | open |
+| UP23 | `@orkestrel/agent` | migration census and the alias question for `AgentRunner` | open (own campaign) |
+| UP24 | `@orkestrel/brief` | `Task` renamed to `Directive` in 0.0.32 | closed |
+| UP25 | consumers | `toolbox`, `supervisor`, and `taverna` follow the packages | info |
+| UP26 | `@orkestrel/pool`, `@orkestrel/queue`, `@orkestrel/timeout` | the readings `wf-runner-core` owes | open (pending) |
+
+## `@orkestrel/contract`
+
+### UP1: `cloneJSONValue` drops the underlying fault
+
+- **Finding.** When the input traversal throws (a proxy whose `ownKeys` trap throws), `cloneJSONValue` rejects with a `ContractError` of code `clone` and the message "own keys could not be inspected", and the error carries no `cause`. The fault the store or caller raised never reaches the `open` caller of `WorkflowManager`.
+- **Evidence.** `wf-fix-entity-tests` item D6b, `@orkestrel/contract` 0.0.30. The 0.0.37 reference asserted `rejects.toBe(fault)`; this package asserts the observable error instead.
+- **Trace back here.** `tests/src/core/WorkflowManager.test.ts:275` (the `RESTORE` case) asserts `cause` matches `{ name: 'ContractError', code: 'clone', message: 'cloneJSONValue: own keys could not be inspected' }`. The wrap sites are `src/core/cloners.ts:30,67,103` and `src/core/helpers.ts:1101`; each keeps the clone failure as `cause`.
+- **Close by.** Carry the traversal fault as the `ContractError` `cause`.
+- **Then change here.** Assert the exact fault in the `WorkflowManager` case and drop the observable-error wording.
+
+### UP2: no guard-taking clone returns `T`
+
+- **Finding.** `cloneJSONValue` returns `JSONValue`, so a table built with the `@orkestrel/reason` builders and passed through `cloneJSONValue` fails the typecheck (`TS2322`), and each typed narrowing needs an `as`, a constants-file statement, or an extra public helper. The four tables stay hand-frozen.
+- **Evidence.** `wf-fix-w1b`: `matchesFrozenTree(cloneJSONValue(TABLE))` is `true` for all four tables and the rebuilt tables meet the same rule for all 212 subjects, so the rebuild is sound after a typed clone exists. The closure check recorded a later item: `isLogicalDefinition` from `@orkestrel/reason` might narrow a clone result without a cast (not tried).
+- **Trace back here.** `src/core/constants.ts`: `TASK_TRANSITIONS` (line 166), `STATUS_DERIVATIONS` (1061), `RUN_ADMISSIONS` (1410), `ATTEMPT_SETTLEMENTS` (1713). `plan.md` § State (`wf-fix-w1b`).
+- **Close by.** Ship a guard-taking clone that returns `T` (the `contract` campaign's typed guarded clone).
+- **Then change here.** Rebuild the four tables on the reason builders and compare tables by deep equality, because a builder-built definition orders `rules` before `strategy` and `description`.
+
+### UP3: no uniqueness fault
+
+- **Finding.** `@orkestrel/contract` 0.0.30 has no fault for a repeated id, so admission of a definition scans repeated ids itself and carries them under `context.duplicates` beside `context.faults`.
+- **Trace back here.** `src/core/helpers.ts:341-364,421-444` (`scanDuplicateIds` and the refusal builder), `src/core/factories.ts:97`.
+- **Close by.** Add a uniqueness fault to the contract vocabulary.
+- **Then change here.** Delete the local scan and read the fault from `context.faults`.
+
+## `@orkestrel/reason` family
+
+### UP4: a matrix `yes` cell compiles to the string `'yes'`
+
+- **Finding.** The matrix compiler turns a `yes` cell into the string `'yes'`, and the parity test maps each one to the native `true`. Owner unconfirmed: the compiler might live in the `reason` campaign or in the scaffold `orkestrel-matrix` skill.
+- **Trace back here.** `tests/tree.test.ts:783` (the `'yes'` to `true` mapping), `tests/tree.test.ts:70-73` (the inverse rendering of booleans as `'yes'` and `'no'` for the matrix cells), and `tests/fixtures/matrices/*.md`.
+- **Close by.** Compile `yes` and a blank cell to `true` and an absent key, or rule the string form permanent.
+- **Then change here.** Delete the mapping in the parity test.
+
+### UP5: a conclusion cannot assert boolean `false` (closed)
+
+- **Finding.** `@orkestrel/reason` 0.0.29 refuses a conclusion that asserts `false` (`index.js:3842`), and `equals false` on a closed key is never met. The `reason` family owner ruled option 1B on 2026-12-11 and keeps the refusal permanently, because `@orkestrel/qualifier` projects `false` for the keys of an unmet rule (`qualifier/src/core/helpers.ts:223-237`).
+- **Trace back here.** `.orkestrel/workflow/reason-boolean-conclusions.md` (evidence and ruling); the tables conclude complementary positive flags (`accepted` or `refused`; `admitted` with `stopped` or `dispatched`).
+- **Status.** Closed. No upstream change owed. The admission-table flag choice (the complementary `stopped` and `dispatched` pair against one three-state literal) stays open for your ruling.
+
+## `@orkestrel/interpret`
+
+### UP6: `Narrator.audit` reports 16 label gaps without a glossary
+
+- **Finding.** `Narrator` `describe`, `narrate`, `verify`, and `explain` pass over the four tables. `audit` reports 16 label gaps unless the caller supplies a glossary, and `@orkestrel/interpret` ships none for a reason family package.
+- **Trace back here.** `tests/tree.test.ts:1154-1170` (the audit case reads no gap under the workflow glossary and 16 gaps without it). The family entry (D9) waits for your acceptance of the design (ruling R3); apply it in `@orkestrel/interpret` as for any reason family package.
+
+## `@orkestrel/emitter`
+
+### UP7: no teardown hook
+
+- **Finding.** `@orkestrel/emitter` exposes no teardown event or hook, so the order in which a `destroy` call tears down the task, phase, and workflow emitters is unobservable. This package pins only that the `destroy` event fires before any emitter tears down and that `destroyed` reads `true` before the stop cascade.
+- **Trace back here.** `tests/src/core/Workflow.test.ts:415` (the `destroy` order case); `src/core/Workflow.ts` `destroy`.
+- **Close by.** Expose a teardown observation (an event or a returned list) from the emitter.
+- **Then change here.** Extend the case to assert the order between emitters.
+
+## `@orkestrel/queue`
+
+### UP8: the queue reports no attempt number
+
+- **Finding.** A queue attempt carries no number, so `FlowRunner` derives `controller.attempt` itself (ruling D2) from a per-unit iterator.
+- **Trace back here.** `src/core/FlowRunner.ts` (`#attempts`), `src/core/helpers.ts` `generateAttempts`.
+- **Status.** `info`. If `queue` adds an attempt number, delete `generateAttempts` and read the number from the queue.
+
+## `@orkestrel/database` and the drivers
+
+### UP9: JSON driver limits
+
+- **Finding.** Two processes on one JSON file both win every key (300 double wins in 300 keys), so the journal claim holds only for one process per file. The driver rewrites its whole document on each write, so a journal on it grows at the document's size.
+- **Trace back here.** `plan.md` § Claims 3 and § Exclusions; the journal growth bench in `wf-stores`.
+- **Status.** `info` for the `database` owner: state both limits in the database guide.
+
+### UP10: IndexedDB claim exclusion is unmeasured
+
+- **Finding.** The database guide documents no native transaction on the IndexedDB driver, and no reading of `Table.add` exclusion across tabs exists. `plan.md` claims it for in-memory, SQLite, and IndexedDB, with the IndexedDB reading owed at `wf-verify`.
+- **Trace back here.** `plan.md` § Supported hosts and § Seam stops (`Journal claim`).
+- **Close by.** Measure exclusion across two tabs and state the result in the database guide.
+
+### UP11: database-family campaign records are unreachable
+
+- **Finding.** The `.orkestrel` records of `database`, `relation`, `sqlite`, and `indexeddb` are on no branch reachable from this session, and the named campaign session shows only `msg` and `html` work in its reachable transcript window. The quality and performance bars for `wf-stores` rest on the probes in `plan.md` § Claims alone.
+- **Owner.** You. Supply the records, or confirm the readings in `plan.md` § Database campaign tenets.
+
+### UP12: the journal batch gap (DW1)
+
+- **Finding.** The ratified `WorkflowJournalStoreInterface` `save` method takes one entry, so one transition's entries cannot be written all or none. `wf-stores` reports the cost and the Orchestrator rules on a contract amendment.
+- **Status.** Pending the `wf-stores` report. Append the `database` side (a batch `add` on `Table`) when it returns.
+
+## `@orkestrel/scaffold`
+
+### UP13: the vendored brief guide still lists `Task`
+
+- **Finding.** `@orkestrel/brief` 0.0.32 renamed its `Task` to `Directive` and the live `npx scaffold surface` reads 0 recorded collisions. The installed `@orkestrel/scaffold` 0.0.162 still vendors the older brief guide (`dist/host/guides/brief.md`), so `npx scaffold surface --offline` exits 1 with "Task: brief, workflow".
+- **Trace back here.** `tests/policy.test.ts` (the `surface` assertion on `src/core/Task.ts`, the one known red), `plan.md` § State (2026-12-11 `wf-entities` and brief 0.0.32 lines).
+- **Close by.** Release a scaffold that vendors the brief 0.0.32 guide.
+- **Then change here.** Bump the `@orkestrel/scaffold` development dependency and rerun the policy test; no `SURFACE_TRANSFERS` entry is needed.
+
+### UP14: `scaffold surface` misreports a hard-linked file
+
+- **Finding.** The surface reader refuses any file whose link count is not 1 (`node_modules/@orkestrel/scaffold/dist/src/server/index.js:1157`, `readFileHex`) and reports "Host manifest is not readable text at node_modules/@orkestrel/scaffold/dist/host/manifest.json". A probe tree built with `cp -al` hard-links that manifest and breaks every `scaffold surface` run in the repository until the tree is deleted. A symlinked `node_modules` fails Vite's physical-package-root check in browser mode, so a browser probe tree needs the hard-link copy, and the two instruments conflict.
+- **Evidence.** `wf-faces` (probe tree under `tmp/probes/faces`) and `wf-fix-entity-tests` deviation 1; the tree is deleted and the live reading is 0 collisions.
+- **Close by.** Name the link count in the error message, or admit a hard-linked manifest, and state the probe-tree rule for browser mode.
+
+### UP15: `scaffold surface` reads no name from `tests/setup.ts`
+
+- **Finding.** The CLI reads the `src` barrels and the guide only. Names in `tests/setup.ts` (`TestClock`, `LIFECYCLE_FIXTURE`) fall under `inspectPolicySurface` in `tests/setupPolicy.ts`, so a fleet-wide collision of a setup name has no live-registry check.
+- **Status.** `info`.
+
+### UP16: no rule names the way to test an absent host global
+
+- **Finding.** `policy/no-mocking` rejects `vi.stubGlobal`. The face tests replace host globals with `Object.defineProperty` wrappers that delegate to the real primitive, remove a primitive to reach the fallback branch, and restore each original in `afterEach`. `tests.md` line 19 admits a scripted boundary stub, but no rule says whether removing a global or restoring an accessor descriptor is the sanctioned form.
+- **Trace back here.** `tests/src/browser/BrowserPacer.test.ts`, `IdlePacer.test.ts`, `FramePacer.test.ts`, and `tests/src/server/NodePacer.test.ts`; the audit also found the restore writes a data descriptor over a possible accessor (finding 7 of `wf-audit-faces-tests`).
+- **Close by.** Name the admitted pattern and a shared helper in `tests/setupBrowser.ts` form, with a sibling proof.
+
+### UP17: the matrix scanner admits `owed` on single-outcome rows only
+
+- **Finding.** The `orkestrel-matrix` scanner accepts the state `owed` only on a row that concludes one outcome, so the three multi-outcome matrices carry `holds`.
+- **Trace back here.** `tests/fixtures/matrices/` (the `Reading` legend of each matrix) and `plan.md` § State (`wf-matrix`).
+- **Status.** `info`.
+
+### UP18: `readonly T[]` against the lint gate
+
+- **Finding.** `typescript.md` says `readonly T[]` while the lint rule `array-simple` refuses it, so `PRESENCE_SUBJECTS` is `ReadonlyArray<...>` in `src/core/constants.ts:100`.
+- **Close by.** Align the rule text and the lint gate.
+
+### UP19: rule readings the faces audits could not settle
+
+The Orchestrator's interim ruling follows each reading, so you can overrule it with the owner.
+
+- **Pure leaf against host read.** `architecture.md` "Centralize any pattern repeated twice" against `names.md` `read*` for a live host read. Interim: centralize the paired host read in one `read*` helper.
+- **`abort` against `cancel`.** `names.md` "Never alternate `abort`/`cancel`" against the mirrored host verbs `cancelIdleCallback` and `cancelAnimationFrame`. Interim: the mirrored host names stand and project locals and prose use `clear`.
+- **Folder or flat.** `architecture.md` "nest only its class files in a lowercase plural folder" against "Keep co-equal native-object wrapper primitives flat". Interim: the faces stay flat at the environment root.
+- **`@example` on constants and types.** `typescript.md` "every public export ... a short `@example`" against the core precedent. Interim: types and constants carry none.
+- **Barrel order.** The barrel sample lists `factories.js` before the class lines and no rule fixes the order. Interim: follow the sample.
+- **Method doc blocks.** `documentation.md` "a class implementing a differently named interface ... carries its own `## Methods` table and method doc blocks". Interim: the eight face methods carry one-sentence blocks; a class implementing its own `{Class}Interface` does not.
+- **Code token and noun.** `writing.md` "Wrap code tokens in backticks followed by a noun" has no mechanical check and the ratified `types.ts` uses the bare-token pattern throughout. Open for your ruling (the `types.ts` code-token sweep).
+
+### UP20: `policy/no-test-helper` passes repeated inline infrastructure
+
+- **Finding.** The rule reads only function-valued module-scope bindings, so a listener-spy block repeated verbatim in four face test files and a wrap-and-restore step repeated in three pass lint while `tests.md` line 79 ("Extract and export reusable fixtures, recorders, waits ... in root setup files") and `architecture.md` "Centralize any pattern repeated twice" bind.
+- **Trace back here.** `tests/src/server/NodePacer.test.ts:173-188`, `tests/src/browser/BrowserPacer.test.ts:253-268`, `IdlePacer.test.ts:218-233`, `FramePacer.test.ts:218-233`, and `tests/src/core/HostOperation.test.ts:160-180`.
+- **Close by.** Extend the rule or the audit skill to count repeated inline bodies.
+
+### UP21: `rejects.toThrow('TEXT')` passes for an `undefined` rejection
+
+- **Finding.** The assertion passes when the promise rejects with `undefined`, so a defect that loses the error goes unseen. This package asserts rejections with `rejects.toMatchObject`.
+- **Status.** `info` for `tests.md` and a possible lint rule.
+
+### UP22: `lane.js` side effects
+
+- **Finding.** `lane.js` heavy-release bookkeeping creates an untracked `releases/` folder in the package root, which trips the Stop hook until it is excluded locally (`.git/info/exclude`). `lane.js` also writes progress files under `tmp/runs/`, outside a unit's probe folder, and permits one `--solo` window per 1800 seconds, which stalled `wf-fix-w2`.
+- **Close by.** Ignore `releases/` and `tmp/runs/` in the package template, or write them under the probe folder.
+
+## `@orkestrel/agent`
+
+### UP23: migration census and the alias question
+
+- **Finding.** `@orkestrel/agent` follows in its own campaign (ruling R12) and this package ships no alias. The census against 0.0.37 (3867 source tests, 207 policy tests, 686 config tests, 8 tree tests, and 212 guide tests passed in a scratch copy):
+  - `agent` imports only interfaces and factories and never subclasses `Runner`, `Controller`, or `Scheduler`.
+  - It calls `yield({ signal })` only and keys its `#spawned` guard by `controller.id`, so `id` stays stable across attempts (the `FlowController` contract holds this).
+  - Rename `createNodeScheduler` to `createNodePacer` and `createBrowserScheduler` to the `BrowserPacer` factory.
+  - `tests/src/core/agents/factories.test.ts:932` asserts a `QueueError` message on the runner path and reads a `WorkflowError` after K16.
+  - Its tests implement the scheduler interface directly (`tests/setup.ts` 1177, 3508-3571, 15586).
+  - Event orders to keep: fan-out `start, unit, unit, settle, settle, finish`; spawn adds `spawn` after the parent `unit`; a handler failure emits `fail` then `abort` with the verbatim rejection; a retry emits `unit` again with the same id. This package renamed `unit` to `launch` and `settle` to `complete`.
+- **Open for the agent campaign.** Whether `AgentRunnerInterface extends FlowRunnerInterface` with no added member counts as an alias under `AGENTS.md` "zero aliases"; whether to add `AgentPacer`; the absent `AgentController` class.
+- **Open for you.** The `Flow` prefix and the absent `AgentController` class stay overrulable.
+- **Trace back here.** `plan.md` K10, K16, K21 and § State (`wf-baseline`, the Flow-rename lines).
+
+## `@orkestrel/brief` and consumers
+
+### UP24: `Task` renamed to `Directive` (closed)
+
+- **Finding.** You published `@orkestrel/brief` 0.0.32, which renames its `Task` to `Directive`; `@orkestrel/workflow` owns `Task` (ruling R13). The live registry reads 0 collisions. The offline residue is UP13.
+
+### UP25: end consumers
+
+- **Finding.** `@orkestrel/toolbox`, `supervisor`, `taverna`, and `@orkestrel/brief` are end consumers that follow the packages (rulings R10, R11, R13); they bound no lower-level name. Each needs the renames before it bumps this package: `Scheduler` to `Pacer` and the `Flow*` trio for anything that read the 0.0.37 generic runner.
+
+## Readings the running units owe
+
+### UP26: `pool`, `queue`, and `timeout`
+
+- **Pending from `wf-runner-core`.** The error classes `@orkestrel/pool` acquire and release can reject with and the `WorkflowError` code each maps to; whether queue `pause` parks a phase without parking attempts already in flight; the exact queue `restore` and `drain` semantics the run queue needs; how the task silence window arms and clears its timer against the injected clock. Append each upstream defect the report names.
+- **Pending from the faces audit.** `src/core/factories.ts` `createHostDelay` has no test that proves it clears its timer on abort (`tests/src/core/factories.test.ts:325-343`). This one belongs to this package, and the fix round carries it.
+
+## Release cascade
+
+Order of release when you choose to ship: `@orkestrel/contract` (UP1 to UP3), `@orkestrel/emitter` (UP7), `@orkestrel/scaffold` (UP13 and the rule items), then `@orkestrel/workflow`, then `@orkestrel/agent` and the end consumers. This branch is a trial (ruling R8): `main` stays at 0.0.37 until you rule the package stable and production ready.

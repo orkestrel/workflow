@@ -7,6 +7,7 @@ import type {
 	PhaseDerivation,
 	PhasePresence,
 	PhaseSnapshot,
+	RunReadiness,
 	SettlementResult,
 	TaskContext,
 	TaskDefinition,
@@ -34,6 +35,7 @@ import type {
 	Result,
 } from '@orkestrel/contract'
 import type { QueryInput } from '@orkestrel/database'
+import type { PoolError } from '@orkestrel/pool'
 import type { QueueError } from '@orkestrel/queue'
 import type { Rule } from '@orkestrel/reason'
 import {
@@ -48,6 +50,7 @@ import {
 	isNonEmptyString,
 	isObject,
 	isRecord,
+	isSafeInteger,
 	isString,
 	optionFaultToError,
 	preview,
@@ -1247,4 +1250,129 @@ export function buildRowMismatchError(subject: string, key: string, stored: stri
 		`${subject} row ${preview(key)} disagrees with the value it holds, ${preview(stored)}`,
 		{ code: 'RESTORE', context: { key, stored } },
 	)
+}
+
+// === Runner
+
+/**
+ * Wraps one `@orkestrel/pool` error that crosses the package boundary in a {@link WorkflowError}.
+ *
+ * @remarks
+ * A pool refused option, a failing `create` hook, and a failing release `cleanup` map to
+ * `SCHEDULE`; an acquire against a destroyed pool maps to `INVARIANT`, because a live runner never
+ * destroys its own pool before its runs settle.
+ *
+ * @param error - The pool error a pool raised for an option, a lease, or a release
+ * @returns The error, carrying the pool error's message, the pool error as `cause`, and the pool
+ * `code` under the `context.pool` field
+ *
+ * @example
+ * ```ts
+ * wrapPoolError(new PoolError('pool create failed', { code: 'create' })).context // { pool: 'create' }
+ * ```
+ */
+export function wrapPoolError(error: PoolError): WorkflowError {
+	return new WorkflowError(error.message, {
+		code: error.code === 'destroyed' ? 'INVARIANT' : 'SCHEDULE',
+		cause: error,
+		context: { pool: error.code },
+	})
+}
+
+/**
+ * Computes the `tree` axis `RUN_ADMISSIONS` reads for one workflow snapshot.
+ *
+ * @remarks
+ * Reads in the order destroyed, running, terminal, empty, unresolved, then ready. A task is
+ * unresolved when it can still run and names a `behavior` absent from `behaviors`; a task without
+ * a `behavior` resolves to the `null` value.
+ *
+ * @param snapshot - The snapshot of the tree the run would enter
+ * @param destroyed - Whether the workflow entity is destroyed
+ * @param behaviors - The registry keys the runner resolves behaviors from
+ * @returns The readiness of the tree
+ *
+ * @example
+ * ```ts
+ * computeRunReadiness(createWorkflow(RELEASE_DEFINITION).snapshot(), false, ['compile']) // 'ready'
+ * ```
+ */
+export function computeRunReadiness(
+	snapshot: WorkflowSnapshot,
+	destroyed: boolean,
+	behaviors: readonly string[],
+): RunReadiness {
+	if (destroyed) return 'destroyed'
+	if (snapshot.status === 'running') return 'running'
+	if (matchesTerminal(snapshot.status)) return 'terminal'
+	const tasks = snapshot.phases.flatMap((phase) => phase.tasks)
+	if (tasks.length === 0) return 'empty'
+	const unresolved = tasks.some(
+		(task) =>
+			!matchesTerminal(task.status) &&
+			task.behavior !== undefined &&
+			!behaviors.includes(task.behavior),
+	)
+	return unresolved ? 'unresolved' : 'ready'
+}
+
+/**
+ * Checks whether the run `timeout` and every bound of a node that can still run are in range, the
+ * `valid` axis `RUN_ADMISSIONS` reads.
+ *
+ * @remarks
+ * A millisecond bound is an integer from `1` through `limit`; `retries` is a non-negative safe
+ * integer; `concurrency` is a positive safe integer. An omitted bound is in range. Terminal phases
+ * and tasks are not read.
+ *
+ * @param snapshot - The snapshot of the tree the run would enter
+ * @param timeout - The run deadline in milliseconds, or `undefined` for none
+ * @param limit - The largest millisecond bound the timer substrate admits, `MAX_TIMEOUT_MS`
+ * @returns True if every read bound is in range; false otherwise
+ *
+ * @example
+ * ```ts
+ * matchesRunBounds(createWorkflow(RELEASE_DEFINITION).snapshot(), 0, MAX_TIMEOUT_MS) // false
+ * ```
+ */
+export function matchesRunBounds(
+	snapshot: WorkflowSnapshot,
+	timeout: number | undefined,
+	limit: number,
+): boolean {
+	const phases = snapshot.phases.filter((phase) => !matchesTerminal(phase.status))
+	const tasks = phases.flatMap((phase) => phase.tasks).filter((task) => !matchesTerminal(task.status))
+	const durations = [timeout, ...tasks.map((task) => task.timeout)]
+	return (
+		durations.every(
+			(duration) =>
+				duration === undefined || (isSafeInteger(duration) && duration >= 1 && duration <= limit),
+		) &&
+		tasks.every(
+			(task) => task.retries === undefined || (isSafeInteger(task.retries) && task.retries >= 0),
+		) &&
+		phases.every(
+			(phase) =>
+				phase.concurrency === undefined ||
+				(isSafeInteger(phase.concurrency) && phase.concurrency >= 1),
+		)
+	)
+}
+
+/**
+ * Checks whether a task that consumed `attempts` launches can launch again, the `retryable` flag
+ * `ATTEMPT_SETTLEMENTS` reads.
+ *
+ * @param attempts - The launches the task already consumed
+ * @param retries - The extra attempts after the first, or `undefined` for none
+ * @returns True if `attempts` is below `retries + 1`; false otherwise
+ *
+ * @example
+ * ```ts
+ * matchesRetryable(2, 2) // true
+ * matchesRetryable(3, 2) // false
+ * ```
+ */
+export function matchesRetryable(attempts: number, retries: number | undefined): boolean {
+	return attempts < (retries ?? 0) + 1
 }
