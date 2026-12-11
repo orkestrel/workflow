@@ -36,7 +36,7 @@ import {
 	success,
 } from '@orkestrel/contract'
 import { Emitter } from '@orkestrel/emitter'
-import { cloneTaskActivity } from './cloners.js'
+import { cloneTaskActivity, stampTaskActivity } from './cloners.js'
 import { silenceContract, taskUpdateContract } from './contracts.js'
 import { isWorkflowError, WorkflowError } from './errors.js'
 import {
@@ -267,7 +267,7 @@ export class Task implements TaskInterface {
 
 	start(): void {
 		const to = this.#transition('start')
-		const activity = cloneTaskActivity({}, this.#stamp())
+		const activity = stampTaskActivity({}, this.#stamp())
 		this.#status = to
 		this.#attempts += 1
 		this.#activity = activity
@@ -326,7 +326,7 @@ export class Task implements TaskInterface {
 				}),
 			)
 		}
-		const activity = attempt(() => cloneTaskActivity(input, this.#stamp()))
+		const activity = attempt(() => stampTaskActivity(input, this.#stamp()))
 		if (!activity.success) {
 			return failure(
 				isWorkflowError(activity.error)

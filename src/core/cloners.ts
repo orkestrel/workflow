@@ -8,15 +8,16 @@ import { isTaskActivity, isTaskActivityInput, isWorkflowSnapshot } from './valid
  * Returns an owned, deeply frozen copy of a stored workflow snapshot after checking it.
  *
  * @remarks
- * The value is read one time through `cloneJSONValue`, and `isWorkflowSnapshot` judges the copy,
- * so the result shares no object with the input. A status the phases or tasks do not derive is
- * outside this check; a restore that holds a lifecycle checks it.
+ * The value is read one time through the `cloneJSONValue` function, and the `isWorkflowSnapshot`
+ * guard judges the copy, so the result shares no object with the input. A status the phases or
+ * tasks do not derive is outside this check; a restore that holds a lifecycle checks it.
  *
  * @param input - The snapshot a store returned, unchecked
  * @returns The owned snapshot
- * @throws Thrown when the input is not plain JSON data, carrying the read failure as `cause`, or
- * when the copy is no coherent snapshot, naming the first malformed `phase` and `task` under
- * `context`, as a `RESTORE` {@link WorkflowError}
+ * @throws Thrown when the input is not plain JSON data, carrying the read failure as the `cause`
+ * property, or when the copy is no coherent snapshot, naming the ids of the first malformed phase
+ * and task under the `phase` and `task` fields of the `context` property, as a `RESTORE`
+ * {@link WorkflowError}
  *
  * @example
  * ```ts
@@ -43,39 +44,68 @@ export function cloneWorkflowSnapshot(input: unknown): WorkflowSnapshot {
 }
 
 /**
- * Returns an owned, deeply frozen {@link TaskActivity} from a reported frame or a stored one.
+ * Returns an owned, deeply frozen copy of a stored {@link TaskActivity} after checking it.
  *
  * @remarks
- * With `updated`, the input is a reported {@link import('./types.js').TaskActivityInput}: it
- * carries no `updated` key, an omitted span list reads as empty, and `updated` stamps the frame.
- * Without `updated`, the input is a stored frame and keeps its own stamp. The value is read one
- * time through `cloneJSONValue`, so the result shares no object with the input.
+ * The frame keeps its own `updated` stamp. The value is read one time through the
+ * `cloneJSONValue` function, so the result shares no object with the input.
  *
- * @param input - The frame to own, unchecked
- * @param updated - The time in milliseconds since the epoch that stamps a reported frame
+ * @param input - The stored frame, unchecked
  * @returns The owned activity
- * @throws Thrown when the input is not plain JSON data, carrying the read failure as `cause`, or
- * when the frame or the stamp is malformed, as a `MUTATION` {@link WorkflowError}
+ * @throws Thrown when the input is not plain JSON data, carrying the read failure as the `cause`
+ * property, or when the copy is no committed activity, as a `MUTATION` {@link WorkflowError}
  *
  * @example
  * ```ts
- * cloneTaskActivity({ note: 'Compiling' }, 12)
- * // { note: 'Compiling', operations: [], constraints: [], updated: 12 }
+ * cloneTaskActivity({ operations: [], constraints: [], updated: 12 })
+ * // { operations: [], constraints: [], updated: 12 }
  * ```
  */
-export function cloneTaskActivity(input: unknown, updated?: number): TaskActivity {
+export function cloneTaskActivity(input: unknown): TaskActivity {
 	const owned = attempt(() => cloneJSONValue(input))
 	if (!owned.success) {
-		throw new WorkflowError('Task activity is not plain JSON data', {
+		throw new WorkflowError('Stored task activity is not plain JSON data', {
 			code: 'MUTATION',
 			cause: owned.error,
 		})
 	}
 	const frame = owned.value
-	if (updated === undefined) {
-		if (isTaskActivity(frame)) return frame
+	if (!isTaskActivity(frame)) {
 		throw new WorkflowError('Stored task activity is malformed', { code: 'MUTATION' })
 	}
+	return frame
+}
+
+/**
+ * Returns an owned, deeply frozen {@link TaskActivity} that stamps a reported
+ * {@link import('./types.js').TaskActivityInput} with the time it was accepted.
+ *
+ * @remarks
+ * The frame carries no `updated` key, and an omitted span list reads as empty. The value is read
+ * one time through the `cloneJSONValue` function, so the result shares no object with the input.
+ *
+ * @param input - The reported frame, unchecked
+ * @param updated - The time in milliseconds since the epoch that stamps the frame
+ * @returns The owned activity
+ * @throws Thrown when the input is not plain JSON data, carrying the read failure as the `cause`
+ * property, when the frame is malformed, or when the stamp is no finite non-negative time, as a
+ * `MUTATION` {@link WorkflowError}
+ *
+ * @example
+ * ```ts
+ * stampTaskActivity({ note: 'Compiling' }, 12)
+ * // { note: 'Compiling', operations: [], constraints: [], updated: 12 }
+ * ```
+ */
+export function stampTaskActivity(input: unknown, updated: number): TaskActivity {
+	const owned = attempt(() => cloneJSONValue(input))
+	if (!owned.success) {
+		throw new WorkflowError('Task activity report is not plain JSON data', {
+			code: 'MUTATION',
+			cause: owned.error,
+		})
+	}
+	const frame = owned.value
 	if (!isTaskActivityInput(frame)) {
 		throw new WorkflowError('Task activity report is malformed', { code: 'MUTATION' })
 	}

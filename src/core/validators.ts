@@ -283,7 +283,8 @@ export function isTaskProgress(value: unknown): value is TaskProgress {
 
 /**
  * Checks whether a value is a {@link TaskActivityInput}: an optional non-empty `note`, an optional
- * {@link TaskProgress}, optional span lists, and no other key.
+ * {@link TaskProgress}, optional span lists whose ids are unique across both lists, and no other
+ * key.
  *
  * @param value - The value to check
  * @returns True if `value` is an activity frame a task can report; false otherwise
@@ -302,12 +303,16 @@ export function isTaskActivityInput(value: unknown): value is TaskActivityInput 
 			return false
 		}
 		const { note, progress, operations, constraints } = value
-		return (
-			(note === undefined || isNonEmptyString(note)) &&
-			(progress === undefined || isTaskProgress(progress)) &&
-			(operations === undefined || isTaskSpanList(operations)) &&
-			(constraints === undefined || isTaskSpanList(constraints))
-		)
+		if (
+			(note !== undefined && !isNonEmptyString(note)) ||
+			(progress !== undefined && !isTaskProgress(progress)) ||
+			(operations !== undefined && !isTaskSpanList(operations)) ||
+			(constraints !== undefined && !isTaskSpanList(constraints))
+		) {
+			return false
+		}
+		const ids = [...(operations ?? []), ...(constraints ?? [])].map((span) => span.id)
+		return new Set(ids).size === ids.length
 	})
 }
 
