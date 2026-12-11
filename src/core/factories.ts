@@ -2,17 +2,17 @@ import type { LifecycleInterface, LifecycleOptions } from './types.js'
 import { Lifecycle } from './Lifecycle.js'
 
 /**
- * Creates a {@link LifecycleInterface} that settles the four lifecycle tables once and answers by
- * lookup.
+ * Creates a {@link LifecycleInterface} that evaluates the four lifecycle tables one time and
+ * answers by lookup.
  *
  * @remarks
- * `reason` is a borrowed engine with a logical reasoner registered, which construction never
- * destroys. Default: an engine construction builds and destroys.
+ * The `reason` option is a borrowed engine with a logical reasoner registered, which
+ * construction never destroys. Default: an engine construction builds and destroys.
  *
- * @param options - The optional borrowed engine
- * @returns The settled lifecycle
+ * @param options - The {@link LifecycleOptions} bag
+ * @returns The evaluated lifecycle
  * @throws Thrown when a table does not settle or an option is malformed, as an `INVARIANT`
- * {@link WorkflowError}
+ * `WorkflowError` instance
  *
  * @example
  * ```ts

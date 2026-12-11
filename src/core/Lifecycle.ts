@@ -13,14 +13,7 @@ import type {
 } from './types.js'
 import type { OptionFieldsFor } from '@orkestrel/contract'
 import type { LogicalDefinition, ReasonInterface, Rule } from '@orkestrel/reason'
-import {
-	INTRINSICS,
-	isFunction,
-	isObject,
-	optionalOption,
-	optionFaultToError,
-	resolveOptions,
-} from '@orkestrel/contract'
+import { optionalOption, optionFaultToError, resolveOptions } from '@orkestrel/contract'
 import { createLogicalReasoner, createReason } from '@orkestrel/reason'
 import {
 	ADMISSION_SUBJECTS,
@@ -33,8 +26,10 @@ import {
 	TRANSITION_SUBJECTS,
 } from './constants.js'
 import { isWorkflowError, WorkflowError } from './errors.js'
+import { isReasonHolder } from './validators.js'
 import {
 	computeSubjectKey,
+	findSubjectAnswer,
 	ruleToAdmission,
 	ruleToDerivation,
 	ruleToSettlement,
@@ -42,16 +37,21 @@ import {
 } from './helpers.js'
 
 /**
- * Answers every workflow decision from the four lifecycle tables, settled once at construction.
+ * Answers every workflow decision from the four lifecycle tables, evaluated one time at
+ * construction.
  *
  * @remarks
- * Construction evaluates `TASK_TRANSITIONS`, `STATUS_DERIVATIONS`, `RUN_ADMISSIONS`, and
- * `ATTEMPT_SETTLEMENTS` through a logical reasoner over each table's subject domain and keeps the
- * one answer each subject meets. It throws an `INVARIANT` {@link WorkflowError} when a result is
- * not a success, when a subject meets other than one rule, or when the engine throws, carrying
- * the refusals under `context.faults` or the thrown error as `cause`. It borrows
- * `options.reason` and destroys only the engine it built. Each method then answers by lookup and
- * throws an `INVARIANT` {@link WorkflowError} for a subject outside its domain.
+ * Construction evaluates the `TASK_TRANSITIONS`, `STATUS_DERIVATIONS`, `RUN_ADMISSIONS`, and
+ * `ATTEMPT_SETTLEMENTS` tables through a logical reasoner over each table's subject domain and
+ * keeps the one answer each subject meets. The `reason` option is a borrowed engine with a
+ * logical reasoner registered, which construction never destroys. Default: an engine
+ * construction builds and destroys. Each method then answers by lookup.
+ *
+ * @param options - The {@link LifecycleOptions} bag
+ * @throws Thrown when an option is malformed, when a result is not a success, when a subject
+ * meets other than one rule, or when the engine throws, as an `INVARIANT` {@link WorkflowError}
+ * carrying the refusals under the `context.faults` field or the thrown error as the `cause`
+ * property; each method throws the same error for a subject outside its domain
  *
  * @example
  * ```ts
@@ -70,12 +70,7 @@ export class Lifecycle implements LifecycleInterface {
 	constructor(options?: LifecycleOptions) {
 		const resolved = resolveOptions(
 			options,
-			{
-				reason: optionalOption(
-					(value): value is ReasonInterface =>
-						isObject(value) && isFunction(INTRINSICS.reflect.read(value, 'reason')),
-				),
-			} satisfies OptionFieldsFor<LifecycleOptions>,
+			{ reason: optionalOption(isReasonHolder) } satisfies OptionFieldsFor<LifecycleOptions>,
 			{
 				door: 'Lifecycle',
 				refuse: (fault) =>
@@ -89,20 +84,20 @@ export class Lifecycle implements LifecycleInterface {
 		const reason =
 			resolved.reason ?? createReason({ reasoners: [createLogicalReasoner()], bail: false })
 		try {
-			this.#transitions = this.#settle(
+			this.#transitions = this.#evaluate(
 				reason,
 				TASK_TRANSITIONS,
 				TRANSITION_SUBJECTS,
 				ruleToTransition,
 			)
-			this.#derivations = this.#settle(
+			this.#derivations = this.#evaluate(
 				reason,
 				STATUS_DERIVATIONS,
 				PRESENCE_SUBJECTS,
 				ruleToDerivation,
 			)
-			this.#admissions = this.#settle(reason, RUN_ADMISSIONS, ADMISSION_SUBJECTS, ruleToAdmission)
-			this.#settlements = this.#settle(
+			this.#admissions = this.#evaluate(reason, RUN_ADMISSIONS, ADMISSION_SUBJECTS, ruleToAdmission)
+			this.#settlements = this.#evaluate(
 				reason,
 				ATTEMPT_SETTLEMENTS,
 				SETTLEMENT_SUBJECTS,
@@ -128,23 +123,23 @@ export class Lifecycle implements LifecycleInterface {
 	}
 
 	transition(subject: TransitionSubject): TransitionResult {
-		return this.#find(this.#transitions, subject, 'transition')
+		return findSubjectAnswer(this.#transitions, subject, 'transition')
 	}
 
 	derive(presence: PhasePresence | WorkflowPresence): DerivationResult {
-		return this.#find(this.#derivations, presence, 'derive')
+		return findSubjectAnswer(this.#derivations, presence, 'derive')
 	}
 
 	admit(subject: AdmissionSubject): AdmissionResult {
-		return this.#find(this.#admissions, subject, 'admit')
+		return findSubjectAnswer(this.#admissions, subject, 'admit')
 	}
 
 	settle(subject: SettlementSubject): SettlementResult {
-		return this.#find(this.#settlements, subject, 'settle')
+		return findSubjectAnswer(this.#settlements, subject, 'settle')
 	}
 
-	// Evaluates every subject once and keys each by the answer of the one rule it meets.
-	#settle<TResult>(
+	// Fails closed unless exactly one rule is met, so a gap or an overlap in a table never answers.
+	#evaluate<TResult>(
 		reason: ReasonInterface,
 		definition: LogicalDefinition,
 		subjects: ReadonlyArray<
@@ -152,20 +147,22 @@ export class Lifecycle implements LifecycleInterface {
 		>,
 		project: (rule: Rule) => TResult,
 	): ReadonlyMap<string, TResult> {
-		const answers = new Map(definition.rules.map((rule) => [rule.id, project(rule)]))
-		const reads = subjects.map((subject) => {
+		const answersByRule = new Map(definition.rules.map((rule) => [rule.id, project(rule)]))
+		const evaluations = subjects.map((subject) => {
 			const result = reason.reason({ ...subject }, definition)
-			const met =
+			const metRules =
 				result.reasoning === 'logical'
 					? result.rules.filter((rule) => rule.state === 'met').map((rule) => rule.id)
 					: []
 			const answer =
-				met.length === 1
-					? met.map((id) => answers.get(id)).find((value) => value !== undefined)
+				metRules.length === 1
+					? metRules.map((id) => answersByRule.get(id)).find((value) => value !== undefined)
 					: undefined
-			return { subject, result, met, answer }
+			return { subject, result, metRules, answer }
 		})
-		const faults = reads.filter((read) => !read.result.success || read.answer === undefined)
+		const faults = evaluations.filter(
+			(evaluation) => !evaluation.result.success || evaluation.answer === undefined,
+		)
 		if (faults.length > 0) {
 			throw new WorkflowError(
 				`Table ${definition.id} did not settle on ${faults.length} of ${subjects.length} subjects`,
@@ -173,32 +170,22 @@ export class Lifecycle implements LifecycleInterface {
 					code: 'INVARIANT',
 					context: {
 						definition: definition.id,
-						faults: faults.map((read) => ({
-							subject: read.subject,
-							met: read.met,
-							refusals: read.result.refusals,
-							faults: read.result.faults,
+						faults: faults.map((evaluation) => ({
+							subject: evaluation.subject,
+							met: evaluation.metRules,
+							refusals: evaluation.result.refusals,
+							faults: evaluation.result.faults,
 						})),
 					},
 				},
 			)
 		}
 		return new Map(
-			reads.flatMap((read): Array<[string, TResult]> =>
-				read.answer === undefined ? [] : [[computeSubjectKey(read.subject), read.answer]],
+			evaluations.flatMap((evaluation): Array<[string, TResult]> =>
+				evaluation.answer === undefined
+					? []
+					: [[computeSubjectKey(evaluation.subject), evaluation.answer]],
 			),
 		)
-	}
-
-	// Answers one subject by lookup, refusing a subject outside the settled domain.
-	#find<TResult>(answers: ReadonlyMap<string, TResult>, subject: unknown, method: string): TResult {
-		const answer = isObject(subject) ? answers.get(computeSubjectKey(subject)) : undefined
-		if (answer === undefined) {
-			throw new WorkflowError(`Lifecycle ${method} has no answer for the subject`, {
-				code: 'INVARIANT',
-				context: { method, subject },
-			})
-		}
-		return answer
 	}
 }

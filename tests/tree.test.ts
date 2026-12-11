@@ -453,7 +453,14 @@ describe('lifecycle matrices', () => {
 
 describe('lifecycle import set', () => {
 	const source = new URL('../src/core/', import.meta.url)
-	const logic = ['Lifecycle.ts', 'constants.ts', 'helpers.ts', 'errors.ts', 'types.ts']
+	const logic = [
+		'Lifecycle.ts',
+		'constants.ts',
+		'helpers.ts',
+		'validators.ts',
+		'errors.ts',
+		'types.ts',
+	]
 	const allowed = ['@orkestrel/contract', '@orkestrel/emitter', '@orkestrel/reason']
 	const IMPORT = /^import\s+(type\s+)?[^;]*?\sfrom\s+'([^']+)'/gmu
 	const HOST =
