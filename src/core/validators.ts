@@ -2,6 +2,7 @@ import type {
 	LifecycleInterface,
 	LifecycleStatus,
 	PhaseContext,
+	PhaseInterface,
 	PhaseSnapshot,
 	TaskActivity,
 	TaskActivityInput,
@@ -12,11 +13,14 @@ import type {
 	TaskSnapshot,
 	TaskSpan,
 	WorkflowContext,
+	WorkflowInterface,
 	WorkflowSnapshot,
+	WorkflowSnapshotStoreInterface,
 } from './types.js'
 import type { AbortInterface } from '@orkestrel/abort'
 import type { ReasonInterface } from '@orkestrel/reason'
 import {
+	arrayOf,
 	holds,
 	isArray,
 	isBoolean,
@@ -25,11 +29,13 @@ import {
 	isFunction,
 	isJSONValue,
 	isNonEmptyString,
+	isObject,
 	isRecord,
 	isSafeInteger,
 	isString,
 	objectOf,
 } from '@orkestrel/contract'
+import { isLogicalDefinition } from '@orkestrel/reason'
 import { LIFECYCLE_STATUSES, TASK_FAILURE_ORIGINS } from './constants.js'
 import { matchesContext, matchesKeys } from './helpers.js'
 
@@ -545,16 +551,17 @@ export function isWorkflowSnapshot(value: unknown): value is WorkflowSnapshot {
 // === Entities
 
 /**
- * Checks whether a value carries the four function-valued members a tree calls on its shared
- * evaluator: `transition`, `derive`, `admit`, and `settle`.
+ * Checks whether a value carries the members a tree reads on its shared evaluator: the
+ * `definitions` list and the four decision methods `transition`, `derive`, `admit`, and `settle`.
  *
  * @remarks
  * Reads each member through the `Reflect.get` function, so a prototype method satisfies the
- * check. A revoked proxy or a throwing accessor yields `false` rather than a throw.
+ * check. Each entry of the `definitions` list passes the `isLogicalDefinition` guard of
+ * `@orkestrel/reason`. A revoked proxy or a throwing accessor yields `false` rather than a throw.
  *
  * @param value - The value to check
- * @returns True if `value` is a non-array object or function whose four decision members are
- * functions; false otherwise
+ * @returns True if `value` is a non-array object or function whose `definitions` member lists
+ * logical definitions and whose four decision members are functions; false otherwise
  *
  * @example
  * ```ts
@@ -564,6 +571,7 @@ export function isWorkflowSnapshot(value: unknown): value is WorkflowSnapshot {
  */
 export function isLifecycle(value: unknown): value is LifecycleInterface {
 	return objectOf({
+		definitions: arrayOf(isLogicalDefinition),
 		transition: isFunction,
 		derive: isFunction,
 		admit: isFunction,
@@ -589,6 +597,78 @@ export function isLifecycle(value: unknown): value is LifecycleInterface {
  */
 export function isClock(value: unknown): value is () => number {
 	return isFunction(value)
+}
+
+/**
+ * Checks whether a value carries the members a task reads on its parent phase: a `context` member
+ * that is a phase context and an object-valued `workflow` member.
+ *
+ * @remarks
+ * Reads each member through the `Reflect.get` function, so a prototype accessor satisfies the
+ * check. A revoked proxy or a throwing accessor yields `false` rather than a throw.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a non-array object or function whose `context` member passes
+ * {@link isPhaseContext} and whose `workflow` member is an object; false otherwise
+ *
+ * @example
+ * ```ts
+ * isPhase(workflow.phase('build')) // true
+ * isPhase({ context: { id: 'build', name: 'Build' } }) // false
+ * ```
+ */
+export function isPhase(value: unknown): value is PhaseInterface {
+	return objectOf({ context: isPhaseContext, workflow: isObject })(value)
+}
+
+/**
+ * Checks whether a value carries the members a phase reads on its parent workflow: a `context`
+ * member that is a workflow context, a `status` member from the lifecycle vocabulary, and a
+ * `phases` member whose `phases` method lists the phases.
+ *
+ * @remarks
+ * Reads each member through the `Reflect.get` function, so a prototype accessor satisfies the
+ * check. A revoked proxy or a throwing accessor yields `false` rather than a throw.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a non-array object or function whose `context` member passes
+ * {@link isWorkflowContext}, whose `status` member passes {@link isLifecycleStatus}, and whose
+ * `phases` member carries a function-valued `phases` member; false otherwise
+ *
+ * @example
+ * ```ts
+ * isWorkflow(createWorkflow({ id: 'release', name: 'Release', phases: [] })) // true
+ * isWorkflow({ context: { id: 'release', name: 'Release' } }) // false
+ * ```
+ */
+export function isWorkflow(value: unknown): value is WorkflowInterface {
+	return objectOf({
+		context: isWorkflowContext,
+		status: isLifecycleStatus,
+		phases: objectOf({ phases: isFunction }),
+	})(value)
+}
+
+/**
+ * Checks whether a value carries the three function-valued members of a snapshot store: `get`,
+ * `set`, and `delete`.
+ *
+ * @remarks
+ * Reads each member through the `Reflect.get` function, so a prototype method satisfies the
+ * check. A revoked proxy or a throwing accessor yields `false` rather than a throw.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a non-array object or function whose `get`, `set`, and `delete`
+ * members are functions; false otherwise
+ *
+ * @example
+ * ```ts
+ * isSnapshotStore({ get: async () => undefined, set: async () => {}, delete: async () => {} }) // true
+ * isSnapshotStore({}) // false
+ * ```
+ */
+export function isSnapshotStore(value: unknown): value is WorkflowSnapshotStoreInterface {
+	return objectOf({ get: isFunction, set: isFunction, delete: isFunction })(value)
 }
 
 // === Generic substrate

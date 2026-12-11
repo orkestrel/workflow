@@ -19,6 +19,7 @@ import type {
 	WorkflowErrorCode,
 	WorkflowPresence,
 	WorkflowSnapshot,
+	WorkflowSnapshotStoreInterface,
 } from './types.js'
 import type {
 	AuditFault,
@@ -38,6 +39,7 @@ import {
 	FAULT_TEXT_LIMIT,
 	INTRINSICS,
 	isArray,
+	isNonEmptyString,
 	isObject,
 	isRecord,
 	isString,
@@ -55,7 +57,7 @@ import {
 	TASK_FAILURE_ORIGINS,
 	WORKFLOW_ERROR_CODES,
 } from './constants.js'
-import { WorkflowError } from './errors.js'
+import { isWorkflowError, WorkflowError } from './errors.js'
 import { isPhaseSnapshot, isTaskSnapshot } from './validators.js'
 
 /**
@@ -725,11 +727,11 @@ export function moveEntry<T>(entries: readonly T[], from: number, to: number): r
 // === Entities
 
 /**
- * Checks whether a {@link LifecycleStatus} is terminal: `completed`, `failed`, `skipped`, or
- * `stopped`.
+ * Checks whether a {@link LifecycleStatus} is terminal: the `completed`, `failed`, `skipped`, or
+ * `stopped` status.
  *
  * @param status - The status of a task, a phase, or a workflow
- * @returns True if no event moves a node out of `status`; false for `pending` and `running`
+ * @returns True if no event moves a node out of the `status` value; false otherwise
  *
  * @example
  * ```ts
@@ -742,23 +744,24 @@ export function matchesTerminal(status: LifecycleStatus): boolean {
 }
 
 /**
- * Folds the statuses of a phase's tasks into the {@link PhasePresence} subject
- * `STATUS_DERIVATIONS` reads.
+ * Computes the {@link PhasePresence} subject the `STATUS_DERIVATIONS` table reads from the
+ * statuses of a phase's tasks.
  *
  * @remarks
- * Each flag says whether at least one task holds that state, never how many do: `started` (a
- * task left `pending`), `open` (a task is `pending` or `running`), `failed`, `stopped`, and
- * `completed`. An empty list sets no flag but `level`.
+ * Each flag says whether at least one task holds that state, never how many do: the `started`
+ * flag (a task left the `pending` status), the `open` flag (a task holds the `pending` or
+ * `running` status), and the `failed`, `stopped`, and `completed` flags. An empty list sets no
+ * flag but the `level` field.
  *
  * @param statuses - The tasks' statuses, in any order
  * @returns The frozen phase presence subject
  *
  * @example
  * ```ts
- * collectPhasePresence(['completed', 'pending']).open // true
+ * computePhasePresence(['completed', 'pending']).open // true
  * ```
  */
-export function collectPhasePresence(statuses: readonly LifecycleStatus[]): PhasePresence {
+export function computePhasePresence(statuses: readonly LifecycleStatus[]): PhasePresence {
 	return Object.freeze({
 		level: 'phase',
 		started: statuses.some((status) => status !== 'pending'),
@@ -770,23 +773,25 @@ export function collectPhasePresence(statuses: readonly LifecycleStatus[]): Phas
 }
 
 /**
- * Folds the statuses and effective `bail` policies of a workflow's phases into the
- * {@link WorkflowPresence} subject `STATUS_DERIVATIONS` reads.
+ * Computes the {@link WorkflowPresence} subject the `STATUS_DERIVATIONS` table reads from the
+ * statuses and effective `bail` policies of a workflow's phases.
  *
  * @remarks
- * A `failed` phase sets `halted` under `bail: true` and `completed` under `bail: false`; every
- * other flag reads the status alone: `started` (a phase left `pending`), `open` (a phase is
- * `pending` or `running`), `stopped`, and `completed`.
+ * A phase in the `failed` status sets the `halted` flag under a `bail` policy of `true` and the
+ * `completed` flag under a `bail` policy of `false`, so both flags read the policy. The other
+ * flags read the status alone: the `started` flag (a phase left the `pending` status), the `open`
+ * flag (a phase holds the `pending` or `running` status), the `stopped` flag, and the `completed`
+ * flag for a phase in the `completed` status.
  *
- * @param phases - Each phase's status beside its effective `bail`, in any order
+ * @param phases - Each phase's status beside its effective `bail` policy, in any order
  * @returns The frozen workflow presence subject
  *
  * @example
  * ```ts
- * collectWorkflowPresence([{ status: 'failed', bail: false }]).completed // true
+ * computeWorkflowPresence([{ status: 'failed', bail: false }]).completed // true
  * ```
  */
-export function collectWorkflowPresence(phases: readonly PhaseDerivation[]): WorkflowPresence {
+export function computeWorkflowPresence(phases: readonly PhaseDerivation[]): WorkflowPresence {
 	return Object.freeze({
 		level: 'workflow',
 		halted: phases.some((phase) => phase.status === 'failed' && phase.bail),
@@ -801,15 +806,16 @@ export function collectWorkflowPresence(phases: readonly PhaseDerivation[]): Wor
 
 /**
  * Computes where the pending suffix of a positional list begins: the contiguous trailing run of
- * `pending` entries a structural edit can reach.
+ * entries in the `pending` status that a structural edit can reach.
  *
  * @remarks
- * A `pending` entry that precedes a started one sits outside the suffix, so a phase with no
- * tasks that stayed `pending` while a later phase ran is never editable.
+ * An entry in the `pending` status that precedes a started one sits outside the suffix, so a
+ * phase with no tasks that stayed in the `pending` status while a later phase ran is never
+ * editable.
  *
  * @param statuses - The entries' statuses, in positional order
  * @returns The index of the first entry of the suffix, or the list length when the last entry
- * is not `pending`
+ * is not in the `pending` status
  *
  * @example
  * ```ts
@@ -825,11 +831,12 @@ export function computeBoundary(statuses: readonly LifecycleStatus[]): number {
  * Checks whether the phases of a workflow snapshot stand in an order a run can reach.
  *
  * @remarks
- * Phases run in order, so a started phase (`running`, `completed`, or `failed`) never follows a
- * phase that still blocks the run: one with tasks that is `pending`, `running`, or `failed` under
- * `bail: true`. A forced phase, one whose `override` is in force, neither blocks nor counts as
- * started, and a phase with no tasks never blocks, because a run moves past it while it stays
- * `pending`. At most one phase is `running`.
+ * Phases run in order, so a started phase (one in the `running`, `completed`, or `failed`
+ * status) never follows a phase that still blocks the run: one with tasks in the `pending` or
+ * `running` status, or in the `failed` status under a `bail` policy of `true`. A forced phase, one
+ * whose `override` field is in force, neither blocks nor counts as started, and a phase with no
+ * tasks never blocks, because a run moves past it while it stays in the `pending` status. At most
+ * one phase holds the `running` status.
  *
  * @param phases - The phase snapshots, in positional order
  * @returns True if the order is reachable; false otherwise
@@ -862,8 +869,9 @@ export function matchesFrontier(phases: readonly PhaseSnapshot[]): boolean {
 }
 
 /**
- * Returns the persisted form of a task failure: an `origin` of the `TASK_FAILURE_ORIGINS`
- * catalog, else `handler`, and a non-empty `message`, else `unknown failure`.
+ * Returns the persisted form of a task failure: an `origin` field from the `TASK_FAILURE_ORIGINS`
+ * catalog, else the `handler` origin, and a non-empty `message` field, else the `unknown failure`
+ * message.
  *
  * @remarks
  * Reads each field one time, so the stored failure passes {@link isTaskFailure} whatever the
@@ -881,17 +889,18 @@ export function normalizeTaskFailure(error: TaskFailure): TaskFailure {
 	const { origin, message } = error
 	return Object.freeze({
 		origin: TASK_FAILURE_ORIGINS.find((value) => value === origin) ?? 'handler',
-		message: isString(message) && message.length > 0 ? message : 'unknown failure',
+		message: isNonEmptyString(message) ? message : 'unknown failure',
 	})
 }
 
 /**
- * Builds the frozen {@link TaskResult} a task records when it settles, stamped with its full
- * lineage.
+ * Builds the {@link TaskResult} a task records when it settles, frozen at the top level and
+ * stamped with its full lineage.
  *
  * @param context - The task context, which carries the phase and the workflow lineage
  * @param status - The status the task settled in
- * @param outcome - The boxed outcome: a `Success` for `completed`, a `Failure` for `failed`
+ * @param outcome - The boxed outcome: a `Success` value for the `completed` status, a `Failure`
+ * value for the `failed` status
  * @param timestamp - The time in milliseconds since the epoch the result was created
  * @returns The result carrying the `task`, `phase`, and `workflow` contexts
  *
@@ -902,7 +911,7 @@ export function normalizeTaskFailure(error: TaskFailure): TaskFailure {
  */
 export function buildTaskResult(
 	context: TaskContext,
-	status: LifecycleStatus,
+	status: 'completed' | 'failed',
 	outcome: Result<JSONValue, TaskFailure>,
 	timestamp: number,
 ): TaskResult {
@@ -913,6 +922,38 @@ export function buildTaskResult(
 		status,
 		result: outcome,
 		timestamp,
+	})
+}
+
+/**
+ * Wraps one rejection of a snapshot store in a `STORAGE` {@link WorkflowError}, so no foreign
+ * store error crosses the package boundary unwrapped.
+ *
+ * @remarks
+ * Returns a rejection that {@link isWorkflowError} accepts unchanged, such as the `RESTORE` error
+ * of a corrupt row. Reads nothing from a foreign rejection, so a revoked proxy wraps whole.
+ *
+ * @param error - The value the store rejected with
+ * @param id - The workflow id the store call named
+ * @param operation - The store method that rejected
+ * @returns The error, carrying the rejection as the `cause` property and the `id` and
+ * `operation` values under the `context` field
+ *
+ * @example
+ * ```ts
+ * wrapStoreError(new Error('disk full'), 'release', 'set').context // { id: 'release', operation: 'set' }
+ * ```
+ */
+export function wrapStoreError(
+	error: unknown,
+	id: string,
+	operation: keyof WorkflowSnapshotStoreInterface,
+): WorkflowError {
+	if (isWorkflowError(error)) return error
+	return new WorkflowError(`Snapshot store ${operation} failed for workflow ${preview(id)}`, {
+		code: 'STORAGE',
+		cause: error,
+		context: { id, operation },
 	})
 }
 

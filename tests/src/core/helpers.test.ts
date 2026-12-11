@@ -33,13 +33,15 @@ import {
 import { generateAttempts, wrapQueueError } from '@src/core'
 import {
 	buildTaskResult,
-	collectPhasePresence,
-	collectWorkflowPresence,
 	computeBoundary,
+	computePhasePresence,
+	computeWorkflowPresence,
 	isTaskResult,
 	matchesFrontier,
 	matchesTerminal,
 	normalizeTaskFailure,
+	WorkflowError,
+	wrapStoreError,
 } from '@src/core'
 import { FAULT_TEXT_LIMIT } from '@orkestrel/contract'
 import { QueueError } from '@orkestrel/queue'
@@ -573,7 +575,7 @@ describe('describeWorkflowFaults', () => {
 
 describe('admitDefinition', () => {
 	const stable = createRecorder()
-	admitDefinition(
+	const steady = admitDefinition(
 		workflowDefinitionContract,
 		Object.defineProperty({ id: 'release', name: 'Release' }, 'phases', {
 			enumerable: true,
@@ -674,7 +676,8 @@ describe('admitDefinition', () => {
 		expect(!refused.success && refused.error.cause).toMatchObject({ code: 'structure' })
 	})
 
-	it('reads a stable `phases` getter at least one time', () => {
+	it('admits a stable `phases` getter after reading it at least one time', () => {
+		expect(steady.success).toBe(true)
 		expect(stable.calls.length).toBeGreaterThan(0)
 	})
 
@@ -1080,9 +1083,9 @@ describe('matchesTerminal', () => {
 	})
 })
 
-describe('collectPhasePresence', () => {
+describe('computePhasePresence', () => {
 	it('sets each flag a task holds and none for an empty phase', () => {
-		expect(collectPhasePresence([])).toStrictEqual({
+		expect(computePhasePresence([])).toStrictEqual({
 			level: 'phase',
 			started: false,
 			open: false,
@@ -1090,7 +1093,7 @@ describe('collectPhasePresence', () => {
 			stopped: false,
 			completed: false,
 		})
-		expect(collectPhasePresence(['completed', 'pending', 'failed'])).toStrictEqual({
+		expect(computePhasePresence(['completed', 'pending', 'failed'])).toStrictEqual({
 			level: 'phase',
 			started: true,
 			open: true,
@@ -1098,7 +1101,7 @@ describe('collectPhasePresence', () => {
 			stopped: false,
 			completed: true,
 		})
-		expect(collectPhasePresence(['stopped', 'skipped'])).toStrictEqual({
+		expect(computePhasePresence(['stopped', 'skipped'])).toStrictEqual({
 			level: 'phase',
 			started: true,
 			open: false,
@@ -1109,15 +1112,15 @@ describe('collectPhasePresence', () => {
 	})
 
 	it('reads presence and never a count', () => {
-		expect(collectPhasePresence(['running', 'running', 'completed'])).toStrictEqual(
-			collectPhasePresence(['completed', 'running']),
+		expect(computePhasePresence(['running', 'running', 'completed'])).toStrictEqual(
+			computePhasePresence(['completed', 'running']),
 		)
 	})
 })
 
-describe('collectWorkflowPresence', () => {
+describe('computeWorkflowPresence', () => {
 	it('reads a failed phase as halted under `bail` true and as completed under `bail` false', () => {
-		expect(collectWorkflowPresence([{ status: 'failed', bail: true }])).toStrictEqual({
+		expect(computeWorkflowPresence([{ status: 'failed', bail: true }])).toStrictEqual({
 			level: 'workflow',
 			halted: true,
 			started: true,
@@ -1126,7 +1129,7 @@ describe('collectWorkflowPresence', () => {
 			completed: false,
 		})
 		expect(
-			collectWorkflowPresence([
+			computeWorkflowPresence([
 				{ status: 'failed', bail: false },
 				{ status: 'pending', bail: true },
 			]),
@@ -1142,7 +1145,7 @@ describe('collectWorkflowPresence', () => {
 
 	it('sets the `stopped`, `running`, and `completed` flags from the status alone', () => {
 		expect(
-			collectWorkflowPresence([
+			computeWorkflowPresence([
 				{ status: 'stopped', bail: false },
 				{ status: 'running', bail: true },
 				{ status: 'completed', bail: true },
@@ -1155,7 +1158,7 @@ describe('collectWorkflowPresence', () => {
 			stopped: true,
 			completed: true,
 		})
-		expect(collectWorkflowPresence([]).started).toBe(false)
+		expect(computeWorkflowPresence([]).started).toBe(false)
 	})
 })
 
@@ -1255,6 +1258,47 @@ describe('buildTaskResult', () => {
 		})
 		expect(isTaskResult(result)).toBe(true)
 		expect(Object.isFrozen(result)).toBe(true)
+	})
+
+	it.for([
+		['completed', { success: true, value: { files: ['index.js'] } }],
+		['completed', { success: true, value: null }],
+		['failed', { success: false, error: { origin: 'timeout', message: 'deadline passed' } }],
+	] as const)('builds a %s result that `isTaskResult` accepts', ([status, outcome]) => {
+		const context = buildTaskContext(
+			buildPhaseContext(
+				{ id: 'release', name: 'Release', description: 'Ship it' },
+				{ id: 'build', name: 'Build' },
+			),
+			{ id: 'compile', name: 'Compile' },
+		)
+		expect(isTaskResult(buildTaskResult(context, status, outcome, 0))).toBe(true)
+	})
+})
+
+describe('wrapStoreError', () => {
+	it('wraps a foreign rejection in a `STORAGE` error carrying it as cause beside the id and the operation', () => {
+		const fault = new Error('disk full')
+		const wrapped = wrapStoreError(fault, 'release', 'set')
+		expect(wrapped).toMatchObject({
+			name: 'WorkflowError',
+			code: 'STORAGE',
+			message: 'Snapshot store set failed for workflow "release"',
+			context: { id: 'release', operation: 'set' },
+		})
+		expect(wrapped.cause).toBe(fault)
+	})
+
+	it('returns a `WorkflowError` unchanged', () => {
+		const corrupt = new WorkflowError('row is corrupt', { code: 'RESTORE' })
+		expect(wrapStoreError(corrupt, 'release', 'get')).toBe(corrupt)
+	})
+
+	it('wraps a revoked proxy without reading it', () => {
+		const { proxy, revoke } = Proxy.revocable({}, {})
+		revoke()
+		const wrapped = wrapStoreError(proxy, 'release', 'get')
+		expect([wrapped.code, wrapped.cause]).toStrictEqual(['STORAGE', proxy])
 	})
 })
 

@@ -43,14 +43,15 @@ import {
 	admitPatch,
 	buildPhaseContext,
 	buildWorkflowOptionError,
-	collectPhasePresence,
+	computeBoundary,
+	computePhasePresence,
 	findFailure,
 	matchesTerminal,
 	taskDefinitionToSnapshot,
 } from './helpers.js'
 import { Task } from './Task.js'
 import { TaskManager } from './TaskManager.js'
-import { isClock, isLifecycle, isLifecycleStatus } from './validators.js'
+import { isClock, isLifecycle, isLifecycleStatus, isWorkflow } from './validators.js'
 
 /**
  * Represents the live derived state machine of one phase: an observable whose status is the
@@ -60,10 +61,12 @@ import { isClock, isLifecycle, isLifecycleStatus } from './validators.js'
  * @remarks
  * - **Derived status.** Each task change re-derives the phase over a {@link PhasePresence}; a
  *   changed status emits its event, and the phase then calls the mount's `escalate` step.
- * - **Override.** `skip` and `stop` force the status while it is not terminal; the override
- *   survives a snapshot.
- * - **Edits.** While `pending`, `add`, `remove`, `move`, and `update` take any valid position;
- *   while `running`, only an appending `add`; while terminal, none.
+ * - **Override.** The `skip` and `stop` methods force the status while it is not terminal; the
+ *   override survives a snapshot.
+ * - **Edits.** In the `pending` status, the `add`, `remove`, `move`, `update`, and `patch` methods
+ *   take any valid position; in the `running` status, only an appending `add` call; while
+ *   terminal, none. A phase in the `pending` status before its workflow's pending suffix, or in a
+ *   terminal workflow, refuses every edit, because its position is fixed.
  * - **Restore.** Construction rejects a snapshot whose recorded status differs from the one its
  *   tasks and override derive.
  *
@@ -108,9 +111,8 @@ export class Phase implements PhaseInterface {
 		const resolved = resolveOptionFields(
 			mount,
 			{
-				// A parent or a callback carries no checkable shape beyond its kind, so each guard
-				// names its declared type once; each task admits its own options.
-				workflow: requiredOption((value): value is WorkflowInterface => isObject(value)),
+				// A callback carries no checkable signature beyond callability; each task admits its options.
+				workflow: requiredOption(isWorkflow),
 				escalate: requiredOption((value): value is () => void => isFunction(value)),
 				options: optionalGroupOption({
 					on: optionalOption((value): value is EmitterHooks<PhaseEventMap> => isObject(value)),
@@ -120,7 +122,7 @@ export class Phase implements PhaseInterface {
 					),
 				}),
 				bail: optionalOption(isBoolean),
-				silence: optionalOption((value): value is number => silenceContract.is(value)),
+				silence: optionalOption(silenceContract.is),
 				lifecycle: requiredOption(isLifecycle),
 				now: requiredOption(isClock),
 			},
@@ -214,7 +216,7 @@ export class Phase implements PhaseInterface {
 	get status(): LifecycleStatus {
 		return (
 			this.#override ??
-			this.#lifecycle.derive(collectPhasePresence(this.#tasks.tasks().map((task) => task.status)))
+			this.#lifecycle.derive(computePhasePresence(this.#tasks.tasks().map((task) => task.status)))
 				.status
 		)
 	}
@@ -274,6 +276,8 @@ export class Phase implements PhaseInterface {
 				),
 			)
 		}
+		const pinned = status === 'pending' ? this.#pin() : undefined
+		if (pinned !== undefined) return failure(pinned)
 		const admitted = admitDefinition(
 			taskDefinitionContract,
 			definition,
@@ -338,8 +342,7 @@ export class Phase implements PhaseInterface {
 		}
 	}
 
-	// The cascade step each task calls: re-derive, emit on a change, then always escalate so the
-	// workflow re-derives too.
+	// The cascade step each task calls: re-derive, emit on a change, then always escalate.
 	#recompute(): void {
 		const next = this.status
 		if (next !== this.#status) {
@@ -358,13 +361,13 @@ export class Phase implements PhaseInterface {
 	#announce(status: LifecycleStatus): void {
 		if (status === 'running') this.#emitter.emit('start', this.#id)
 		else if (status === 'completed') this.#emitter.emit('complete')
-		else if (status === 'failed') this.#emitter.emit('fail', this.#failure())
+		else if (status === 'failed') this.#emitter.emit('fail', this.#cite())
 		else if (status === 'skipped') this.#emitter.emit('skip')
 		else if (status === 'stopped') this.#emitter.emit('stop')
 	}
 
-	// A phase derives `failed` only from a failed task, which always records a `Failure` result.
-	#failure(): TaskResult {
+	// A phase derives the `failed` status only from a failed task, which records a `Failure` value.
+	#cite(): TaskResult {
 		const found = findFailure(this.results())
 		if (found !== undefined) return found
 		throw new WorkflowError(`Phase ${preview(this.#id)} derived failed with no failed result`, {
@@ -375,13 +378,34 @@ export class Phase implements PhaseInterface {
 
 	#refuse(): WorkflowError | undefined {
 		const status = this.status
-		if (status === 'pending') return undefined
+		if (status === 'pending') return this.#pin()
 		return new WorkflowError(
 			`Phase ${preview(this.#id)} is ${status}; only a pending phase changes`,
 			{
 				code: 'MUTATION',
 				context: { phase: this.#id, status },
 			},
+		)
+	}
+
+	// Refuses an edit to a pending phase whose workflow fixed its position: a terminal workflow, or
+	// a position before the pending suffix.
+	#pin(): WorkflowError | undefined {
+		const workflow = this.#workflow.context.id
+		const status = this.#workflow.status
+		if (matchesTerminal(status)) {
+			return new WorkflowError(
+				`Workflow ${preview(workflow)} is ${status}; its phase ${preview(this.#id)} takes no edit`,
+				{ code: 'MUTATION', context: { workflow, phase: this.#id, status } },
+			)
+		}
+		const phases = this.#workflow.phases.phases()
+		const position = phases.indexOf(this)
+		const boundary = computeBoundary(phases.map((phase) => phase.status))
+		if (position === -1 || position >= boundary) return undefined
+		return new WorkflowError(
+			`Workflow ${preview(workflow)} fixes phase ${preview(this.#id)} at position ${position}, which precedes the pending suffix that begins at position ${boundary}`,
+			{ code: 'MUTATION', context: { workflow, phase: this.#id, boundary, positions: [position] } },
 		)
 	}
 

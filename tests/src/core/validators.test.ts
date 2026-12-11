@@ -156,7 +156,7 @@ describe('isWorkflowContext', () => {
 		const revocable = Proxy.revocable(WORKFLOW_CONTEXT, {})
 		revocable.revoke()
 		const throwing = Object.defineProperty({ ...WORKFLOW_CONTEXT }, 'id', UNREADABLE)
-		expect([isWorkflowContext(revocable.proxy), isWorkflowContext(throwing)]).toStrictEqual([
+		expect([isWorkflowContext(throwing), isWorkflowContext(revocable.proxy)]).toStrictEqual([
 			false,
 			false,
 		])
@@ -186,7 +186,7 @@ describe('isPhaseContext', () => {
 		const revocable = Proxy.revocable(PHASE_CONTEXT, {})
 		revocable.revoke()
 		const throwing = Object.defineProperty({ ...PHASE_CONTEXT }, 'workflow', UNREADABLE)
-		expect([isPhaseContext(revocable.proxy), isPhaseContext(throwing)]).toStrictEqual([
+		expect([isPhaseContext(throwing), isPhaseContext(revocable.proxy)]).toStrictEqual([
 			false,
 			false,
 		])
@@ -216,7 +216,7 @@ describe('isTaskContext', () => {
 		const revocable = Proxy.revocable(TASK_CONTEXT, {})
 		revocable.revoke()
 		const throwing = Object.defineProperty({ ...TASK_CONTEXT }, 'phase', UNREADABLE)
-		expect([isTaskContext(revocable.proxy), isTaskContext(throwing)]).toStrictEqual([false, false])
+		expect([isTaskContext(throwing), isTaskContext(revocable.proxy)]).toStrictEqual([false, false])
 	})
 })
 
@@ -237,7 +237,7 @@ describe('isTaskFailure', () => {
 		const revocable = Proxy.revocable(failure, {})
 		revocable.revoke()
 		const throwing = Object.defineProperty({ ...failure }, 'message', UNREADABLE)
-		expect([isTaskFailure(revocable.proxy), isTaskFailure(throwing)]).toStrictEqual([false, false])
+		expect([isTaskFailure(throwing), isTaskFailure(revocable.proxy)]).toStrictEqual([false, false])
 	})
 })
 
@@ -306,6 +306,18 @@ describe('isTaskResult', () => {
 		['a phase context that is no record', { ...COMPLETED_RESULT, phase: 'build' }],
 		['a workflow context that is no record', { ...COMPLETED_RESULT, workflow: 'release' }],
 		[
+			'a task context with an empty `id` field',
+			{ ...COMPLETED_RESULT, task: { ...TASK_CONTEXT, id: '' } },
+		],
+		[
+			'a phase context with an undeclared key',
+			{ ...COMPLETED_RESULT, phase: { ...PHASE_CONTEXT, tasks: [] } },
+		],
+		[
+			'a workflow context with an undeclared key',
+			{ ...COMPLETED_RESULT, workflow: { ...WORKFLOW_CONTEXT, phases: [] } },
+		],
+		[
 			'an extra key inside a boxed success',
 			{ ...COMPLETED_RESULT, result: { ...COMPLETED_RESULT.result, cached: true } },
 		],
@@ -321,7 +333,7 @@ describe('isTaskResult', () => {
 		const revocable = Proxy.revocable(COMPLETED_RESULT, {})
 		revocable.revoke()
 		const throwing = Object.defineProperty({ ...COMPLETED_RESULT }, 'status', UNREADABLE)
-		expect([isTaskResult(revocable.proxy), isTaskResult(throwing)]).toStrictEqual([false, false])
+		expect([isTaskResult(throwing), isTaskResult(revocable.proxy)]).toStrictEqual([false, false])
 	})
 })
 
@@ -338,6 +350,7 @@ describe('isTaskSpanList', () => {
 		['an empty `name` field', [{ id: 'emit', name: '', started: 10 }]],
 		['an undeclared key', [{ id: 'emit', name: 'Emit files', started: 10, ended: 12 }]],
 		['a span that is no list', { id: 'emit', name: 'Emit files', started: 10 }],
+		['an empty typed array', new Uint8Array(0)],
 	])('rejects %s', ([, value]) => {
 		expect(isTaskSpanList(value)).toBe(false)
 	})
@@ -346,7 +359,7 @@ describe('isTaskSpanList', () => {
 		const revocable = Proxy.revocable(ACTIVITY.operations, {})
 		revocable.revoke()
 		const throwing = [Object.defineProperty({ name: 'Emit files', started: 10 }, 'id', UNREADABLE)]
-		expect([isTaskSpanList(revocable.proxy), isTaskSpanList(throwing)]).toStrictEqual([
+		expect([isTaskSpanList(throwing), isTaskSpanList(revocable.proxy)]).toStrictEqual([
 			false,
 			false,
 		])
@@ -373,7 +386,7 @@ describe('isTaskProgress', () => {
 		const revocable = Proxy.revocable({ progress: 2, total: 5 }, {})
 		revocable.revoke()
 		const throwing = Object.defineProperty({ total: 5 }, 'progress', UNREADABLE)
-		expect([isTaskProgress(revocable.proxy), isTaskProgress(throwing)]).toStrictEqual([
+		expect([isTaskProgress(throwing), isTaskProgress(revocable.proxy)]).toStrictEqual([
 			false,
 			false,
 		])
@@ -408,7 +421,7 @@ describe('isTaskActivityInput', () => {
 		const revocable = Proxy.revocable({ note: 'Compiling' }, {})
 		revocable.revoke()
 		const throwing = Object.defineProperty({ operations: [] }, 'note', UNREADABLE)
-		expect([isTaskActivityInput(revocable.proxy), isTaskActivityInput(throwing)]).toStrictEqual([
+		expect([isTaskActivityInput(throwing), isTaskActivityInput(revocable.proxy)]).toStrictEqual([
 			false,
 			false,
 		])
@@ -432,7 +445,7 @@ describe('isTaskActivity', () => {
 		const revocable = Proxy.revocable(ACTIVITY, {})
 		revocable.revoke()
 		const throwing = Object.defineProperty({ ...ACTIVITY }, 'updated', UNREADABLE)
-		expect([isTaskActivity(revocable.proxy), isTaskActivity(throwing)]).toStrictEqual([
+		expect([isTaskActivity(throwing), isTaskActivity(revocable.proxy)]).toStrictEqual([
 			false,
 			false,
 		])
@@ -501,7 +514,7 @@ describe('isTaskSnapshot', () => {
 		const revocable = Proxy.revocable(PENDING_TASK, {})
 		revocable.revoke()
 		const throwing = Object.defineProperty({ ...PENDING_TASK }, 'metadata', UNREADABLE)
-		expect([isTaskSnapshot(revocable.proxy), isTaskSnapshot(throwing)]).toStrictEqual([
+		expect([isTaskSnapshot(throwing), isTaskSnapshot(revocable.proxy)]).toStrictEqual([
 			false,
 			false,
 		])
@@ -535,6 +548,10 @@ describe('isPhaseSnapshot', () => {
 		['a non-string `description` field', { ...PHASE_SNAPSHOT, tasks: [], description: 4 }],
 		['a status outside the catalog', { ...PHASE_SNAPSHOT, status: 'paused' }],
 		['a `tasks` value that is no list', { ...PHASE_SNAPSHOT, tasks: COMPLETED_TASK }],
+		[
+			'a `tasks` value that is an empty typed array',
+			{ ...PHASE_SNAPSHOT, tasks: new Uint8Array(0) },
+		],
 	])('rejects %s', ([, value]) => {
 		expect(isPhaseSnapshot(value)).toBe(false)
 	})
@@ -543,7 +560,7 @@ describe('isPhaseSnapshot', () => {
 		const revocable = Proxy.revocable(PHASE_SNAPSHOT, {})
 		revocable.revoke()
 		const throwing = Object.defineProperty({ ...PHASE_SNAPSHOT }, 'tasks', UNREADABLE)
-		expect([isPhaseSnapshot(revocable.proxy), isPhaseSnapshot(throwing)]).toStrictEqual([
+		expect([isPhaseSnapshot(throwing), isPhaseSnapshot(revocable.proxy)]).toStrictEqual([
 			false,
 			false,
 		])
@@ -579,6 +596,10 @@ describe('isWorkflowSnapshot', () => {
 		['a `NaN` updated stamp', { ...WORKFLOW_SNAPSHOT, updated: Number.NaN }],
 		['an infinite updated stamp', { ...WORKFLOW_SNAPSHOT, updated: Number.POSITIVE_INFINITY }],
 		['a `phases` value that is no list', { ...WORKFLOW_SNAPSHOT, phases: PHASE_SNAPSHOT }],
+		[
+			'a `phases` value that is an empty typed array',
+			{ ...WORKFLOW_SNAPSHOT, phases: new Uint8Array(0) },
+		],
 	])('rejects %s', ([, value]) => {
 		expect(isWorkflowSnapshot(value)).toBe(false)
 	})
@@ -587,7 +608,7 @@ describe('isWorkflowSnapshot', () => {
 		const revocable = Proxy.revocable(WORKFLOW_SNAPSHOT, {})
 		revocable.revoke()
 		const throwing = Object.defineProperty({ ...WORKFLOW_SNAPSHOT }, 'phases', UNREADABLE)
-		expect([isWorkflowSnapshot(revocable.proxy), isWorkflowSnapshot(throwing)]).toStrictEqual([
+		expect([isWorkflowSnapshot(throwing), isWorkflowSnapshot(revocable.proxy)]).toStrictEqual([
 			false,
 			false,
 		])

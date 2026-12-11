@@ -3,51 +3,62 @@ import type {
 	WorkflowDefinition,
 	WorkflowInterface,
 	WorkflowManagerInterface,
-	WorkflowManagerOptions,
+	WorkflowManagerMountOptions,
 	WorkflowSnapshot,
 	WorkflowSnapshotStoreInterface,
 } from './types.js'
+import type { Result } from '@orkestrel/contract'
 import {
 	attempt,
+	failure,
 	isArray,
-	isFunction,
-	objectOf,
 	optionalOption,
 	preview,
 	requiredOption,
 	resolveOptionFields,
+	success,
 } from '@orkestrel/contract'
 import { workflowDefinitionContract } from './contracts.js'
 import { WorkflowError } from './errors.js'
-import { admitDefinition, buildWorkflowOptionError, definitionToSnapshot } from './helpers.js'
-import { isClock, isLifecycle } from './validators.js'
+import {
+	admitDefinition,
+	buildWorkflowOptionError,
+	definitionToSnapshot,
+	wrapStoreError,
+} from './helpers.js'
+import { isClock, isLifecycle, isSnapshotStore } from './validators.js'
 import { Workflow } from './Workflow.js'
 
 /**
- * Represents the store-backed registry of live workflows keyed by `id`, in insertion order.
+ * Represents the store-backed registry of live workflows keyed by the `id` field, in insertion
+ * order.
  *
  * @remarks
- * - **Registry.** `add` mints a tree from a definition over the manager's shared evaluator and
- *   clock and overwrites an id already registered.
- * - **Open and save.** `open` resolves a registered id or hydrates one snapshot from the store;
- *   same-id misses share one read, and a later `add`, `remove`, or `clear` wins over an earlier
- *   pending read. `save` captures a snapshot at invocation and writes same-id snapshots in
- *   invocation order. Without a store, `open` resolves registered ids only and `save` resolves
- *   `false`.
- * - **Wiring.** `createWorkflowManager` applies the defaults, so the constructor requires
- *   `lifecycle` and `now` and reads no host global.
+ * - **Registry.** The `add` method mints a tree from a definition over the manager's shared
+ *   evaluator and clock and overwrites an id already registered.
+ * - **Open and save.** The `open` method resolves a registered id or hydrates one snapshot from
+ *   the store; same-id misses share one read, and a later `add`, `remove`, or `clear` call wins
+ *   over an earlier pending read, whether that read resolves or rejects. The `save` method
+ *   captures a snapshot at invocation and writes same-id snapshots in invocation order. Without a
+ *   store, the `open` method resolves registered ids only and the `save` method resolves `false`.
+ * - **Storage faults.** A store rejection reaches the caller as a `STORAGE` {@link WorkflowError}
+ *   carrying the rejection as its `cause` property; a rejection that is already a
+ *   {@link WorkflowError}, such as the `RESTORE` error of a corrupt row, passes unchanged.
+ * - **Wiring.** The `createWorkflowManager` factory resolves the defaults, so the constructor
+ *   reads no default and no host global.
  *
  * The manager emits no event.
  *
- * @param options - The {@link WorkflowManagerOptions} bag, with `lifecycle` and `now` present
- * @throws Thrown when an option is malformed, unknown, or `lifecycle` or `now` is absent, as a
- * `SCHEDULE` {@link WorkflowError}
+ * @param mount - The {@link WorkflowManagerMountOptions} bag, carrying the shared evaluator, the
+ * clock, and an optional store
+ * @throws Thrown when a field is malformed or unknown, or the `lifecycle` or `now` field is
+ * absent, as a `SCHEDULE` {@link WorkflowError}
  *
  * @example
  * ```ts
- * import { createLifecycle, WorkflowManager } from '@orkestrel/workflow'
+ * import { createWorkflowManager } from '@orkestrel/workflow'
  *
- * const manager = new WorkflowManager({ lifecycle: createLifecycle(), now: () => 0 })
+ * const manager = createWorkflowManager({ now: () => 0 })
  * const workflow = manager.add({ id: 'release', name: 'Release', phases: [] })
  * manager.workflow('release') === workflow // true
  * ```
@@ -64,14 +75,11 @@ export class WorkflowManager implements WorkflowManagerInterface {
 	readonly #hydrations = new Map<string, Set<symbol>>()
 	#generation = Symbol('generation')
 
-	constructor(options?: WorkflowManagerOptions) {
+	constructor(mount: WorkflowManagerMountOptions) {
 		const resolved = resolveOptionFields(
-			options,
+			mount,
 			{
-				// A store carries no checkable signature beyond its three callable members.
-				store: optionalOption((value): value is WorkflowSnapshotStoreInterface =>
-					objectOf({ get: isFunction, set: isFunction, delete: isFunction })(value),
-				),
+				store: optionalOption(isSnapshotStore),
 				lifecycle: requiredOption(isLifecycle),
 				now: requiredOption(isClock),
 			},
@@ -151,7 +159,10 @@ export class WorkflowManager implements WorkflowManagerInterface {
 		const saving = reservation.promise
 		// Reserve the write order before the store write can reenter the manager synchronously.
 		this.#saves.set(id, saving)
-		void this.#persist(store, previous, snapshot).then(reservation.resolve, reservation.reject)
+		void this.#persist(store, previous, id, snapshot).then(
+			reservation.resolve,
+			reservation.reject,
+		)
 		void saving.then(
 			() => this.#settle(id, saving),
 			() => this.#settle(id, saving),
@@ -164,7 +175,10 @@ export class WorkflowManager implements WorkflowManagerInterface {
 	remove(id: string): boolean
 	remove(ids?: string | readonly string[]): boolean | undefined {
 		if (ids === undefined) {
-			for (const id of [...this.#workflows.keys()]) this.#drop(id)
+			// A read in flight for an unregistered id holds a lease, so it is dropped as well.
+			for (const id of new Set([...this.#workflows.keys(), ...this.#hydrations.keys()])) {
+				this.#drop(id)
+			}
 			return undefined
 		}
 		if (isArray(ids)) return ids.map((id) => this.#drop(id)).every((removed) => removed)
@@ -187,17 +201,40 @@ export class WorkflowManager implements WorkflowManagerInterface {
 		store: WorkflowSnapshotStoreInterface,
 	): Promise<WorkflowInterface | undefined> {
 		try {
-			const stored = await store.get(id)
-			if (!this.#owns(id, mutation, generation)) return this.#resolve(id, generation)
-			if (stored === undefined) return undefined
-			// Snapshot traversal can reenter the manager, so ownership is read again after it.
-			const restored = attempt(() => this.#restore(id, stored))
-			if (!this.#owns(id, mutation, generation)) return this.#resolve(id, generation)
-			if (!restored.success) throw restored.error
-			this.#workflows.set(id, restored.value)
-			return restored.value
+			return await this.#load(id, mutation, generation, store)
 		} finally {
 			this.#release(id, lease)
+		}
+	}
+
+	async #load(
+		id: string,
+		mutation: symbol | undefined,
+		generation: symbol,
+		store: WorkflowSnapshotStoreInterface,
+	): Promise<WorkflowInterface | undefined> {
+		const read = await this.#read(store, id)
+		// A later `add`, `remove`, or `clear` call wins whether the read resolved or rejected.
+		if (!this.#owns(id, mutation, generation)) return this.#resolve(id, generation)
+		if (!read.success) throw read.error
+		const stored = read.value
+		if (stored === undefined) return undefined
+		// Snapshot traversal can reenter the manager, so ownership is read again after it.
+		const restored = attempt(() => this.#restore(id, stored))
+		if (!this.#owns(id, mutation, generation)) return this.#resolve(id, generation)
+		if (!restored.success) throw restored.error
+		this.#workflows.set(id, restored.value)
+		return restored.value
+	}
+
+	async #read(
+		store: WorkflowSnapshotStoreInterface,
+		id: string,
+	): Promise<Result<WorkflowSnapshot | undefined, WorkflowError>> {
+		try {
+			return success(await store.get(id))
+		} catch (error) {
+			return failure(wrapStoreError(error, id, 'get'))
 		}
 	}
 
@@ -214,7 +251,7 @@ export class WorkflowManager implements WorkflowManagerInterface {
 		)
 	}
 
-	// Answers a read that a later `add`, `remove`, or `clear` overtook: only a later `add` registers.
+	// Answers a read that a later `add`, `remove`, or `clear` call overtook; only an `add` call registers.
 	#resolve(id: string, generation: symbol): WorkflowInterface | undefined {
 		if (this.#generation !== generation) return undefined
 		const workflow = this.#workflows.get(id)
@@ -226,11 +263,16 @@ export class WorkflowManager implements WorkflowManagerInterface {
 	async #persist(
 		store: WorkflowSnapshotStoreInterface,
 		previous: Promise<void> | undefined,
+		id: string,
 		snapshot: WorkflowSnapshot,
 	): Promise<void> {
 		// The earlier caller owns its rejection; this write still reaches the store after it.
 		if (previous !== undefined) await previous.catch(() => undefined)
-		await store.set(snapshot)
+		try {
+			await store.set(snapshot)
+		} catch (error) {
+			throw wrapStoreError(error, id, 'set')
+		}
 	}
 
 	#drop(id: string): boolean {

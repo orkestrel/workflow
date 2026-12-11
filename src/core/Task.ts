@@ -47,7 +47,7 @@ import {
 	matchesTerminal,
 	normalizeTaskFailure,
 } from './helpers.js'
-import { isClock, isLifecycle, isLifecycleStatus, isTaskSnapshot } from './validators.js'
+import { isClock, isLifecycle, isLifecycleStatus, isPhase, isTaskSnapshot } from './validators.js'
 
 /**
  * Represents the live leaf state machine of one task: an observable whose
@@ -55,22 +55,23 @@ import { isClock, isLifecycle, isLifecycleStatus, isTaskSnapshot } from './valid
  * gives.
  *
  * @remarks
- * - **Transitions.** `start`, `complete`, `fail`, `skip`, and `stop` each ask the shared
- *   evaluator first; a refused event throws a `TRANSITION` {@link WorkflowError} and leaves the
- *   status unchanged. `retryable` reads the retry budget, `attempts < retries + 1`, and a
- *   restored `attempts` count never refills it.
+ * - **Transitions.** The `start`, `complete`, `fail`, `skip`, and `stop` methods each ask the
+ *   shared evaluator first; a refused event throws a `TRANSITION` {@link WorkflowError} and leaves
+ *   the status unchanged. The `retryable` flag reads the retry budget through the
+ *   `attempts < retries + 1` test, and a restored `attempts` count never refills it.
  * - **Cascade.** Each status change records its result, emits the task's own event, then calls
  *   the mount's `escalate` step, so a listener reads the cause before its parents re-derive.
  * - **No handle.** The task holds no signal, timer, or handler. The runner owns the attempt and
- *   the silence window and calls `lapse` when that window elapses.
- * - **Clock.** Every result `timestamp` and activity `updated` stamp reads the mount's `now`.
+ *   the silence window and calls the `lapse` method when that window elapses.
+ * - **Clock.** Every result `timestamp` field and activity `updated` stamp reads the mount's
+ *   `now` clock.
  *
  * @param snapshot - The task's identity and whole restore state
  * @param mount - The {@link TaskMountOptions} wiring
  * @throws Thrown when the mount bag or a field is invalid, as a `SCHEDULE` {@link WorkflowError};
  * when a snapshot field is malformed, the effective metadata or the result is not plain JSON data,
- * or the snapshot is incoherent, as a `RESTORE` {@link WorkflowError}; and when
- * `snapshot.activity` is malformed, as a `MUTATION` {@link WorkflowError}
+ * or the snapshot is incoherent, as a `RESTORE` {@link WorkflowError}; and when the
+ * `snapshot.activity` field is malformed, as a `MUTATION` {@link WorkflowError}
  *
  * @example
  * ```ts
@@ -111,17 +112,16 @@ export class Task implements TaskInterface {
 		const resolved = resolveOptionFields(
 			mount,
 			{
-				// A parent or a callback carries no checkable shape beyond its kind, so each guard
-				// names its declared type once.
-				phase: requiredOption((value): value is PhaseInterface => isObject(value)),
+				// A callback carries no checkable signature beyond callability, so its guard names its type.
+				phase: requiredOption(isPhase),
 				escalate: requiredOption((value): value is () => void => isFunction(value)),
 				options: optionalGroupOption({
 					on: optionalOption((value): value is EmitterHooks<TaskEventMap> => isObject(value)),
 					error: optionalOption((value): value is EmitterErrorHandler => isFunction(value)),
 					metadata: optionalOption(isObject),
-					silence: optionalOption((value): value is number => silenceContract.is(value)),
+					silence: optionalOption(silenceContract.is),
 				}),
-				silence: optionalOption((value): value is number => silenceContract.is(value)),
+				silence: optionalOption(silenceContract.is),
 				lifecycle: requiredOption(isLifecycle),
 				now: requiredOption(isClock),
 			},
@@ -281,12 +281,12 @@ export class Task implements TaskInterface {
 		const owned = attempt(() => cloneJSONValue(value))
 		if (!owned.success) {
 			throw new WorkflowError(`Task ${preview(this.#id)} result is not plain JSON data`, {
-				code: 'RESTORE',
+				code: 'MUTATION',
 				cause: owned.error,
 				context: { task: this.#id },
 			})
 		}
-		const result = buildTaskResult(this.context, to, success(owned.value), this.#now())
+		const result = buildTaskResult(this.context, 'completed', success(owned.value), this.#now())
 		this.#settle(to, result)
 		this.#emitter.emit('complete', result)
 		this.#escalate()
@@ -296,7 +296,7 @@ export class Task implements TaskInterface {
 		const to = this.#transition('fail')
 		const result = buildTaskResult(
 			this.context,
-			to,
+			'failed',
 			failure(normalizeTaskFailure(error)),
 			this.#now(),
 		)
@@ -421,7 +421,7 @@ export class Task implements TaskInterface {
 		this.#paused = false
 	}
 
-	// Never moves an activity stamp backward, so `updated` orders the frames one task committed.
+	// Never moves an activity stamp backward, so the `updated` field orders one task's frames.
 	#stamp(): number {
 		return Math.max(this.#now(), this.#activity?.updated ?? 0)
 	}

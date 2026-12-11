@@ -13,8 +13,8 @@ import { MAX_TIMEOUT_MS } from '@orkestrel/timeout'
  * registry key, and the optional `retries` and `timeout` settings.
  *
  * @remarks
- * `retries` is a non-negative safe integer and `timeout` an integer from `1` through the
- * `MAX_TIMEOUT_MS` constant of `@orkestrel/timeout`. Undeclared keys refuse.
+ * The `retries` setting is a non-negative safe integer and the `timeout` setting an integer from
+ * `1` through the `MAX_TIMEOUT_MS` constant of `@orkestrel/timeout`. Undeclared keys refuse.
  *
  * @example
  * ```ts
@@ -52,7 +52,7 @@ export const taskDefinitionShape = objectShape({
  * optional `concurrency` throttle, and an optional `bail` policy.
  *
  * @remarks
- * `concurrency` is a positive safe integer. Undeclared keys refuse.
+ * The `concurrency` throttle is a positive safe integer. Undeclared keys refuse.
  *
  * @example
  * ```ts
