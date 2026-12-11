@@ -7,8 +7,8 @@ import { createLogicalReasoner, createReason } from '@orkestrel/reason'
  *
  * @param id - The id of the definition the substitute replaces
  * @param substitute - The definition the reasoner evaluates in place of that id
- * @returns An engine the caller destroys, registered as the `substituted` reasoner with `bail`
- * set to `false`
+ * @returns An engine the caller destroys, with one logical reasoner registered under the
+ * `substituted` id
  */
 export function createSubstitutedReason(
 	id: string,

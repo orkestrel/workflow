@@ -22,15 +22,15 @@ import { WorkflowError } from './errors.js'
  * Serializes the `[key, value]` entries in sorted key order, so two subjects with equal fields
  * share one key whatever order their properties were written in, and a changed, an extra, or a
  * missing field yields another key. Admits flat boolean, string, and finite number fields only;
- * a `-0` value shares the key of `0`.
+ * a `-0` value shares the key of the `0` value.
  *
  * @param subject - A transition, presence, admission, or settlement subject whose fields hold
  * flat boolean, string, or finite number values
  * @returns The sorted entries as JSON text
  * @throws Thrown when a field holds another value (an `undefined` value, a `NaN` value, a
  * function, a symbol, a `bigint` value, a `null` value, or an object), carrying the field names
- * under `context.fields`, or when reading the fields throws, carrying the thrown error as
- * `cause`, as an `INVARIANT` {@link WorkflowError}
+ * under the `context.fields` field, or when reading the fields throws, carrying the thrown error
+ * as the `cause` property, as an `INVARIANT` {@link WorkflowError}
  *
  * @example
  * ```ts
@@ -73,8 +73,8 @@ export function computeSubjectKey(subject: object): string {
  * @param method - The lifecycle method name the refusal reports
  * @returns The answer the subject's key maps to
  * @throws Thrown when the subject is not an object, cannot be keyed, or has no answer, as an
- * `INVARIANT` {@link WorkflowError} carrying `method` and `subject` under `context` and a keying
- * failure as `cause`
+ * `INVARIANT` {@link WorkflowError} carrying the `method` and `subject` fields under the `context`
+ * field and a keying failure as the `cause` property
  *
  * @example
  * ```ts

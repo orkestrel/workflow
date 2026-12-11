@@ -67,7 +67,7 @@ describe('createSubstitutedReason', () => {
 		reason.destroy()
 	})
 
-	it('registers one logical reasoner under the substituted id', () => {
+	it('registers one logical reasoner under the `substituted` id', () => {
 		const reason = createSubstitutedReason('lamp', substitute)
 		expect(reason.reasoners().map((reasoner) => [reasoner.id, reasoner.reasoning])).toStrictEqual([
 			['substituted', 'logical'],

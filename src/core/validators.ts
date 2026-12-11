@@ -6,7 +6,7 @@ import { isFunction, objectOf } from '@orkestrel/contract'
  * calls on a borrowed engine.
  *
  * @remarks
- * Reads the `reason` member through `Reflect.get`, so a prototype method satisfies the check. A
+ * Reads the `reason` member through the `Reflect.get` function, so a prototype method satisfies the check. A
  * revoked proxy or a throwing accessor yields `false` rather than a throw.
  *
  * @param value - The value to check

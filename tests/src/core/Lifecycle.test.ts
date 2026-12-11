@@ -132,6 +132,7 @@ describe('Lifecycle', () => {
 			const terminal = LIFECYCLE_STATUSES.filter(
 				(status) => status !== 'pending' && status !== 'running',
 			)
+			expect(terminal).toContain('completed')
 			expect(
 				terminal.flatMap((from) =>
 					LIFECYCLE_EVENTS.flatMap((event) =>
@@ -229,6 +230,7 @@ describe('Lifecycle', () => {
 			const halted = PRESENCE_SUBJECTS.filter(
 				(presence) => presence.level === 'workflow' && presence.halted,
 			)
+			expect(halted).not.toHaveLength(0)
 			expect(halted.map((presence) => lifecycle.derive(presence))).toStrictEqual(
 				halted.map(() => ({ status: 'failed', rule: 'statusDerivation-7' })),
 			)
@@ -286,6 +288,7 @@ describe('Lifecycle', () => {
 				['destroyed', 'runAdmission-4'],
 			])
 			const unready = ADMISSION_SUBJECTS.filter((subject) => ruleByTree.has(subject.tree))
+			expect(unready).not.toHaveLength(0)
 			expect(unready.map((subject) => lifecycle.admit(subject))).toStrictEqual(
 				unready.map((subject) => ({
 					admitted: false,
@@ -296,12 +299,18 @@ describe('Lifecycle', () => {
 			)
 		})
 
-		it.for<unknown>([
-			{ tree: 'ready', valid: true, claim: 'claimed' },
-			{ tree: 'sealed', valid: true, claim: 'claimed', aborted: false },
-			{ tree: 'ready', valid: true, claim: 'claimed', aborted: undefined },
-			null,
-		])('throws an `INVARIANT` error naming the method for the admission %j', (subject) => {
+		it.for<[string, unknown]>([
+			['a subject with no `aborted` field', { tree: 'ready', valid: true, claim: 'claimed' }],
+			[
+				'a subject with an unknown `tree` value',
+				{ tree: 'sealed', valid: true, claim: 'claimed', aborted: false },
+			],
+			[
+				'a subject with an `undefined` `aborted` field',
+				{ tree: 'ready', valid: true, claim: 'claimed', aborted: undefined },
+			],
+			['a `null` subject', null],
+		])('throws an `INVARIANT` error naming the method for %s', ([, subject]) => {
 			const lifecycle = new Lifecycle()
 			expect(() => Reflect.apply(lifecycle.admit, lifecycle, [subject])).toThrow(
 				expect.objectContaining({
@@ -357,6 +366,7 @@ describe('Lifecycle', () => {
 		it('stops an aborted attempt ahead of an expiry and a rejection', () => {
 			const lifecycle = new Lifecycle()
 			const aborted = SETTLEMENT_SUBJECTS.filter((subject) => subject.aborted)
+			expect(aborted).not.toHaveLength(0)
 			expect(aborted.map((subject) => lifecycle.settle(subject))).toStrictEqual(
 				aborted.map(() => ({ event: 'stop', rule: 'attemptSettlement-1' })),
 			)

@@ -52,10 +52,10 @@ describe('computeSubjectKey', () => {
 	})
 
 	it.for<[string, unknown]>([
-		['an undefined value', undefined],
-		['a NaN value', Number.NaN],
+		['an `undefined` value', undefined],
+		['a `NaN` value', Number.NaN],
 		['an infinite value', Number.POSITIVE_INFINITY],
-		['a null value', null],
+		['a `null` value', null],
 		['a function', () => undefined],
 		['a symbol', Symbol('aborted')],
 		['a bigint value', 1n],
@@ -104,7 +104,7 @@ describe('findSubjectAnswer', () => {
 	it.for<[string, unknown]>([
 		['a subject outside the answers', { aborted: false }],
 		['a subject that is a string', '[["aborted",true]]'],
-		['a null subject', null],
+		['a `null` subject', null],
 	])('throws an `INVARIANT` error naming the method and %s', ([, subject]) => {
 		expect(() => findSubjectAnswer(answers, subject, 'settle')).toThrow(
 			expect.objectContaining({
@@ -119,7 +119,7 @@ describe('findSubjectAnswer', () => {
 		)
 	})
 
-	it('refuses a number and a null subject even when the empty subject has an answer', () => {
+	it('throws an `INVARIANT` error for a number and a `null` subject even when the empty subject has an answer', () => {
 		const empty = new Map([['[]', 'none']])
 		expect(findSubjectAnswer(empty, {}, 'derive')).toBe('none')
 		expect(() => findSubjectAnswer(empty, 7, 'derive')).toThrow(
@@ -229,6 +229,7 @@ describe('ruleToTransition', () => {
 			expect.objectContaining({
 				name: 'WorkflowError',
 				code: 'INVARIANT',
+				message: 'Rule bad concludes no transition',
 				context: { rule: 'bad', conclusions },
 			}),
 		)
@@ -266,6 +267,7 @@ describe('ruleToDerivation', () => {
 			expect.objectContaining({
 				name: 'WorkflowError',
 				code: 'INVARIANT',
+				message: 'Rule bad concludes no status',
 				context: { rule: 'bad', conclusions },
 			}),
 		)
@@ -388,6 +390,7 @@ describe('ruleToAdmission', () => {
 			expect.objectContaining({
 				name: 'WorkflowError',
 				code: 'INVARIANT',
+				message: 'Rule bad concludes no admission',
 				context: { rule: 'bad', conclusions },
 			}),
 		)
@@ -457,6 +460,7 @@ describe('ruleToSettlement', () => {
 			expect.objectContaining({
 				name: 'WorkflowError',
 				code: 'INVARIANT',
+				message: 'Rule bad concludes no settlement',
 				context: { rule: 'bad', conclusions },
 			}),
 		)

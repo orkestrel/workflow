@@ -17,8 +17,8 @@ describe('isReasonHolder', () => {
 	})
 
 	it.for<[string, unknown]>([
-		['an undefined value', undefined],
-		['a null value', null],
+		['an `undefined` value', undefined],
+		['a `null` value', null],
 		['a string', 'reason'],
 		['an object without a `reason` member', { validate: () => undefined }],
 		['an object whose `reason` member is a string', { reason: 'logical' }],
@@ -27,7 +27,7 @@ describe('isReasonHolder', () => {
 		expect(isReasonHolder(value)).toBe(false)
 	})
 
-	it('returns false rather than throwing for a revoked proxy and a throwing accessor', () => {
+	it('returns `false` rather than throwing for a revoked proxy and a throwing accessor', () => {
 		const revocable = Proxy.revocable({ reason: () => undefined }, {})
 		revocable.revoke()
 		const throwing = Object.defineProperty({}, 'reason', {
