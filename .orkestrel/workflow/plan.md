@@ -27,6 +27,8 @@ Rebuild `@orkestrel/workflow` as a member of the reason package family. Hold eve
   - **R4 `Task`:** `@orkestrel/workflow` owns `Task` with full authority. `@orkestrel/brief` is a consumer and might depend on `@orkestrel/workflow` later.
   - **R5 blind pair:** run a second blind objective design lane. It ran on 2026-12-11; this plan reconciles it with the first design.
   - **R6 fresh package:** build the package fresh on a branch of this repository, pushed to `origin`, and bring over only the files a unit needs.
+  - **R7 pause:** persist `pause` and `resume` as journal entries so a recovered run restores paused.
+  - **R8 main:** never overwrite `main` until the package is stable and production ready; this branch is a trial.
 
 ## Decisions
 
@@ -42,13 +44,10 @@ Rebuild `@orkestrel/workflow` as a member of the reason package family. Hold eve
 | K8 | Recovery runs one time, at `restore()`, and never polls. Delivery is at-least-once. A recovered running task takes the `fail` event with origin `recovery` through the lifecycle table. Attempts never replenish. | no polling law; 0.0.37 semantics as table data |
 | K9 | A caller injects the storage driver and the execution backend. `src/server` and `src/browser` hold scheduler host adapters only. A core adapter must use only the host globals that the `src:core` row of `.claude/rules/configuration.md` § Typechecking admits and none of its restricted worker globals. | environment law |
 | K10 | The generic `Runner`, `Scheduler`, and `Controller` keep their names and contracts. `@orkestrel/agent` imports `createRunner`, `createScheduler`, `RunnerInterface`, `ControllerInterface`, `SchedulerInterface`, and `SchedulerOptions`. | consumer census; no shims |
-| K11 | `createWorkflowStores` binds the journal and snapshot stores to one injected `DatabaseInterface` with the exported `WORKFLOW_TABLES` schema. | storage through one call without a face-owned driver |
-| K12 | A `WorkflowError` code `CLAIM` joins the closed code union with its guard and its distribution proof. The runner reads `CONFLICT` through `isDatabaseError` and queue codes through the queue guard. | `.claude/rules/typescript.md` § Errors |
-
-## Open questions for the user
-
-- **Q-pause:** persist `pause` and `resume` as journal entries so a recovered run restores paused. The recommendation is to persist, because the journal makes it free and a recovery that resumes work a person paused surprises the caller. 0.0.37 holds pause as a runtime gate. This plan keeps the gate unpersisted until the user rules.
-- **Q-main:** the request said the branch ships "with overwriting main". This plan reads that as "without overwriting main" and never writes to `main`. Confirm.
+| K11 | `createWorkflowStores` binds the journal, snapshot, and run-queue job stores to one injected `DatabaseInterface` with the exported `WORKFLOW_TABLES` schema. | storage through one call without a face-owned driver |
+| K12 | A `WorkflowError` code `CLAIM` joins the closed code union with its guard and its distribution proof. The database journal store reads `CONFLICT` through `isDatabaseError` and rejects with `CLAIM`, so every journal store signals a lost claim the same way; the runner reads queue codes through the queue guard. | `.claude/rules/typescript.md` § Errors |
+| K13 | `pause` and `resume` are journal entries; the snapshot carries `paused`; recovery restores the gate closed when the fold ends paused. | R7 |
+| K14 | `errors.ts` carries the 0.0.37 `WorkflowError` class and `isWorkflowError` guard with `CLAIM` admitted, because the contract returns `Result<…, WorkflowError>`. | Checkpoint A deviation of `wf-types` |
 
 ## Supported hosts
 
@@ -103,8 +102,9 @@ Every other host is unclaimed. Record a reading that could not run as a limit na
 
 ## State
 
-- 2026-12-11: package scaffolded fresh, dependency guide mirrors and lockfile committed, probes of matrix parity, presence-form derivation, and database claim semantics recorded, three design reports reconciled into this plan.
-- Next action: write the contract in `src/core/types.ts` for `wf-types`, then run `scaffold surface` and the scoped typecheck for Checkpoint A.
+- 2026-12-11: package scaffolded fresh, dependency guide mirrors and lockfile committed, probes of matrix parity, presence-form derivation, and database claim semantics recorded, three design reports reconciled into this plan. User ruled R7 and R8.
+- 2026-12-11: `wf-types` returned the contract (94 candidate names, 0 `scaffold surface` collisions); `errors.ts` carried over; `npm run check` exits 0.
+- Next action: a non-author ratifies the names and divergences at Checkpoint A; then dispatch `wf-matrix`.
 
 ## Sequence
 

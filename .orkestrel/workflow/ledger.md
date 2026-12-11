@@ -8,3 +8,5 @@
 | 2026-12-11 | Law check of the first design against the rules it did not read | `reviewer`, Claude Opus 5.5 | `plan.md` § Claims |
 | 2026-12-11 | Ruling: R1 to R6 | user | `plan.md` § Rulings |
 | 2026-12-11 | Probes: matrix parity, presence-form derivation, database claim semantics | Orchestrator | `plan.md` § Claims |
+| 2026-12-11 | Ruling: R7 pause persisted, R8 main untouched until stable | user | `plan.md` § Rulings |
+| 2026-12-11 | wf-types: the contract in `types.ts` and the three barrels | `opus`, Claude Opus 5.5 | `plan.md` § State |
