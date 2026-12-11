@@ -1,5 +1,36 @@
+import type {
+	LifecycleStatus,
+	PhaseContext,
+	PhaseSnapshot,
+	TaskActivity,
+	TaskActivityInput,
+	TaskContext,
+	TaskFailure,
+	TaskProgress,
+	TaskResult,
+	TaskSnapshot,
+	TaskSpan,
+	WorkflowContext,
+	WorkflowSnapshot,
+} from './types.js'
+import type { AbortInterface } from '@orkestrel/abort'
 import type { ReasonInterface } from '@orkestrel/reason'
-import { isFunction, objectOf } from '@orkestrel/contract'
+import {
+	holds,
+	isArray,
+	isBoolean,
+	isBoundedJSONRecord,
+	isFiniteNumber,
+	isFunction,
+	isJSONValue,
+	isNonEmptyString,
+	isRecord,
+	isSafeInteger,
+	isString,
+	objectOf,
+} from '@orkestrel/contract'
+import { LIFECYCLE_STATUSES, TASK_FAILURE_ORIGINS } from './constants.js'
+import { matchesContext, matchesKeys } from './helpers.js'
 
 /**
  * Checks whether a value carries a function-valued `reason` member, the one member the lifecycle
@@ -21,4 +52,525 @@ import { isFunction, objectOf } from '@orkestrel/contract'
  */
 export function isReasonHolder(value: unknown): value is ReasonInterface {
 	return objectOf({ reason: isFunction })(value)
+}
+
+// === Definitions, activity, and snapshots
+
+/**
+ * Checks whether a value is a {@link LifecycleStatus} of the `LIFECYCLE_STATUSES` catalog.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a lifecycle status; false otherwise
+ *
+ * @example
+ * ```ts
+ * isLifecycleStatus('running') // true
+ * isLifecycleStatus('paused') // false
+ * ```
+ */
+export function isLifecycleStatus(value: unknown): value is LifecycleStatus {
+	return LIFECYCLE_STATUSES.some((status) => status === value)
+}
+
+/**
+ * Checks whether a value is a {@link WorkflowContext}: a non-empty `id` and `name`, an optional
+ * string `description`, and no other key.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a workflow context; false otherwise
+ *
+ * @example
+ * ```ts
+ * isWorkflowContext({ id: 'release', name: 'Release' }) // true
+ * ```
+ */
+export function isWorkflowContext(value: unknown): value is WorkflowContext {
+	return holds(
+		() =>
+			isRecord(value) &&
+			matchesKeys(value, ['id', 'name', 'description']) &&
+			isNonEmptyString(value.id) &&
+			isNonEmptyString(value.name) &&
+			(value.description === undefined || isString(value.description)),
+	)
+}
+
+/**
+ * Checks whether a value is a {@link PhaseContext}: a workflow context identity plus the
+ * `workflow` lineage.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a phase context; false otherwise
+ *
+ * @example
+ * ```ts
+ * isPhaseContext({ id: 'build', name: 'Build', workflow: { id: 'release', name: 'Release' } }) // true
+ * ```
+ */
+export function isPhaseContext(value: unknown): value is PhaseContext {
+	return holds(
+		() =>
+			isRecord(value) &&
+			matchesKeys(value, ['id', 'name', 'description', 'workflow']) &&
+			isNonEmptyString(value.id) &&
+			isNonEmptyString(value.name) &&
+			(value.description === undefined || isString(value.description)) &&
+			isWorkflowContext(value.workflow),
+	)
+}
+
+/**
+ * Checks whether a value is a {@link TaskContext}: a workflow context identity plus the `phase`
+ * lineage.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a task context; false otherwise
+ *
+ * @example
+ * ```ts
+ * isTaskContext({ id: 'compile', name: 'Compile', phase: { id: 'build', name: 'Build' } }) // false
+ * ```
+ */
+export function isTaskContext(value: unknown): value is TaskContext {
+	return holds(
+		() =>
+			isRecord(value) &&
+			matchesKeys(value, ['id', 'name', 'description', 'phase']) &&
+			isNonEmptyString(value.id) &&
+			isNonEmptyString(value.name) &&
+			(value.description === undefined || isString(value.description)) &&
+			isPhaseContext(value.phase),
+	)
+}
+
+/**
+ * Checks whether a value is a persisted {@link TaskFailure}: an `origin` of the
+ * `TASK_FAILURE_ORIGINS` catalog, a non-empty `message`, and no other key.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a task failure; false otherwise
+ *
+ * @example
+ * ```ts
+ * isTaskFailure({ origin: 'handler', message: 'Compiler exited 2' }) // true
+ * ```
+ */
+export function isTaskFailure(value: unknown): value is TaskFailure {
+	return holds(
+		() =>
+			isRecord(value) &&
+			matchesKeys(value, ['origin', 'message']) &&
+			TASK_FAILURE_ORIGINS.some((origin) => origin === value.origin) &&
+			isNonEmptyString(value.message),
+	)
+}
+
+/**
+ * Checks whether a value is a {@link TaskResult} whose lineage agrees with itself and whose boxed
+ * outcome fits its status.
+ *
+ * @remarks
+ * The `task.phase` context and the `phase` context name one phase, and every workflow context in
+ * the lineage names one workflow. A `completed` status boxes a `Success` holding JSON, a `failed`
+ * status boxes a `Failure` holding a {@link TaskFailure}, and any other status boxes nothing.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a coherent task result; false otherwise
+ *
+ * @example
+ * ```ts
+ * isTaskResult(task.result) // true for a settled task
+ * ```
+ */
+export function isTaskResult(value: unknown): value is TaskResult {
+	return holds(() => {
+		if (
+			!isRecord(value) ||
+			!matchesKeys(value, ['task', 'phase', 'workflow', 'status', 'result', 'timestamp'])
+		) {
+			return false
+		}
+		const { task, phase, workflow, status, result, timestamp } = value
+		if (
+			!isTaskContext(task) ||
+			!isPhaseContext(phase) ||
+			!isWorkflowContext(workflow) ||
+			!isLifecycleStatus(status) ||
+			!isFiniteNumber(timestamp) ||
+			timestamp < 0 ||
+			!matchesContext(task.phase, phase) ||
+			!matchesContext(task.phase.workflow, workflow) ||
+			!matchesContext(phase.workflow, workflow)
+		) {
+			return false
+		}
+		if (status === 'completed') {
+			return (
+				isRecord(result) &&
+				matchesKeys(result, ['success', 'value']) &&
+				result.success === true &&
+				isJSONValue(result.value)
+			)
+		}
+		if (status === 'failed') {
+			return (
+				isRecord(result) &&
+				matchesKeys(result, ['success', 'error']) &&
+				result.success === false &&
+				isTaskFailure(result.error)
+			)
+		}
+		return result === undefined
+	})
+}
+
+/**
+ * Checks whether a value is a list of {@link TaskSpan} entries with unique ids.
+ *
+ * @remarks
+ * Each span holds a non-empty `id` and `name`, a finite non-negative `started`, and no other key.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a list of uniquely identified spans; false otherwise
+ *
+ * @example
+ * ```ts
+ * isTaskSpanList([{ id: 'emit', name: 'Emit files', started: 10 }]) // true
+ * ```
+ */
+export function isTaskSpanList(value: unknown): value is readonly TaskSpan[] {
+	return holds(
+		() =>
+			isArray(value) &&
+			value.every(
+				(span) =>
+					isRecord(span) &&
+					matchesKeys(span, ['id', 'name', 'started']) &&
+					isNonEmptyString(span.id) &&
+					isNonEmptyString(span.name) &&
+					isFiniteNumber(span.started) &&
+					span.started >= 0,
+			) &&
+			new Set(value.map((span) => (isRecord(span) ? span.id : undefined))).size === value.length,
+	)
+}
+
+/**
+ * Checks whether a value is a {@link TaskProgress}: a finite non-negative `progress`, an optional
+ * `total` of at least that `progress`, and an optional non-empty `message`.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a task progress; false otherwise
+ *
+ * @example
+ * ```ts
+ * isTaskProgress({ progress: 5, total: 2 }) // false
+ * ```
+ */
+export function isTaskProgress(value: unknown): value is TaskProgress {
+	return holds(() => {
+		if (!isRecord(value) || !matchesKeys(value, ['progress', 'total', 'message'])) return false
+		const { progress, total, message } = value
+		return (
+			isFiniteNumber(progress) &&
+			progress >= 0 &&
+			(total === undefined || (isFiniteNumber(total) && total >= progress)) &&
+			(message === undefined || isNonEmptyString(message))
+		)
+	})
+}
+
+/**
+ * Checks whether a value is a {@link TaskActivityInput}: an optional non-empty `note`, an optional
+ * {@link TaskProgress}, optional span lists, and no other key.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is an activity frame a task can report; false otherwise
+ *
+ * @example
+ * ```ts
+ * isTaskActivityInput({ note: 'Compiling', progress: { progress: 2, total: 5 } }) // true
+ * ```
+ */
+export function isTaskActivityInput(value: unknown): value is TaskActivityInput {
+	return holds(() => {
+		if (
+			!isRecord(value) ||
+			!matchesKeys(value, ['note', 'progress', 'operations', 'constraints'])
+		) {
+			return false
+		}
+		const { note, progress, operations, constraints } = value
+		return (
+			(note === undefined || isNonEmptyString(note)) &&
+			(progress === undefined || isTaskProgress(progress)) &&
+			(operations === undefined || isTaskSpanList(operations)) &&
+			(constraints === undefined || isTaskSpanList(constraints))
+		)
+	})
+}
+
+/**
+ * Checks whether a value is a committed {@link TaskActivity}: an activity frame with both span
+ * lists present and a finite non-negative `updated` stamp.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a committed task activity; false otherwise
+ *
+ * @example
+ * ```ts
+ * isTaskActivity({ operations: [], constraints: [], updated: 12 }) // true
+ * ```
+ */
+export function isTaskActivity(value: unknown): value is TaskActivity {
+	return holds(() => {
+		if (!isRecord(value)) return false
+		const { updated, ...frame } = value
+		return (
+			isFiniteNumber(updated) &&
+			updated >= 0 &&
+			frame.operations !== undefined &&
+			frame.constraints !== undefined &&
+			isTaskActivityInput(frame)
+		)
+	})
+}
+
+/**
+ * Checks whether a value is a coherent {@link TaskSnapshot}.
+ *
+ * @remarks
+ * Beside the field types, the check holds these rules:
+ * - `attempts` stays within `retries + 1`, and a `pending` task keeps one attempt left.
+ * - A `running`, `completed`, or `failed` task consumed an attempt and carries `activity`; a
+ *   `pending` task carries none.
+ * - A `completed` or `failed` task carries a {@link TaskResult} of its own status naming this task;
+ *   any other status carries none.
+ * - `timeout` is a positive safe integer; the run admission refuses one past `MAX_TIMEOUT_MS`.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a coherent task snapshot; false otherwise
+ *
+ * @example
+ * ```ts
+ * isTaskSnapshot({ id: 'compile', name: 'Compile', status: 'pending', metadata: {}, attempts: 0 }) // true
+ * ```
+ */
+export function isTaskSnapshot(value: unknown): value is TaskSnapshot {
+	return holds(() => {
+		if (
+			!isRecord(value) ||
+			!matchesKeys(value, [
+				'id',
+				'name',
+				'description',
+				'status',
+				'result',
+				'metadata',
+				'attempts',
+				'behavior',
+				'retries',
+				'timeout',
+				'activity',
+			])
+		) {
+			return false
+		}
+		const { id, name, description, status, result, metadata, attempts } = value
+		const { behavior, retries, timeout, activity } = value
+		if (
+			!isNonEmptyString(id) ||
+			!isNonEmptyString(name) ||
+			(description !== undefined && !isString(description)) ||
+			!isLifecycleStatus(status) ||
+			!isBoundedJSONRecord(metadata) ||
+			!isSafeInteger(attempts) ||
+			attempts < 0 ||
+			(behavior !== undefined && !isNonEmptyString(behavior)) ||
+			(retries !== undefined && (!isSafeInteger(retries) || retries < 0)) ||
+			(timeout !== undefined && (!isSafeInteger(timeout) || timeout < 1)) ||
+			(activity !== undefined && !isTaskActivity(activity))
+		) {
+			return false
+		}
+		const budget = isSafeInteger(retries) ? retries + 1 : 1
+		const launched = status === 'running' || status === 'completed' || status === 'failed'
+		const context = { id, name, ...(isString(description) ? { description } : {}) }
+		return (
+			attempts <= budget &&
+			(status !== 'pending' || (attempts < budget && activity === undefined)) &&
+			(!launched || (attempts >= 1 && activity !== undefined)) &&
+			(status === 'completed' || status === 'failed'
+				? isTaskResult(result) && result.status === status && matchesContext(result.task, context)
+				: result === undefined)
+		)
+	})
+}
+
+/**
+ * Checks whether a value is a coherent {@link PhaseSnapshot}.
+ *
+ * @remarks
+ * An `override` is `skipped` or `stopped` and equals `status`; `concurrency` is a positive safe
+ * integer; each task is a coherent {@link TaskSnapshot} with a unique id whose result names this
+ * phase. The check reads no lifecycle table, so a status the tasks do not derive passes here.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a coherent phase snapshot; false otherwise
+ *
+ * @example
+ * ```ts
+ * isPhaseSnapshot({ id: 'build', name: 'Build', status: 'pending', bail: false, tasks: [] }) // true
+ * ```
+ */
+export function isPhaseSnapshot(value: unknown): value is PhaseSnapshot {
+	return holds(() => {
+		if (
+			!isRecord(value) ||
+			!matchesKeys(value, [
+				'id',
+				'name',
+				'description',
+				'status',
+				'override',
+				'bail',
+				'concurrency',
+				'tasks',
+			])
+		) {
+			return false
+		}
+		const { id, name, description, status, override, bail, concurrency, tasks } = value
+		if (
+			!isNonEmptyString(id) ||
+			!isNonEmptyString(name) ||
+			(description !== undefined && !isString(description)) ||
+			!isLifecycleStatus(status) ||
+			(override !== undefined &&
+				((override !== 'skipped' && override !== 'stopped') || override !== status)) ||
+			!isBoolean(bail) ||
+			(concurrency !== undefined && (!isSafeInteger(concurrency) || concurrency < 1)) ||
+			!isArray(tasks) ||
+			!tasks.every(isTaskSnapshot)
+		) {
+			return false
+		}
+		const context = { id, name, ...(isString(description) ? { description } : {}) }
+		return (
+			new Set(tasks.map((task) => task.id)).size === tasks.length &&
+			tasks.every((task) => task.result === undefined || matchesContext(task.result.phase, context))
+		)
+	})
+}
+
+/**
+ * Checks whether a value is a coherent {@link WorkflowSnapshot}.
+ *
+ * @remarks
+ * An `override` is `completed`, `skipped`, or `stopped` and equals `status`; `sequence` is a
+ * non-negative safe integer; `updated` is at least `created`; each phase is a coherent
+ * {@link PhaseSnapshot} with a unique id whose task results name this workflow. The check reads
+ * no lifecycle table, so a status the phases do not derive passes here.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a coherent workflow snapshot; false otherwise
+ *
+ * @example
+ * ```ts
+ * isWorkflowSnapshot(definitionToSnapshot(definition, 0)) // true
+ * ```
+ */
+export function isWorkflowSnapshot(value: unknown): value is WorkflowSnapshot {
+	return holds(() => {
+		if (
+			!isRecord(value) ||
+			!matchesKeys(value, [
+				'id',
+				'name',
+				'description',
+				'status',
+				'override',
+				'bail',
+				'paused',
+				'phases',
+				'sequence',
+				'created',
+				'updated',
+			])
+		) {
+			return false
+		}
+		const { id, name, description, status, override, bail, paused } = value
+		const { phases, sequence, created, updated } = value
+		if (
+			!isNonEmptyString(id) ||
+			!isNonEmptyString(name) ||
+			(description !== undefined && !isString(description)) ||
+			!isLifecycleStatus(status) ||
+			(override !== undefined &&
+				((override !== 'completed' && override !== 'skipped' && override !== 'stopped') ||
+					override !== status)) ||
+			!isBoolean(bail) ||
+			!isBoolean(paused) ||
+			!isSafeInteger(sequence) ||
+			sequence < 0 ||
+			!isFiniteNumber(created) ||
+			created < 0 ||
+			!isFiniteNumber(updated) ||
+			updated < created ||
+			!isArray(phases) ||
+			!phases.every(isPhaseSnapshot)
+		) {
+			return false
+		}
+		const context = { id, name, ...(isString(description) ? { description } : {}) }
+		return (
+			new Set(phases.map((phase) => phase.id)).size === phases.length &&
+			phases.every((phase) =>
+				phase.tasks.every(
+					(task) => task.result === undefined || matchesContext(task.result.workflow, context),
+				),
+			)
+		)
+	})
+}
+
+// === Generic substrate
+
+/**
+ * Checks whether a value carries the two members a `FlowController` reads from a unit's abort
+ * handle: a boolean `aborted` member and a function-valued `abort` member.
+ *
+ * @remarks
+ * Reads each member through the `Reflect.get` function, so a prototype accessor or method
+ * satisfies the check. A revoked proxy or a throwing accessor yields `false` rather than a throw.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a non-array object or function whose `aborted` member is a boolean
+ * and whose `abort` member is a function; false otherwise
+ *
+ * @example
+ * ```ts
+ * isAbortHandle(createAbort()) // true
+ * isAbortHandle({ aborted: false }) // false
+ * ```
+ */
+export function isAbortHandle(value: unknown): value is AbortInterface {
+	return objectOf({ aborted: isBoolean, abort: isFunction })(value)
+}
+
+/**
+ * Checks whether a value is a one-based attempt number: a safe integer of at least 1.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a safe integer of at least 1; false otherwise
+ *
+ * @example
+ * ```ts
+ * isAttempt(1) // true
+ * isAttempt(0) // false
+ * ```
+ */
+export function isAttempt(value: unknown): value is number {
+	return isSafeInteger(value) && value >= 1
 }
