@@ -1268,7 +1268,7 @@ export function buildRowMismatchError(subject: string, key: string, stored: stri
  *
  * @example
  * ```ts
- * wrapPoolError(new PoolError('pool create failed', { code: 'create' })).context // { pool: 'create' }
+ * wrapPoolError(new PoolError({ code: 'create' })).context // { pool: 'create' }
  * ```
  */
 export function wrapPoolError(error: PoolError): WorkflowError {
@@ -1341,7 +1341,9 @@ export function matchesRunBounds(
 	limit: number,
 ): boolean {
 	const phases = snapshot.phases.filter((phase) => !matchesTerminal(phase.status))
-	const tasks = phases.flatMap((phase) => phase.tasks).filter((task) => !matchesTerminal(task.status))
+	const tasks = phases
+		.flatMap((phase) => phase.tasks)
+		.filter((task) => !matchesTerminal(task.status))
 	const durations = [timeout, ...tasks.map((task) => task.timeout)]
 	return (
 		durations.every(

@@ -2,15 +2,13 @@ import type { FlowPacerInterface } from '@src/core'
 import { NodePacer } from './NodePacer.js'
 
 /**
- * Creates the Node {@link FlowPacerInterface} whose `yield` waits on `setImmediate` and whose
- * `delay` waits on `setTimeout`.
- *
- * @returns A {@link FlowPacerInterface} backed by the {@link NodePacer} class
+ * Creates the Node {@link FlowPacerInterface} whose `yield` method resumes the caller on a later
+ * host turn and whose `delay` method resumes it after a real timer.
  *
  * @example
  * ```ts
  * const pacer = createNodePacer()
- * await pacer.yield() // resumes on a `setImmediate` host turn
+ * await pacer.yield() // resumes on a later host turn
  * ```
  */
 export function createNodePacer(): FlowPacerInterface {

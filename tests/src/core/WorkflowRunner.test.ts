@@ -45,15 +45,14 @@ const SINGLE = Object.freeze({
 })
 const MISSPELT = Object.freeze({ ...SINGLE, phase: [] })
 
-const SCHEDULE_REFUSALS: ReadonlyArray<
-	readonly [string, WorkflowDefinition, number | undefined]
-> = Object.freeze([
-	['a refused definition', MISSPELT, undefined],
-	['a tree with no task', { id: 'empty', name: 'Empty', phases: [] }, undefined],
-	['a zero run timeout', SINGLE, 0],
-	['a run timeout past the maximum', SINGLE, MAX_TIMEOUT_MS + 1],
-	['a fractional run timeout', SINGLE, 1.5],
-])
+const SCHEDULE_REFUSALS: ReadonlyArray<readonly [string, WorkflowDefinition, number | undefined]> =
+	Object.freeze([
+		['a refused definition', MISSPELT, undefined],
+		['a tree with no task', { id: 'empty', name: 'Empty', phases: [] }, undefined],
+		['a zero run timeout', SINGLE, 0],
+		['a run timeout past the maximum', SINGLE, MAX_TIMEOUT_MS + 1],
+		['a fractional run timeout', SINGLE, 1.5],
+	])
 
 describe('WorkflowRunner', () => {
 	it('settles a graceful run with the status the lifecycle derives from its own tree', async () => {
@@ -114,7 +113,9 @@ describe('WorkflowRunner', () => {
 		const phases = result.workflow.phases.phases()
 		expect(result.status).toBe(
 			LIFECYCLE_FIXTURE.derive(
-				computeWorkflowPresence(phases.map((phase) => ({ status: phase.status, bail: phase.bail }))),
+				computeWorkflowPresence(
+					phases.map((phase) => ({ status: phase.status, bail: phase.bail })),
+				),
 			).status,
 		)
 		expect(result.status).toBe('failed')
@@ -184,7 +185,10 @@ describe('WorkflowRunner', () => {
 		})
 		expect(result.status).toBe('completed')
 		expect(requireValue(result.workflow.phase('one')?.task('wait')).attempts).toBe(2)
-		expect(result.results[0]?.result).toMatchObject({ success: false, error: { origin: 'timeout' } })
+		expect(result.results[0]?.result).toMatchObject({
+			success: false,
+			error: { origin: 'timeout' },
+		})
 		await runner.destroy()
 	})
 
@@ -225,23 +229,21 @@ describe('WorkflowRunner', () => {
 		await waitForCondition('the hanging attempt leased', () => leases.count === 1)
 		caller.abort('caller stop')
 		expect((await aborted).status).toBe('stopped')
-		const bailed = await runner.execute(
-			{
-				id: 'bailed',
-				name: 'Bailed',
-				bail: true,
-				phases: [
-					{
-						id: 'one',
-						name: 'One',
-						tasks: [
-							{ id: 'a', name: 'A', behavior: 'hang' },
-							{ id: 'b', name: 'B', behavior: 'fail' },
-						],
-					},
-				],
-			},
-		)
+		const bailed = await runner.execute({
+			id: 'bailed',
+			name: 'Bailed',
+			bail: true,
+			phases: [
+				{
+					id: 'one',
+					name: 'One',
+					tasks: [
+						{ id: 'a', name: 'A', behavior: 'hang' },
+						{ id: 'b', name: 'B', behavior: 'fail' },
+					],
+				},
+			],
+		})
 		expect(bailed.status).toBe('failed')
 		const expired = await runner.execute({
 			id: 'expired',
@@ -398,11 +400,16 @@ describe('WorkflowRunner', () => {
 
 	it('parks dispatch on pause and resumes it on resume', async () => {
 		const starts = createRecorder<readonly [string]>()
+		const gate = createAbort()
 		const runner = createWorkflowRunner({
 			functions: {
-				work: async (controller) => {
+				hold: async (controller) => {
 					starts.handler(controller.task.id)
-					await waitForDelay(5)
+					await waitForAbort(gate.signal)
+					return null
+				},
+				work: (controller) => {
+					starts.handler(controller.task.id)
 					return null
 				},
 			},
@@ -417,7 +424,7 @@ describe('WorkflowRunner', () => {
 						name: 'One',
 						concurrency: 1,
 						tasks: [
-							{ id: 'a', name: 'A', behavior: 'work' },
+							{ id: 'a', name: 'A', behavior: 'hold' },
 							{ id: 'b', name: 'B', behavior: 'work' },
 						],
 					},
@@ -428,6 +435,11 @@ describe('WorkflowRunner', () => {
 		const run = runner.execute(workflow)
 		await waitForCondition('the first task started', () => starts.count === 1)
 		workflow.pause()
+		gate.abort()
+		await waitForCondition(
+			'the first task settled',
+			() => workflow.phase('one')?.task('a')?.status === 'completed',
+		)
 		await waitForDelay(20)
 		expect(starts.count).toBe(1)
 		workflow.resume()
@@ -505,7 +517,10 @@ describe('WorkflowRunner', () => {
 			{ lifecycle: LIFECYCLE_FIXTURE },
 		)
 		const run = runner.execute(workflow)
-		await waitForCondition('the task runs', () => workflow.phase('one')?.task('a')?.status === 'running')
+		await waitForCondition(
+			'the task runs',
+			() => workflow.phase('one')?.task('a')?.status === 'running',
+		)
 		requireValue(workflow.phase('one')?.task('a')).skip()
 		const result = await run
 		expect(result.status).toBe('completed')
@@ -566,7 +581,10 @@ describe('WorkflowRunner', () => {
 		destroyed.destroy()
 		await expect(runner.execute(destroyed)).rejects.toMatchObject({ code: 'TRANSITION' })
 		const unresolved = createWorkflow(
-			{ ...definition, phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'absent' }] }] },
+			{
+				...definition,
+				phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'absent' }] }],
+			},
 			{ lifecycle: LIFECYCLE_FIXTURE },
 		)
 		await expect(runner.execute(unresolved)).rejects.toMatchObject({ code: 'TRANSITION' })
@@ -705,7 +723,9 @@ describe('WorkflowRunner', () => {
 		)
 		const first = await requireValue(runs[0]).execute(definition)
 		const second = await requireValue(runs[1]).execute(definition)
-		expect(JSON.stringify(first.workflow.snapshot())).toBe(JSON.stringify(second.workflow.snapshot()))
+		expect(JSON.stringify(first.workflow.snapshot())).toBe(
+			JSON.stringify(second.workflow.snapshot()),
+		)
 		expect(first.results).toStrictEqual(second.results)
 		expect(yields.count).toBe(2)
 		await Promise.all(runs.map((runner) => runner.destroy()))

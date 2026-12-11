@@ -85,7 +85,9 @@ export class TaskController<TResource = undefined> implements TaskControllerInte
 				report: requiredOption((value): value is TaskControllerOptions['report'] =>
 					isFunction(value),
 				),
-				pulse: requiredOption((value): value is TaskControllerOptions['pulse'] => isFunction(value)),
+				pulse: requiredOption((value): value is TaskControllerOptions['pulse'] =>
+					isFunction(value),
+				),
 			},
 			{
 				door: 'new TaskController',

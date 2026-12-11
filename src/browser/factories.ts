@@ -4,10 +4,8 @@ import { FramePacer } from './FramePacer.js'
 import { IdlePacer } from './IdlePacer.js'
 
 /**
- * Creates the browser {@link FlowPacerInterface} whose `yield` posts a task through
- * `scheduler.postTask` at the requested priority and falls back to a zero-delay macrotask.
- *
- * @returns A {@link FlowPacerInterface} backed by the {@link BrowserPacer} class
+ * Creates the browser {@link FlowPacerInterface} whose `yield` method resumes the caller in a
+ * host task at the requested priority, or on a zero-delay timer where the host posts no task.
  *
  * @example
  * ```ts
@@ -20,10 +18,8 @@ export function createBrowserPacer(): FlowPacerInterface {
 }
 
 /**
- * Creates the frame {@link FlowPacerInterface} whose `yield` resumes before the next paint
- * through `requestAnimationFrame` and falls back to a zero-delay macrotask.
- *
- * @returns A {@link FlowPacerInterface} backed by the {@link FramePacer} class
+ * Creates the frame {@link FlowPacerInterface} whose `yield` method resumes the caller before
+ * the next paint, or on a zero-delay timer where the host requests no frame.
  *
  * @example
  * ```ts
@@ -36,10 +32,8 @@ export function createFramePacer(): FlowPacerInterface {
 }
 
 /**
- * Creates the idle {@link FlowPacerInterface} whose `yield` resumes when the host is idle through
- * `requestIdleCallback` and falls back to a zero-delay macrotask.
- *
- * @returns A {@link FlowPacerInterface} backed by the {@link IdlePacer} class
+ * Creates the idle {@link FlowPacerInterface} whose `yield` method resumes the caller when the
+ * host is idle, or on a zero-delay timer where the host requests no idle callback.
  *
  * @example
  * ```ts

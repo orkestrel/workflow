@@ -890,5 +890,5 @@ export function isFlowPacer(value: unknown): value is FlowPacerInterface {
  * ```
  */
 export function isWorkflowRegistry(value: unknown): value is WorkflowRegistry {
-	return isRecord(value) && holds(() => Object.values(value).every((entry) => isFunction(entry)))
+	return holds(() => isRecord(value) && Object.values(value).every((entry) => isFunction(entry)))
 }

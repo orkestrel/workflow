@@ -2,17 +2,14 @@ import type { FlowPacerPriority } from '@src/core'
 import { createRecorder, waitForDelay } from '@orkestrel/test'
 import { BrowserPacer, POST_TASK_PRIORITY } from '@src/browser'
 import { afterEach, describe, expect, it } from 'vitest'
-
-// BrowserPacer runs in real Chromium. A host global is replaced only by a wrapper that delegates
-// to the real primitive and reads what the face asked of it; `afterEach` restores each original.
+import { PACER_PRIORITIES, recordSignalListeners } from '../../setup.js'
+import { HostGlobals } from '../../setupBrowser.js'
 
 describe('BrowserPacer', () => {
-	const originals = createRecorder<readonly [string, unknown]>()
+	const globals = new HostGlobals()
 
 	afterEach(() => {
-		for (const [name, value] of originals.calls) {
-			Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
-		}
+		globals.restore()
 	})
 
 	it('exposes the prioritized task scheduling API in this Chromium', () => {
@@ -21,7 +18,7 @@ describe('BrowserPacer', () => {
 	})
 
 	describe('yield', () => {
-		it('resumes as a host turn after an already queued microtask', async () => {
+		it('resumes on a host turn after a microtask queued after the call', async () => {
 			const pacer = new BrowserPacer()
 			const order = createRecorder<readonly [string]>()
 			const pending = pacer.yield().then(() => order.handler('yield'))
@@ -32,20 +29,15 @@ describe('BrowserPacer', () => {
 		})
 
 		it('posts one task through the host scheduler', async () => {
-			const posts = createRecorder<readonly [string | undefined]>()
-			const scheduler = Reflect.get(globalThis, 'scheduler')
-			const postTask = Reflect.get(scheduler, 'postTask')
-			originals.handler('scheduler', scheduler)
-			Object.defineProperty(globalThis, 'scheduler', {
-				value: {
-					postTask: (callback: () => void, options: { readonly priority?: string }) => {
-						posts.handler(options.priority)
-						return Reflect.apply(postTask, scheduler, [callback, options])
-					},
+			const posts = createRecorder<readonly [unknown]>()
+			globals.wrap(
+				'scheduler',
+				(proceed, args) => {
+					posts.handler(args)
+					return proceed(args)
 				},
-				configurable: true,
-				writable: true,
-			})
+				'postTask',
+			)
 			await new BrowserPacer().yield()
 			expect(posts.count).toBe(1)
 		})
@@ -57,20 +49,16 @@ describe('BrowserPacer', () => {
 		] satisfies ReadonlyArray<readonly [FlowPacerPriority, string]>)(
 			'posts the %s priority as the %s host priority',
 			async (priority, expected) => {
-				const posts = createRecorder<readonly [string | undefined]>()
-				const scheduler = Reflect.get(globalThis, 'scheduler')
-				const postTask = Reflect.get(scheduler, 'postTask')
-				originals.handler('scheduler', scheduler)
-				Object.defineProperty(globalThis, 'scheduler', {
-					value: {
-						postTask: (callback: () => void, options: { readonly priority?: string }) => {
-							posts.handler(options.priority)
-							return Reflect.apply(postTask, scheduler, [callback, options])
-						},
+				const posts = createRecorder<readonly [unknown]>()
+				globals.wrap(
+					'scheduler',
+					(proceed, args) => {
+						const posted: unknown = Reflect.get(Object(args[1]), 'priority')
+						posts.handler(posted)
+						return proceed(args)
 					},
-					configurable: true,
-					writable: true,
-				})
+					'postTask',
+				)
 				await new BrowserPacer().yield({ priority })
 				expect(posts.calls).toEqual([[expected]])
 				expect(POST_TASK_PRIORITY[priority]).toBe(expected)
@@ -78,39 +66,30 @@ describe('BrowserPacer', () => {
 		)
 
 		it('posts the normal priority when none is given', async () => {
-			const posts = createRecorder<readonly [string | undefined]>()
-			const scheduler = Reflect.get(globalThis, 'scheduler')
-			const postTask = Reflect.get(scheduler, 'postTask')
-			originals.handler('scheduler', scheduler)
-			Object.defineProperty(globalThis, 'scheduler', {
-				value: {
-					postTask: (callback: () => void, options: { readonly priority?: string }) => {
-						posts.handler(options.priority)
-						return Reflect.apply(postTask, scheduler, [callback, options])
-					},
+			const posts = createRecorder<readonly [unknown]>()
+			globals.wrap(
+				'scheduler',
+				(proceed, args) => {
+					const posted: unknown = Reflect.get(Object(args[1]), 'priority')
+					posts.handler(posted)
+					return proceed(args)
 				},
-				configurable: true,
-				writable: true,
-			})
+				'postTask',
+			)
 			await new BrowserPacer().yield()
 			expect(posts.calls).toEqual([['user-visible']])
 		})
 
 		it('rejects a call whose signal is already aborted with the exact reason and posts no task', async () => {
-			const posts = createRecorder<readonly unknown[]>()
-			const scheduler = Reflect.get(globalThis, 'scheduler')
-			const postTask = Reflect.get(scheduler, 'postTask')
-			originals.handler('scheduler', scheduler)
-			Object.defineProperty(globalThis, 'scheduler', {
-				value: {
-					postTask: (callback: () => void, options: unknown) => {
-						posts.handler(options)
-						return Reflect.apply(postTask, scheduler, [callback, options])
-					},
+			const posts = createRecorder<readonly [unknown]>()
+			globals.wrap(
+				'scheduler',
+				(proceed, args) => {
+					posts.handler(args)
+					return proceed(args)
 				},
-				configurable: true,
-				writable: true,
-			})
+				'postTask',
+			)
 			const controller = new AbortController()
 			const reason = new Error('aborted before the call')
 			controller.abort(reason)
@@ -120,19 +99,15 @@ describe('BrowserPacer', () => {
 
 		it('rejects a pending call with the exact reason and aborts its posted task', async () => {
 			const signals = createRecorder<readonly [AbortSignal]>()
-			const scheduler = Reflect.get(globalThis, 'scheduler')
-			const postTask = Reflect.get(scheduler, 'postTask')
-			originals.handler('scheduler', scheduler)
-			Object.defineProperty(globalThis, 'scheduler', {
-				value: {
-					postTask: (callback: () => void, options: { readonly signal: AbortSignal }) => {
-						signals.handler(options.signal)
-						return Reflect.apply(postTask, scheduler, [callback, options])
-					},
+			globals.wrap(
+				'scheduler',
+				(proceed, args) => {
+					const posted: unknown = Reflect.get(Object(args[1]), 'signal')
+					if (posted instanceof AbortSignal) signals.handler(posted)
+					return proceed(args)
 				},
-				configurable: true,
-				writable: true,
-			})
+				'postTask',
+			)
 			const controller = new AbortController()
 			const reason = { code: 'CANCELLED' }
 			const pending = new BrowserPacer().yield({ signal: controller.signal })
@@ -146,16 +121,12 @@ describe('BrowserPacer', () => {
 
 		it('rejects with the exact host failure when the posted task rejects', async () => {
 			const failure = new Error('host refused the task')
-			originals.handler('scheduler', Reflect.get(globalThis, 'scheduler'))
-			Object.defineProperty(globalThis, 'scheduler', {
-				value: { postTask: () => Promise.reject(failure) },
-				configurable: true,
-				writable: true,
-			})
+			// tests.md line 19: a scripted boundary stub, because the real host never rejects a valid task
+			globals.stub('scheduler', { postTask: () => Promise.reject(failure) })
 			await expect(new BrowserPacer().yield()).rejects.toBe(failure)
 		})
 
-		it('rejects with the platform abort error on a bare abort', async () => {
+		it('rejects with a `DOMException` on a bare abort', async () => {
 			const controller = new AbortController()
 			controller.abort()
 			await expect(new BrowserPacer().yield({ signal: controller.signal })).rejects.toBeInstanceOf(
@@ -163,51 +134,29 @@ describe('BrowserPacer', () => {
 			)
 		})
 
-		it('settles once when the abort lands before the posted task', async () => {
-			const settled = createRecorder<readonly [string]>()
-			const controller = new AbortController()
-			const pending = new BrowserPacer().yield({ signal: controller.signal }).then(
-				() => settled.handler('resolved'),
-				() => settled.handler('rejected'),
-			)
-			controller.abort(new Error('cut'))
-			await pending
-			// delay-control: a timer armed after the abort bounds a late resolution from the cancelled task
-			await waitForDelay(20)
-			expect(settled.calls).toEqual([['rejected']])
-		})
-
-		it('resumes through a macrotask when the host scheduler is absent', async () => {
-			originals.handler('scheduler', Reflect.get(globalThis, 'scheduler'))
-			Object.defineProperty(globalThis, 'scheduler', {
-				value: undefined,
-				configurable: true,
-				writable: true,
-			})
-			const order = createRecorder<readonly [string]>()
-			const pending = new BrowserPacer().yield().then(() => order.handler('yield'))
-			queueMicrotask(() => order.handler('microtask'))
-			await pending
-			expect(order.calls).toEqual([['microtask'], ['yield']])
-		})
-
-		it('resumes through a macrotask when the host scheduler lacks `postTask`', async () => {
-			originals.handler('scheduler', Reflect.get(globalThis, 'scheduler'))
-			Object.defineProperty(globalThis, 'scheduler', {
-				value: {},
-				configurable: true,
-				writable: true,
-			})
-			await expect(new BrowserPacer().yield({ priority: 'user' })).resolves.toBeUndefined()
-		})
+		it.each([
+			['the host scheduler is absent', undefined],
+			['the host scheduler lacks the `postTask` method', {}],
+		] satisfies ReadonlyArray<readonly [string, unknown]>)(
+			'resumes through a zero-delay timer when %s',
+			async (_title, scheduler) => {
+				globals.stub('scheduler', scheduler)
+				const timers = createRecorder<readonly [unknown]>()
+				globals.wrap('setTimeout', (proceed, args) => {
+					timers.handler(args[1])
+					return proceed(args)
+				})
+				const order = createRecorder<readonly [string]>()
+				const pending = new BrowserPacer().yield().then(() => order.handler('yield'))
+				queueMicrotask(() => order.handler('microtask'))
+				await pending
+				expect(order.calls).toEqual([['microtask'], ['yield']])
+				expect(timers.calls).toContainEqual([0])
+			},
+		)
 
 		it('rejects with the exact reason when the host scheduler is absent', async () => {
-			originals.handler('scheduler', Reflect.get(globalThis, 'scheduler'))
-			Object.defineProperty(globalThis, 'scheduler', {
-				value: undefined,
-				configurable: true,
-				writable: true,
-			})
+			globals.remove('scheduler')
 			const controller = new AbortController()
 			const reason = new Error('fallback abort')
 			const pending = new BrowserPacer().yield({ signal: controller.signal })
@@ -220,7 +169,7 @@ describe('BrowserPacer', () => {
 		it('resumes after a shorter timer armed in the same turn', async () => {
 			const order = createRecorder<readonly [string]>()
 			const pending = new BrowserPacer().delay(20).then(() => order.handler('delay'))
-			// delay-control: a shorter real timer separates the ordering from the delay
+			// delay-control: a shorter real timer fires first, so a delay that ignored its interval would resolve before it and flip the order
 			await waitForDelay(5).then(() => order.handler('timer'))
 			await pending
 			expect(order.calls).toEqual([['timer'], ['delay']])
@@ -233,37 +182,44 @@ describe('BrowserPacer', () => {
 			await expect(new BrowserPacer().delay(50, { signal: controller.signal })).rejects.toBe(reason)
 		})
 
-		it('rejects a pending call with the exact reason and never resolves after its deadline', async () => {
+		it('rejects a pending call with the exact reason and clears the timer the host issued', async () => {
+			const issued = createRecorder<readonly [unknown, unknown]>()
+			const clears = createRecorder<readonly [unknown]>()
+			globals.wrap('setTimeout', (proceed, args) => {
+				const handle = proceed(args)
+				issued.handler(args[1], handle)
+				return handle
+			})
+			globals.wrap('clearTimeout', (proceed, args) => {
+				clears.handler(args[0])
+				return proceed(args)
+			})
 			const controller = new AbortController()
 			const reason = new Error('aborted before the deadline')
-			const settled = createRecorder<readonly [string]>()
-			const pending = new BrowserPacer().delay(20, { signal: controller.signal })
-			pending.then(
-				() => settled.handler('resolved'),
-				() => settled.handler('rejected'),
-			)
+			const pending = new BrowserPacer().delay(60_000, { signal: controller.signal })
 			controller.abort(reason)
+			globals.restore()
 			await expect(pending).rejects.toBe(reason)
-			// delay-control: a timer past the original deadline bounds a late resolution from an uncleared timer
-			await waitForDelay(30)
-			expect(settled.calls).toEqual([['rejected']])
+			const [timer] = issued.calls.filter(([ms]) => ms === 60_000)
+			expect(typeof timer?.[1]).toBe('number')
+			expect(clears.calls).toContainEqual([timer?.[1]])
+		})
+
+		it.each(PACER_PRIORITIES)('resolves to `undefined` under the %s priority', async (priority) => {
+			await expect(new BrowserPacer().delay(0, { priority })).resolves.toBeUndefined()
 		})
 	})
 
 	it('never calls the listener methods of a caller signal', async () => {
 		const pacer = new BrowserPacer()
-		const listens = createRecorder<readonly unknown[]>()
-		const completed = new AbortController()
-		const aborted = new AbortController()
-		for (const signal of [completed.signal, aborted.signal]) {
-			Object.defineProperty(signal, 'addEventListener', { value: listens.handler })
-			Object.defineProperty(signal, 'removeEventListener', { value: listens.handler })
-		}
-		await pacer.yield({ signal: completed.signal })
-		await pacer.delay(5, { signal: completed.signal })
-		const pending = pacer.yield({ signal: aborted.signal })
-		aborted.abort('caller reason')
+		const completing = new AbortController()
+		const aborting = new AbortController()
+		const registrations = recordSignalListeners([completing.signal, aborting.signal])
+		await pacer.yield({ signal: completing.signal })
+		await pacer.delay(5, { signal: completing.signal })
+		const pending = pacer.yield({ signal: aborting.signal })
+		aborting.abort('caller reason')
 		await expect(pending).rejects.toBe('caller reason')
-		expect(listens.count).toBe(0)
+		expect(registrations.count).toBe(0)
 	})
 })

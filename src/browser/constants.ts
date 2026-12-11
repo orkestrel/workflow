@@ -1,8 +1,8 @@
 import type { FlowPacerPriority } from '@src/core'
 
 /**
- * Maps each portable {@link FlowPacerPriority} to the `scheduler.postTask` priority: `user` to
- * `'user-blocking'`, `normal` to `'user-visible'`, and `background` to `'background'`.
+ * Maps each portable {@link FlowPacerPriority} to the priority of the host `postTask` method:
+ * `user` to `'user-blocking'`, `normal` to `'user-visible'`, and `background` to `'background'`.
  *
  * @remarks
  * The {@link BrowserPacer} class reads this map to pass the caller's portable priority to the

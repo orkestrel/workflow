@@ -26,7 +26,8 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 | UP9 | `@orkestrel/database` | the JSON driver is one process per file and rewrites the whole document on each write | info |
 | UP10 | `@orkestrel/database` | the IndexedDB driver has no measured claim exclusion across tabs | open |
 | UP11 | database-family campaign | its `.orkestrel` records are not on any reachable branch | open (you) |
-| UP12 | `@orkestrel/database` | the journal batch gap (DW1) awaits the `wf-stores` report | open (pending) |
+| UP12 | `@orkestrel/database` | the journal batch gap (DW1): ruled out, one transition is one entry | closed |
+| UP27 | `@orkestrel/database` | driver readings: `-0`, busy `open()`, full scans on range reads, JSON growth 2.58 | info |
 | UP13 | `@orkestrel/scaffold` | the vendored brief guide still lists `Task`, so the offline policy test reads one red | waiting |
 | UP14 | `@orkestrel/scaffold` | `scaffold surface` reports a hard-linked file as "not readable text" | open |
 | UP15 | `@orkestrel/scaffold` | `scaffold surface` reads no name from `tests/setup.ts` | info |
@@ -125,10 +126,22 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 - **Finding.** The `.orkestrel` records of `database`, `relation`, `sqlite`, and `indexeddb` are on no branch reachable from this session, and the named campaign session shows only `msg` and `html` work in its reachable transcript window. The quality and performance bars for `wf-stores` rest on the probes in `plan.md` § Claims alone.
 - **Owner.** You. Supply the records, or confirm the readings in `plan.md` § Database campaign tenets.
 
-### UP12: the journal batch gap (DW1)
+### UP12: the journal batch gap (DW1), ruled out
 
-- **Finding.** The ratified `WorkflowJournalStoreInterface` `save` method takes one entry, so one transition's entries cannot be written all or none. `wf-stores` reports the cost and the Orchestrator rules on a contract amendment.
-- **Status.** Pending the `wf-stores` report. Append the `database` side (a batch `add` on `Table`) when it returns.
+- **Finding.** The ratified `WorkflowJournalStoreInterface` `save` method takes one entry. The `wf-stores` report priced no multi-entry transition, because each `WorkflowEntry` records one externally triggered call at its `path` and a cascade (a workflow `stop`, a failed task that fails its phase) is re-derived by replaying that call through the entities and `Lifecycle`. One transition is therefore one entry.
+- **Ruling (Orchestrator, 2026-12-11).** No contract amendment and no `database` batch API is owed. If `wf-durable` finds a transition that needs two entries, it stops and reports, and the Orchestrator then rules a list `save` against a second entry kind.
+- **Status.** Closed. The database side is untouched, and the keyed methods already batch by overload if the question returns.
+
+### UP27: driver readings from the store proofs
+
+- **Finding.** Readings on `@orkestrel/database` 0.0.35, each for the `database` owner to confirm or document:
+  - SQLite reads `-0` back as `0`.
+  - SQLite refuses overlapping `database.open()` calls as busy, so a fixture opens writers one at a time.
+  - Without a retry, 60 to 70 percent of cross-process writes per run were busy refusals (a 10-run reading); each refusal reads `DRIVER` with `context.retryable` true.
+  - The memory and JSON drivers answer a range read (`load('release', 4)` returning 7 of 49 rows) with one scan of all 49 rows; SQLite reads at most the returned rows plus 1. A rows-read bound for a ranged read therefore holds on SQLite only.
+  - A raw `table.add` on the JSON driver grows 2.58 times when the entry count doubles (the whole document rewrites on each write), above the 2.5 bar the plan set for the journal.
+- **Trace back here.** `tests/src/core/stores/DatabaseWorkflowJournalStore.test.ts` (rows-read case), `tests/src/core/stores/DatabaseWorkflowJournalStore.bench.ts`, `tests/src/server/integration.test.ts`, `plan.md` § Database campaign tenets (DW4).
+- **Status.** `info`. The journal bench restates its bar against the driver's own growth (the store adds nothing beyond the driver) and the JSON growth stays a stated limit.
 
 ## `@orkestrel/scaffold`
 

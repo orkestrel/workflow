@@ -1,6 +1,7 @@
 import { createRecorder, waitForDelay } from '@orkestrel/test'
 import { HostOperation, isWorkflowError } from '@src/core'
 import { describe, expect, it } from 'vitest'
+import { recordSignalListeners } from '../../setup.js'
 
 describe('HostOperation', () => {
 	it('resolves after a synchronous completion and calls the returned abort closure one time', async () => {
@@ -158,25 +159,21 @@ describe('HostOperation', () => {
 	})
 
 	it('never calls the listener methods of a caller signal', async () => {
-		const listens = createRecorder<readonly unknown[]>()
-		const completed = new AbortController()
-		const aborted = new AbortController()
-		for (const signal of [completed.signal, aborted.signal]) {
-			Object.defineProperty(signal, 'addEventListener', { value: listens.handler })
-			Object.defineProperty(signal, 'removeEventListener', { value: listens.handler })
-		}
+		const completing = new AbortController()
+		const aborting = new AbortController()
+		const registrations = recordSignalListeners([completing.signal, aborting.signal])
 		const completion = new HostOperation(
 			(complete) => {
 				complete()
 				return () => undefined
 			},
-			{ signal: completed.signal },
+			{ signal: completing.signal },
 		)
-		const abortion = new HostOperation(() => () => undefined, { signal: aborted.signal })
-		aborted.abort('caller reason')
+		const abortion = new HostOperation(() => () => undefined, { signal: aborting.signal })
+		aborting.abort('caller reason')
 		await expect(completion.promise).resolves.toBeUndefined()
 		await expect(abortion.promise).rejects.toBe('caller reason')
-		expect(listens.count).toBe(0)
+		expect(registrations.count).toBe(0)
 	})
 
 	it('accepts an absent bag and an absent signal', async () => {

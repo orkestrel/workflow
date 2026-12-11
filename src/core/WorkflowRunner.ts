@@ -25,11 +25,7 @@ import type {
 import type { AbortInterface } from '@orkestrel/abort'
 import type { BudgetInterface, TokenUsage } from '@orkestrel/budget'
 import type { JSONValue, Result } from '@orkestrel/contract'
-import type {
-	EmitterErrorHandler,
-	EmitterHooks,
-	EmitterInterface,
-} from '@orkestrel/emitter'
+import type { EmitterErrorHandler, EmitterHooks, EmitterInterface } from '@orkestrel/emitter'
 import type { PoolInterface, PoolOptions } from '@orkestrel/pool'
 import type { QueueContext, QueueInterface } from '@orkestrel/queue'
 import type { TimeoutInterface } from '@orkestrel/timeout'
@@ -135,7 +131,10 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 	readonly #timeouts = new Map<WorkflowInterface, TimeoutInterface>()
 	readonly #faults = new Map<WorkflowInterface, unknown>()
 	readonly #persistences = new Map<WorkflowInterface, WorkflowPersistenceInterface>()
-	readonly #queues = new Map<PhaseInterface, QueueInterface<TaskInterface, LifecycleEvent | undefined>>()
+	readonly #queues = new Map<
+		PhaseInterface,
+		QueueInterface<TaskInterface, LifecycleEvent | undefined>
+	>()
 	readonly #phases = new Map<PhaseInterface, AbortInterface>()
 	readonly #tasks = new Map<TaskInterface, AbortInterface>()
 	readonly #launches = new Map<TaskInterface, Promise<unknown>>()
@@ -148,7 +147,9 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 			options,
 			{
 				// A callback carries no checkable signature beyond callability; the substrates check the numbers.
-				on: optionalOption((value): value is EmitterHooks<WorkflowRunnerEventMap> => isObject(value)),
+				on: optionalOption((value): value is EmitterHooks<WorkflowRunnerEventMap> =>
+					isObject(value),
+				),
 				error: optionalOption((value): value is EmitterErrorHandler => isFunction(value)),
 				pacer: requiredOption(isFlowPacer),
 				functions: requiredOption((value): value is WorkflowRegistry<TResource> =>
@@ -278,7 +279,9 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 			),
 			valid: matchesRunBounds(snapshot, timeout, MAX_TIMEOUT_MS),
 			claim: this.#runs.has(workflow.id) ? 'lost' : 'claimed',
-			aborted: signal?.aborted === true || budget?.signal.aborted === true,
+			// A budget at its ceiling aborts on `start`, so it reads as a bound that already fired.
+			aborted:
+				signal?.aborted === true || budget?.signal.aborted === true || budget?.exhausted === true,
 		})
 		if (!admission.admitted) {
 			throw new WorkflowError(`Run of workflow ${preview(workflow.id)} is refused`, {
@@ -289,6 +292,9 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		const run = createAbort({ id: workflow.id })
 		const deadline =
 			timeout === undefined ? undefined : createTimeout({ id: workflow.id, ms: timeout })
+		// Starting first folds the signal each bound arms on `start`, which can replace the one read earlier.
+		deadline?.start()
+		budget?.start()
 		const folded = AbortSignal.any([
 			run.signal,
 			...(signal === undefined ? [] : [signal]),
@@ -303,8 +309,6 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		if (deadline !== undefined) this.#timeouts.set(workflow, deadline)
 		this.#watch(workflow)
 		folded.addEventListener('abort', this.#halt.bind(this, workflow), { once: true })
-		deadline?.start()
-		budget?.start()
 		this.#persist(workflow, { event: 'execute', path: [], snapshot })
 		this.#emitter.emit('start', workflow)
 		if (admission.stopped) {
@@ -537,10 +541,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 	// Aborts the phase handle, which every task handle of the phase descends from.
 	#cut(phase: PhaseInterface): void {
 		this.#phases.get(phase)?.abort()
-		void this.#queues
-			.get(phase)
-			?.abort()
-			.then(undefined, this.#fault.bind(this, phase.workflow))
+		void this.#queues.get(phase)?.abort().then(undefined, this.#fault.bind(this, phase.workflow))
 	}
 
 	#append(phase: PhaseInterface, task: TaskInterface): void {
@@ -656,7 +657,8 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 			task.timeout === undefined
 				? undefined
 				: createTimeout({ id: `${abort.id}:${count}`, ms: task.timeout, signal: own.signal })
-		const signal = deadline === undefined ? own.signal : AbortSignal.any([own.signal, deadline.signal])
+		const signal =
+			deadline === undefined ? own.signal : AbortSignal.any([own.signal, deadline.signal])
 		const rearm = this.#arm.bind(this, task, signal)
 		task.emitter.on('report', rearm)
 		task.emitter.on('pulse', rearm)

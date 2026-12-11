@@ -1,29 +1,24 @@
 /**
- * Declares the narrowed `requestIdleCallback` and `cancelIdleCallback` pair feature-detected off
- * `globalThis`, with the host member names mirrored verbatim.
+ * Declares one host scheduling pair: a request function that arms a callback and returns a
+ * numeric handle, and a clear function that withdraws the request that handle names.
  *
  * @remarks
- * The members transliterate the `Window` methods of the same names that the
- * {@link https://w3c.github.io/requestidlecallback/ | W3C Cooperative Scheduling of Background Tasks}
- * specification defines: `requestIdleCallback` takes a callback and returns a numeric handle,
- * and `cancelIdleCallback` takes that handle. {@link IdlePacer} feature-detects the pair
- * through a guard (`isFunction`, never an `as`) and resolves to `undefined` when the API is
- * absent, so `yield` falls back to a macrotask.
+ * The `readHostPair` function resolves the pair from two named `globalThis` members, so the
+ * caller can arm a callback and withdraw it without reading the host member names again.
  */
-export interface IdleInterface {
-	readonly requestIdleCallback: (callback: () => void) => number
-	readonly cancelIdleCallback: (handle: number) => void
-}
+export interface HostPairInterface {
+	/**
+	 * Arms the callback with the host and returns the handle of the request.
+	 *
+	 * @param callback - The function the host calls later
+	 * @returns The numeric handle that names the request
+	 */
+	request(callback: () => void): number
 
-/**
- * Declares the narrowed `requestAnimationFrame` and `cancelAnimationFrame` pair feature-detected
- * off `globalThis`, with the host member names mirrored verbatim.
- *
- * @remarks
- * {@link FramePacer} feature-detects the pair through a guard (`isFunction`, never an `as`) and
- * resolves to `undefined` when the API is absent, so `yield` falls back to a macrotask.
- */
-export interface FrameInterface {
-	readonly requestAnimationFrame: (callback: () => void) => number
-	readonly cancelAnimationFrame: (handle: number) => void
+	/**
+	 * Withdraws the request that the handle names.
+	 *
+	 * @param handle - The handle the `request` method returned
+	 */
+	clear(handle: number): void
 }

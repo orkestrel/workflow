@@ -57,6 +57,16 @@ import {
 	matchesEntryRow,
 	wrapJournalError,
 } from '@src/core'
+import {
+	computeRunReadiness,
+	createWorkflow,
+	matchesRetryable,
+	matchesRunBounds,
+	wrapPoolError,
+} from '@src/core'
+import type { PoolCode } from '@orkestrel/pool'
+import { PoolError } from '@orkestrel/pool'
+import { requireValue } from '@orkestrel/test'
 import { FAULT_TEXT_LIMIT } from '@orkestrel/contract'
 import { QueueError } from '@orkestrel/queue'
 import { createAtom, createCompound, createRule } from '@orkestrel/reason'
@@ -1639,5 +1649,125 @@ describe('buildRowMismatchError', () => {
 			message: 'Snapshot row "release" disagrees with the value it holds, "hotfix"',
 			context: { key: 'release', stored: 'hotfix' },
 		})
+	})
+})
+
+// === Runner
+
+const RUNNER_DEFINITION = Object.freeze({
+	id: 'release',
+	name: 'Release',
+	phases: [
+		{
+			id: 'build',
+			name: 'Build',
+			concurrency: 2,
+			tasks: [
+				{ id: 'compile', name: 'Compile', behavior: 'compile', retries: 1, timeout: 50 },
+				{ id: 'lint', name: 'Lint' },
+			],
+		},
+	],
+})
+
+describe('wrapPoolError', () => {
+	it.for<[PoolCode, string]>([
+		['invalid', 'SCHEDULE'],
+		['create', 'SCHEDULE'],
+		['cleanup', 'SCHEDULE'],
+		['destroyed', 'INVARIANT'],
+	])('wraps a %s pool error as a %s error with the pool error as its cause', ([code, wrapped]) => {
+		const error = new PoolError({ code })
+		const result = wrapPoolError(error)
+		expect(isWorkflowError(result)).toBe(true)
+		expect([result.code, result.message, result.cause, result.context]).toStrictEqual([
+			wrapped,
+			error.message,
+			error,
+			{ pool: code },
+		])
+	})
+})
+
+describe('computeRunReadiness', () => {
+	it('reads a pending tree whose behaviors resolve as ready, and a destroyed flag first', () => {
+		const snapshot = createWorkflow(RUNNER_DEFINITION).snapshot()
+		expect([
+			computeRunReadiness(snapshot, false, ['compile']),
+			computeRunReadiness(snapshot, true, ['compile']),
+		]).toStrictEqual(['ready', 'destroyed'])
+	})
+
+	it('reads a missing behavior as unresolved and a task-free tree as empty', () => {
+		const snapshot = createWorkflow(RUNNER_DEFINITION).snapshot()
+		const empty = createWorkflow({ id: 'empty', name: 'Empty', phases: [] }).snapshot()
+		expect([
+			computeRunReadiness(snapshot, false, ['lint']),
+			computeRunReadiness(empty, false, []),
+		]).toStrictEqual(['unresolved', 'empty'])
+	})
+
+	it('reads a started tree as running and a forced tree as terminal', () => {
+		const started = createWorkflow(RUNNER_DEFINITION)
+		started.phase('build')?.task('compile')?.start()
+		const stopped = createWorkflow(RUNNER_DEFINITION)
+		stopped.stop()
+		expect([
+			computeRunReadiness(started.snapshot(), false, ['compile']),
+			computeRunReadiness(stopped.snapshot(), false, ['compile']),
+		]).toStrictEqual(['running', 'terminal'])
+	})
+})
+
+describe('matchesRunBounds', () => {
+	it('accepts in-range bounds and an omitted run timeout', () => {
+		const snapshot = createWorkflow(RUNNER_DEFINITION).snapshot()
+		expect([
+			matchesRunBounds(snapshot, undefined, 100),
+			matchesRunBounds(snapshot, 100, 100),
+		]).toStrictEqual([true, true])
+	})
+
+	it('refuses a run timeout of zero, past the limit, or fractional', () => {
+		const snapshot = createWorkflow(RUNNER_DEFINITION).snapshot()
+		expect([
+			matchesRunBounds(snapshot, 0, 100),
+			matchesRunBounds(snapshot, 101, 100),
+			matchesRunBounds(snapshot, 1.5, 100),
+		]).toStrictEqual([false, false, false])
+	})
+
+	it('refuses a task deadline past the limit, a negative retry count, and a zero concurrency', () => {
+		const snapshot = createWorkflow(RUNNER_DEFINITION).snapshot()
+		const phase = requireValue(snapshot.phases[0])
+		const task = requireValue(phase.tasks[0])
+		const retried = { ...snapshot, phases: [{ ...phase, tasks: [{ ...task, retries: -1 }] }] }
+		const capped = { ...snapshot, phases: [{ ...phase, concurrency: 0 }] }
+		expect([
+			matchesRunBounds(snapshot, undefined, 49),
+			matchesRunBounds(retried, undefined, 100),
+			matchesRunBounds(capped, undefined, 100),
+		]).toStrictEqual([false, false, false])
+	})
+
+	it('skips the bounds of a terminal task', () => {
+		const workflow = createWorkflow(RUNNER_DEFINITION)
+		workflow.phase('build')?.task('compile')?.skip()
+		const snapshot = workflow.snapshot()
+		const phase = requireValue(snapshot.phases[0])
+		const task = requireValue(phase.tasks[0])
+		const settled = { ...snapshot, phases: [{ ...phase, tasks: [{ ...task, timeout: 0 }] }] }
+		expect(matchesRunBounds(settled, undefined, 100)).toBe(true)
+	})
+})
+
+describe('matchesRetryable', () => {
+	it.for<[number, number | undefined, boolean]>([
+		[0, undefined, true],
+		[1, undefined, false],
+		[2, 2, true],
+		[3, 2, false],
+	])('reads %i launches under %s retries as retryable %s', ([attempts, retries, expected]) => {
+		expect(matchesRetryable(attempts, retries)).toBe(expected)
 	})
 })

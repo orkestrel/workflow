@@ -1,23 +1,22 @@
 import type { FlowPacerInterface, FlowPacerOptions } from '@src/core'
-import type { IdleInterface } from './types.js'
-import { isFunction, pickDefined } from '@orkestrel/contract'
+import { pickDefined } from '@orkestrel/contract'
 import { createHostDelay, createHostOperation } from '@src/core'
+import { readHostPair } from './helpers.js'
 
 /**
- * Represents the idle pacer: `yield` resumes when the host is idle through
- * `requestIdleCallback` and falls back to a zero-delay macrotask where that pair is absent.
+ * Represents the idle pacer: the `yield` method resumes the caller when the host is idle, and
+ * the `delay` method resumes it after a real timer.
  *
  * @remarks
- * - **Host turn.** When `globalThis` exposes both `requestIdleCallback` and
- *   `cancelIdleCallback`, `yield` waits on the idle callback, through a guard (`isFunction`)
- *   and never an `as`.
- * - **Fallback.** Where either member is absent, `yield` waits on a zero-delay timer. The
- *   `delay` method always waits on a real timer.
+ * - **Host turn.** When the host exposes both the `requestIdleCallback` and `cancelIdleCallback`
+ *   functions, the `yield` method waits on one idle callback.
+ * - **Fallback.** Where either function is absent, the `yield` method resumes on a later host
+ *   turn through a zero-delay timer. The `delay` method always waits on a real timer.
  * - **Abort.** A `signal` option that aborts rejects a pending call with the exact signal reason
- *   and cancels the idle callback; an already-aborted signal requests nothing. The core
- *   `HostOperation` owns the listener, so the caller signal's listener methods are never called.
- * - **Priority.** Idle scheduling has no priority dimension, so the `priority` option is
- *   accepted and ignored.
+ *   and clears the idle callback; an already-aborted signal requests nothing. The caller
+ *   signal's listener methods are never called.
+ * - **Priority.** The `priority` option is accepted and ignored, because idle scheduling has no
+ *   priority dimension.
  *
  * @example
  * ```ts
@@ -26,30 +25,19 @@ import { createHostDelay, createHostOperation } from '@src/core'
  * ```
  */
 export class IdlePacer implements FlowPacerInterface {
+	/** Resumes the caller when the host is idle, or on a zero-delay timer where idle callbacks are absent. */
 	yield(options?: FlowPacerOptions): Promise<void> {
-		const idle = this.#detect()
-		const bag = pickDefined({ signal: options?.signal })
-		if (idle === undefined) return createHostDelay(0, bag)
+		const idle = readHostPair('requestIdleCallback', 'cancelIdleCallback')
+		const hostOptions = pickDefined({ signal: options?.signal })
+		if (idle === undefined) return createHostDelay(0, hostOptions)
 		return createHostOperation((complete) => {
-			const handle = idle.requestIdleCallback(complete)
-			return () => idle.cancelIdleCallback(handle)
-		}, bag).promise
+			const handle = idle.request(complete)
+			return () => idle.clear(handle)
+		}, hostOptions).promise
 	}
 
+	/** Resumes the caller after the `ms` interval, through the `setTimeout` function. */
 	delay(ms: number, options?: FlowPacerOptions): Promise<void> {
 		return createHostDelay(ms, pickDefined({ signal: options?.signal }))
-	}
-
-	// Narrows the idle callback pair off `globalThis`, or `undefined` for the fallback.
-	#detect(): IdleInterface | undefined {
-		const request: unknown = Reflect.get(globalThis, 'requestIdleCallback')
-		const cancel: unknown = Reflect.get(globalThis, 'cancelIdleCallback')
-		if (!isFunction(request) || !isFunction(cancel)) return undefined
-		return {
-			requestIdleCallback: (callback) => Number(Reflect.apply(request, globalThis, [callback])),
-			cancelIdleCallback: (handle) => {
-				Reflect.apply(cancel, globalThis, [handle])
-			},
-		}
 	}
 }

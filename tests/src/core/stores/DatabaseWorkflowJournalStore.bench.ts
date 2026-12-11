@@ -13,6 +13,8 @@ import { afterAll, expect, it } from 'vitest'
 const GROWTH_BAR = 2.5
 // The smallest count at which the planted quadratic control reads past the bar.
 const BASE_COUNT = 200
+// An odd count of kept rounds, so each median is one sample.
+const ROUNDS = 7
 const scratch = createScratch({ prefix: 'wf-journal-bench-' })
 afterAll(() => scratch.destroy())
 
@@ -38,36 +40,49 @@ it('grows journal save and load cost at most the bar when entries double, while 
 	bench,
 	annotate,
 }) => {
-	const readings = new Map<string, number>()
-	for (const side of SIDES) {
-		const files = { opened: 0 }
-		const result = await bench(side.name, {}, async () => {
-			files.opened += 1
-			const database = createDatabase({
-				driver: createJSONDriver(join(scratch.path, `${side.name}-${files.opened}.json`)),
-				tables: WORKFLOW_TABLES,
-			})
-			const journal = new DatabaseWorkflowJournalStore(database.table('entries'))
-			for (const entry of ENTRIES.slice(0, side.count)) {
-				await journal.save(entry)
-				await (side.reload ? journal.load('release') : undefined)
-			}
-			const loaded = await journal.load('release')
-			await database.close()
-			expect(loaded).toHaveLength(side.count)
-		}).run({ iterations: 7, time: 0, warmupIterations: 1, warmupTime: 0 })
-		readings.set(side.name, result.state === 'completed' ? result.latency.p50 : Number.NaN)
+	const samples = new Map<string, number[]>(SIDES.map((side) => [side.name, []]))
+	// Sides run interleaved, one sample each per round, so host drift reaches every side alike; the
+	// first round warms the driver and the file system and is discarded.
+	for (let round = 0; round <= ROUNDS; round += 1) {
+		for (const side of SIDES) {
+			const result = await bench(side.name, {}, async () => {
+				const database = createDatabase({
+					driver: createJSONDriver(join(scratch.path, `${side.name}-${round}.json`)),
+					tables: WORKFLOW_TABLES,
+				})
+				const journal = new DatabaseWorkflowJournalStore(database.table('entries'))
+				for (const entry of ENTRIES.slice(0, side.count)) {
+					await journal.save(entry)
+					await (side.reload ? journal.load('release') : undefined)
+				}
+				const loaded = await journal.load('release')
+				await database.close()
+				expect(loaded).toHaveLength(side.count)
+			}).run({ iterations: 1, time: 0, warmupIterations: 0, warmupTime: 0 })
+			samples
+				.get(side.name)
+				?.push(round > 0 && result.state === 'completed' ? result.latency.mean : Number.NaN)
+		}
 	}
+	const readings = new Map(
+		[...samples].map(([name, list]) => [
+			name,
+			list.filter((sample) => !Number.isNaN(sample)).toSorted((left, right) => left - right)[
+				Math.floor((ROUNDS - 1) / 2)
+			] ?? Number.NaN,
+		]),
+	)
 	const [identicalA, identicalB, double, controlBase, controlDouble] = SIDES.map(
 		(side) => readings.get(side.name) ?? Number.NaN,
 	)
 	const spread =
 		Math.max(identicalA ?? Number.NaN, identicalB ?? Number.NaN) /
 		Math.min(identicalA ?? Number.NaN, identicalB ?? Number.NaN)
-	const growth = (double ?? Number.NaN) / (identicalA ?? Number.NaN)
+	const growth =
+		(double ?? Number.NaN) / (((identicalA ?? Number.NaN) + (identicalB ?? Number.NaN)) / 2)
 	const control = (controlDouble ?? Number.NaN) / (controlBase ?? Number.NaN)
 	await annotate(
-		`journal ${JSON.stringify({ p50: Object.fromEntries(readings), spread, growth, control })}`,
+		`journal ${JSON.stringify({ medians: Object.fromEntries(readings), spread, growth, control })}`,
 		'reading',
 	)
 	expect({

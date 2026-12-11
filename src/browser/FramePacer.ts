@@ -1,23 +1,24 @@
 import type { FlowPacerInterface, FlowPacerOptions } from '@src/core'
-import type { FrameInterface } from './types.js'
-import { isFunction, pickDefined } from '@orkestrel/contract'
+import { pickDefined } from '@orkestrel/contract'
 import { createHostDelay, createHostOperation } from '@src/core'
+import { readHostPair } from './helpers.js'
 
 /**
- * Represents the frame pacer: `yield` resumes before the next paint through
- * `requestAnimationFrame` and falls back to a zero-delay macrotask where that pair is absent.
+ * Represents the frame pacer: the `yield` method resumes the caller before the next paint, and
+ * the `delay` method resumes it after a real timer.
  *
  * @remarks
- * - **Host turn.** When `globalThis` exposes both `requestAnimationFrame` and
- *   `cancelAnimationFrame`, `yield` waits on the frame callback, through a guard (`isFunction`)
- *   and never an `as`; the host throttles frames while the tab is hidden.
- * - **Fallback.** Where either member is absent, `yield` waits on a zero-delay timer. The
- *   `delay` method always waits on a real timer, unaligned to frames.
+ * - **Host turn.** When the host exposes both the `requestAnimationFrame` and
+ *   `cancelAnimationFrame` functions, the `yield` method waits on one frame callback; the host
+ *   throttles frames while the tab is hidden.
+ * - **Fallback.** Where either function is absent, the `yield` method resumes on a later host
+ *   turn through a zero-delay timer. The `delay` method always waits on a real timer, unaligned
+ *   to frames.
  * - **Abort.** A `signal` option that aborts rejects a pending call with the exact signal reason
- *   and cancels the frame request; an already-aborted signal requests nothing. The core
- *   `HostOperation` owns the listener, so the caller signal's listener methods are never called.
- * - **Priority.** A frame callback has no priority dimension, so the `priority` option is
- *   accepted and ignored.
+ *   and clears the frame request; an already-aborted signal requests nothing. The caller
+ *   signal's listener methods are never called.
+ * - **Priority.** The `priority` option is accepted and ignored, because a frame callback has no
+ *   priority dimension.
  *
  * @example
  * ```ts
@@ -26,30 +27,19 @@ import { createHostDelay, createHostOperation } from '@src/core'
  * ```
  */
 export class FramePacer implements FlowPacerInterface {
+	/** Resumes the caller before the next paint, or on a zero-delay timer where frame requests are absent. */
 	yield(options?: FlowPacerOptions): Promise<void> {
-		const frame = this.#detect()
-		const bag = pickDefined({ signal: options?.signal })
-		if (frame === undefined) return createHostDelay(0, bag)
+		const frame = readHostPair('requestAnimationFrame', 'cancelAnimationFrame')
+		const hostOptions = pickDefined({ signal: options?.signal })
+		if (frame === undefined) return createHostDelay(0, hostOptions)
 		return createHostOperation((complete) => {
-			const handle = frame.requestAnimationFrame(complete)
-			return () => frame.cancelAnimationFrame(handle)
-		}, bag).promise
+			const handle = frame.request(complete)
+			return () => frame.clear(handle)
+		}, hostOptions).promise
 	}
 
+	/** Resumes the caller after the `ms` interval, through the `setTimeout` function. */
 	delay(ms: number, options?: FlowPacerOptions): Promise<void> {
 		return createHostDelay(ms, pickDefined({ signal: options?.signal }))
-	}
-
-	// Narrows the animation frame pair off `globalThis`, or `undefined` for the fallback.
-	#detect(): FrameInterface | undefined {
-		const request: unknown = Reflect.get(globalThis, 'requestAnimationFrame')
-		const cancel: unknown = Reflect.get(globalThis, 'cancelAnimationFrame')
-		if (!isFunction(request) || !isFunction(cancel)) return undefined
-		return {
-			requestAnimationFrame: (callback) => Number(Reflect.apply(request, globalThis, [callback])),
-			cancelAnimationFrame: (handle) => {
-				Reflect.apply(cancel, globalThis, [handle])
-			},
-		}
 	}
 }

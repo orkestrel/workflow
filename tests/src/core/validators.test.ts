@@ -25,6 +25,7 @@ import {
 	isWorkflow,
 } from '@src/core'
 import { isSequence, isWorkflowDatabase, isWorkflowEntry, WORKFLOW_TABLES } from '@src/core'
+import { createFlowPacer, isFlowPacer, isWorkflowRegistry } from '@src/core'
 import { createAbort } from '@orkestrel/abort'
 import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
 import { createLogicalReasoner, createReason } from '@orkestrel/reason'
@@ -1103,5 +1104,47 @@ describe('isWorkflowDatabase', () => {
 		const { proxy, revoke } = Proxy.revocable({ table: Math.abs }, {})
 		revoke()
 		expect(isWorkflowDatabase(proxy)).toBe(false)
+	})
+})
+
+// === Runner
+
+describe('isFlowPacer', () => {
+	it('accepts a built pacer and a structural value carrying both pacing methods', () => {
+		expect([
+			isFlowPacer(createFlowPacer()),
+			isFlowPacer({ yield: () => Promise.resolve(), delay: () => Promise.resolve() }),
+		]).toStrictEqual([true, true])
+	})
+
+	it.for<[string, unknown]>([
+		['a value missing `delay`', { yield: () => Promise.resolve() }],
+		['a `yield` member that is no function', { yield: 'now', delay: () => Promise.resolve() }],
+		['a null value', null],
+	])('rejects %s', ([, value]) => {
+		expect(isFlowPacer(value)).toBe(false)
+	})
+})
+
+describe('isWorkflowRegistry', () => {
+	it('accepts an empty record and a record of functions', () => {
+		expect([isWorkflowRegistry({}), isWorkflowRegistry({ compile: () => null })]).toStrictEqual([
+			true,
+			true,
+		])
+	})
+
+	it.for<[string, unknown]>([
+		['a record holding a string', { compile: 'compile' }],
+		['an array', [() => null]],
+		['a null value', null],
+	])('rejects %s', ([, value]) => {
+		expect(isWorkflowRegistry(value)).toBe(false)
+	})
+
+	it('rejects a revoked proxy', () => {
+		const { proxy, revoke } = Proxy.revocable({ compile: () => null }, {})
+		revoke()
+		expect(isWorkflowRegistry(proxy)).toBe(false)
 	})
 })

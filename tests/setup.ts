@@ -1,6 +1,8 @@
 import type { LogicalDefinition, ReasonInterface } from '@orkestrel/reason'
+import type { RecorderInterface } from '@orkestrel/test'
 import type {
 	CollectionEntryInterface,
+	FlowPacerPriority,
 	LifecycleInterface,
 	LifecycleStatus,
 	PhaseDefinition,
@@ -9,6 +11,7 @@ import type {
 	WorkflowDefinition,
 } from '@src/core'
 import { createLogicalReasoner, createReason } from '@orkestrel/reason'
+import { createRecorder } from '@orkestrel/test'
 import { createLifecycle } from '@src/core'
 
 /**
@@ -145,4 +148,40 @@ export function buildCollectionEntry(
 			handler?.(value)
 		},
 	}
+}
+
+/**
+ * Lists each portable pacer priority once, so a pacer test drives every priority through one
+ * table.
+ */
+export const PACER_PRIORITIES: readonly FlowPacerPriority[] = Object.freeze([
+	'user',
+	'normal',
+	'background',
+])
+
+/**
+ * Replaces the `addEventListener` and `removeEventListener` methods of each signal with one
+ * recorder handler, so a test reads every call that reaches a caller signal's listener methods.
+ *
+ * @param signals - The signals whose listener methods the recorder replaces
+ * @returns The recorder that holds the arguments of each listener-method call on any of them
+ *
+ * @example
+ * ```ts
+ * const controller = new AbortController()
+ * const listens = recordSignalListeners([controller.signal])
+ * controller.signal.addEventListener('abort', () => undefined)
+ * listens.count // 1
+ * ```
+ */
+export function recordSignalListeners(
+	signals: readonly AbortSignal[],
+): RecorderInterface<readonly unknown[]> {
+	const listens = createRecorder<readonly unknown[]>()
+	for (const signal of signals) {
+		Object.defineProperty(signal, 'addEventListener', { value: listens.handler })
+		Object.defineProperty(signal, 'removeEventListener', { value: listens.handler })
+	}
+	return listens
 }

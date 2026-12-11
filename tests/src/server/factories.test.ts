@@ -1,5 +1,4 @@
 import type { FlowPacerInterface } from '@src/core'
-import { waitForDelay } from '@orkestrel/test'
 import { createNodePacer, NodePacer } from '@src/server'
 import { describe, expect, it } from 'vitest'
 
@@ -11,13 +10,19 @@ describe('createNodePacer', () => {
 		await expect(pacer.delay(5)).resolves.toBeUndefined()
 	})
 
-	it('rejects delay with the exact reason when the signal is already aborted', async () => {
+	it('rejects the `delay` method with the exact reason when the signal is already aborted', async () => {
 		const pacer = createNodePacer()
 		const controller = new AbortController()
 		const reason = new Error('cancelled')
 		controller.abort(reason)
 		await expect(pacer.delay(20, { signal: controller.signal })).rejects.toBe(reason)
-		await waitForDelay(0)
+	})
+
+	it('resolves the `yield` method after a rejected `delay` call on the same pacer', async () => {
+		const pacer = createNodePacer()
+		const controller = new AbortController()
+		controller.abort(new Error('cancelled'))
+		await expect(pacer.delay(20, { signal: controller.signal })).rejects.toBeInstanceOf(Error)
 		await expect(pacer.yield()).resolves.toBeUndefined()
 	})
 
@@ -26,10 +31,11 @@ describe('createNodePacer', () => {
 		const second = createNodePacer()
 		const controller = new AbortController()
 		const reason = new Error('only the first')
+		const pendingSecond = second.delay(20)
+		const pendingFirst = first.delay(20, { signal: controller.signal })
 		controller.abort(reason)
-		await expect(first.delay(20, { signal: controller.signal })).rejects.toBe(reason)
-		await expect(second.yield()).resolves.toBeUndefined()
-		await expect(second.delay(5)).resolves.toBeUndefined()
+		await expect(pendingFirst).rejects.toBe(reason)
+		await expect(pendingSecond).resolves.toBeUndefined()
 		await expect(first.yield()).resolves.toBeUndefined()
 	})
 })

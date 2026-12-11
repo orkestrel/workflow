@@ -1082,9 +1082,9 @@ describe('store import set', () => {
 		'validators.ts',
 		'cloners.ts',
 	]
-	const ALLOWED_PACKAGES = ['@orkestrel/contract', '@orkestrel/database']
+	const ALLOWED_PACKAGES = ['@orkestrel/contract', '@orkestrel/database', '@orkestrel/queue']
 
-	it('imports only the contract and database packages, the kind files, and its own modules', () => {
+	it('imports only the contract, database, and queue packages, the data kind files, and its own modules', () => {
 		const moduleEntries = STORE_MODULES.map((path) => ({
 			path,
 			text: readFileSync(new URL(path, storeDirectory), 'utf8'),
@@ -1092,7 +1092,7 @@ describe('store import set', () => {
 		const plantedEntries = [
 			{
 				path: 'planted.ts',
-				text: "import { isDatabaseError } from '@orkestrel/database'\nimport { createSQLiteDriver } from '@orkestrel/database/server'\nimport { createQueue } from '@orkestrel/queue'\nimport { Workflow } from '../Workflow.js'\nimport { createWorkflowStorage } from '../factories.js'\nimport { buildEntryId } from '../helpers.js'\nimport { InMemoryWorkflowJournalStore } from './InMemoryWorkflowJournalStore.js'\n",
+				text: "import { isDatabaseError } from '@orkestrel/database'\nimport { createSQLiteDriver } from '@orkestrel/database/server'\nimport { createQueue } from '@orkestrel/queue'\nimport { Emitter } from '@orkestrel/emitter'\nimport { Workflow } from '../Workflow.js'\nimport { WorkflowRunner } from '../WorkflowRunner.js'\nimport { FlowRunner } from '../FlowRunner.js'\nimport { Lifecycle } from '../Lifecycle.js'\nimport { createWorkflowStorage } from '../factories.js'\nimport { buildEntryId } from '../helpers.js'\nimport { InMemoryWorkflowJournalStore } from './InMemoryWorkflowJournalStore.js'\n",
 			},
 		]
 		const [findings, control] = [moduleEntries, plantedEntries].map((entries) =>
@@ -1112,8 +1112,11 @@ describe('store import set', () => {
 		expect(findings).toStrictEqual([])
 		expect(control).toStrictEqual([
 			'planted.ts @orkestrel/database/server',
-			'planted.ts @orkestrel/queue',
+			'planted.ts @orkestrel/emitter',
 			'planted.ts ../Workflow.js',
+			'planted.ts ../WorkflowRunner.js',
+			'planted.ts ../FlowRunner.js',
+			'planted.ts ../Lifecycle.js',
 			'planted.ts ../factories.js',
 		])
 		expect(moduleEntries.map((entry) => scanImports(entry.text).length)).not.toContain(0)
@@ -1122,6 +1125,113 @@ describe('store import set', () => {
 	it('reads no host global in a store module', () => {
 		const [findings, control] = [
 			STORE_MODULES.map((path) => readFileSync(new URL(path, storeDirectory), 'utf8')),
+			['const stamp = Date.now()\nconst id = crypto.randomUUID()\n'],
+		].map((texts) => texts.flatMap((text) => scanHostGlobals(text)))
+		expect(findings).toStrictEqual([])
+		expect(control).toStrictEqual(['Date', 'crypto'])
+	})
+})
+
+// === Runner
+
+describe('runner import set', () => {
+	const sourceDirectory = new URL('../src/core/', import.meta.url)
+	const RUNNER_MODULES = ['WorkflowRunner.ts', 'TaskController.ts']
+	const ALLOWED_MODULES = [
+		'types.ts',
+		'constants.ts',
+		'errors.ts',
+		'helpers.ts',
+		'validators.ts',
+		'shapers.ts',
+		'contracts.ts',
+		'cloners.ts',
+		'Task.ts',
+		'TaskManager.ts',
+		'Phase.ts',
+		'PhaseManager.ts',
+		'Workflow.ts',
+		'WorkflowManager.ts',
+	]
+	const ALLOWED_PACKAGES = [
+		'@orkestrel/abort',
+		'@orkestrel/budget',
+		'@orkestrel/contract',
+		'@orkestrel/emitter',
+		'@orkestrel/pool',
+		'@orkestrel/queue',
+		'@orkestrel/timeout',
+	]
+	const DEPENDENT_MODULES = [
+		'Task.ts',
+		'TaskManager.ts',
+		'Phase.ts',
+		'PhaseManager.ts',
+		'Workflow.ts',
+		'WorkflowManager.ts',
+		'Lifecycle.ts',
+		'types.ts',
+		'constants.ts',
+		'errors.ts',
+		'helpers.ts',
+		'validators.ts',
+	]
+
+	it('imports only the substrate, contract, and emitter packages, the kind and entity files, and its own modules', () => {
+		const moduleEntries = RUNNER_MODULES.map((path) => ({
+			path,
+			text: readFileSync(new URL(path, sourceDirectory), 'utf8'),
+		}))
+		const plantedEntries = [
+			{
+				path: 'planted.ts',
+				text: "import { createPool } from '@orkestrel/pool'\nimport { createDatabase } from '@orkestrel/database'\nimport { createWorker } from '@orkestrel/worker'\nimport { Workflow } from './Workflow.js'\nimport { createWorkflow } from './factories.js'\nimport { FlowRunner } from './FlowRunner.js'\nimport { TaskController } from './TaskController.js'\n",
+			},
+		]
+		const [findings, control] = [moduleEntries, plantedEntries].map((entries) =>
+			entries.flatMap((entry) =>
+				scanImports(entry.text).flatMap((finding) => {
+					const local = finding.specifier.startsWith('./')
+					const file = finding.specifier.slice(2).replace(/\.js$/u, '.ts')
+					const permitted = local
+						? RUNNER_MODULES.includes(file) || ALLOWED_MODULES.includes(file)
+						: ALLOWED_PACKAGES.includes(finding.specifier)
+					return permitted ? [] : [`${entry.path} ${finding.specifier}`]
+				}),
+			),
+		)
+		expect(findings).toStrictEqual([])
+		expect(control).toStrictEqual([
+			'planted.ts @orkestrel/database',
+			'planted.ts @orkestrel/worker',
+			'planted.ts ./factories.js',
+			'planted.ts ./FlowRunner.js',
+		])
+		expect(moduleEntries.map((entry) => scanImports(entry.text).length)).not.toContain(0)
+	})
+
+	it('keeps every runner module out of the entity and logic modules', () => {
+		const [findings, control] = [
+			DEPENDENT_MODULES.map((path) => ({
+				path,
+				text: readFileSync(new URL(path, sourceDirectory), 'utf8'),
+			})),
+			[{ path: 'planted.ts', text: "import { WorkflowRunner } from './WorkflowRunner.js'\n" }],
+		].map((entries) =>
+			entries.flatMap((entry) =>
+				scanImports(entry.text).flatMap((finding) => {
+					const file = finding.specifier.slice(2).replace(/\.js$/u, '.ts')
+					return RUNNER_MODULES.includes(file) ? [`${entry.path} ${finding.specifier}`] : []
+				}),
+			),
+		)
+		expect(findings).toStrictEqual([])
+		expect(control).toStrictEqual(['planted.ts ./WorkflowRunner.js'])
+	})
+
+	it('reads no host global in a runner module', () => {
+		const [findings, control] = [
+			RUNNER_MODULES.map((path) => readFileSync(new URL(path, sourceDirectory), 'utf8')),
 			['const stamp = Date.now()\nconst id = crypto.randomUUID()\n'],
 		].map((texts) => texts.flatMap((text) => scanHostGlobals(text)))
 		expect(findings).toStrictEqual([])

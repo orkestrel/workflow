@@ -24,6 +24,7 @@ import {
 	InMemoryWorkflowSnapshotStore,
 	WORKFLOW_TABLES,
 } from '@src/core'
+import { createWorkflowRunner, WorkflowRunner } from '@src/core'
 import { createDatabase, createInMemoryDriver, isDatabaseError } from '@orkestrel/database'
 import { createLogicalReasoner, createReason, isReasonError } from '@orkestrel/reason'
 import { createRecorder, requireValue } from '@orkestrel/test'
@@ -336,6 +337,18 @@ describe('createHostDelay', () => {
 		await expect(pending).rejects.toBe('caller reason')
 	})
 
+	it('clears its timer when the signal aborts a pending call', async () => {
+		const controller = new AbortController()
+		const initialTimeouts = process.getActiveResourcesInfo().filter((kind) => kind === 'Timeout')
+		const pending = createHostDelay(5_000, { signal: controller.signal })
+		const armedTimeouts = process.getActiveResourcesInfo().filter((kind) => kind === 'Timeout')
+		controller.abort('caller reason')
+		const clearedTimeouts = process.getActiveResourcesInfo().filter((kind) => kind === 'Timeout')
+		await expect(pending).rejects.toBe('caller reason')
+		expect(armedTimeouts).toHaveLength(initialTimeouts.length + 1)
+		expect(clearedTimeouts).toHaveLength(initialTimeouts.length)
+	})
+
 	it('rejects a malformed `signal` option with a `SCHEDULE` error', async () => {
 		const pending: unknown = Reflect.apply(createHostDelay, undefined, [0, { signal: {} }])
 		if (!(pending instanceof Promise)) throw new Error('expected a pending promise')
@@ -478,5 +491,76 @@ describe('createInMemoryWorkflowStorage', () => {
 			await fresh.snapshots.get('release'),
 			await fresh.jobs.load(),
 		]).toEqual([[OPENING_ENTRY], STORED_SNAPSHOT, [PENDING_JOB], [], undefined, []])
+	})
+})
+
+// === Runner
+
+describe('createWorkflowRunner', () => {
+	it('builds a runner whose handlers read an undefined resource without a pool', async () => {
+		const resources = createRecorder<readonly [unknown]>()
+		const runner = createWorkflowRunner({
+			functions: {
+				compile: (controller) => {
+					resources.handler(controller.resource)
+					return 'built'
+				},
+			},
+		})
+		const result = await runner.execute({
+			id: 'release',
+			name: 'Release',
+			phases: [
+				{
+					id: 'build',
+					name: 'Build',
+					tasks: [{ id: 'compile', name: 'Compile', behavior: 'compile' }],
+				},
+			],
+		})
+		expect([runner instanceof WorkflowRunner, result.status, resources.calls]).toStrictEqual([
+			true,
+			'completed',
+			[[undefined]],
+		])
+		await runner.destroy()
+	})
+
+	it('builds a pooled runner whose handlers read the leased resource', async () => {
+		const resources = createRecorder<readonly [string]>()
+		const runner = createWorkflowRunner<string>({
+			pool: { create: () => 'connection' },
+			functions: {
+				compile: (controller) => {
+					resources.handler(controller.resource)
+					return null
+				},
+			},
+		})
+		await runner.execute({
+			id: 'release',
+			name: 'Release',
+			phases: [
+				{
+					id: 'build',
+					name: 'Build',
+					tasks: [{ id: 'compile', name: 'Compile', behavior: 'compile' }],
+				},
+			],
+		})
+		expect(resources.calls).toStrictEqual([['connection']])
+		await runner.destroy()
+	})
+
+	it('throws a `SCHEDULE` error for a storage option, because durable runs are not wired', () => {
+		expect(() => createWorkflowRunner({ storage: createInMemoryWorkflowStorage() })).toThrow(
+			expect.objectContaining({ name: 'WorkflowError', code: 'SCHEDULE' }),
+		)
+	})
+
+	it('throws a `SCHEDULE` error naming the factory for a malformed pacer', () => {
+		expect(() => createWorkflowRunner({ pacer: Object({ yield: 'now' }) })).toThrow(
+			expect.objectContaining({ code: 'SCHEDULE', context: { door: 'createWorkflowRunner' } }),
+		)
 	})
 })

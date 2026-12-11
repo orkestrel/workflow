@@ -3,8 +3,11 @@ import {
 	createSubstitutedReason,
 	DEFINITION_FIXTURE,
 	LIFECYCLE_FIXTURE,
+	PACER_PRIORITIES,
+	recordSignalListeners,
 	TestClock,
 } from './setup.js'
+import { HostGlobals } from './setupBrowser.js'
 import {
 	createAtom,
 	createLogicalDefinition,
@@ -21,7 +24,7 @@ import {
 	workflowDefinitionContract,
 } from '@src/core'
 import { createRecorder } from '@orkestrel/test'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 describe('createSubstitutedReason', () => {
 	const lamp = createLogicalDefinition('lamp', 'Lamp', [
@@ -178,5 +181,169 @@ describe('buildCollectionEntry', () => {
 		const entry = buildCollectionEntry('test', 'running')
 		expect([entry.id, entry.status]).toStrictEqual(['test', 'running'])
 		expect(entry.patch({ name: 'Test again' })).toBeUndefined()
+	})
+})
+
+describe('PACER_PRIORITIES', () => {
+	it('lists the three portable priorities in declared order', () => {
+		expect(PACER_PRIORITIES).toStrictEqual(['user', 'normal', 'background'])
+	})
+})
+
+describe('recordSignalListeners', () => {
+	it('records each listener-method call on a given signal and leaves an unlisted signal real', () => {
+		const first = new AbortController()
+		const second = new AbortController()
+		const unlisted = new AbortController()
+		const listens = recordSignalListeners([first.signal, second.signal])
+		const listener = (): void => undefined
+		first.signal.addEventListener('abort', listener)
+		second.signal.removeEventListener('abort', listener)
+		expect(listens.calls).toStrictEqual([
+			['abort', listener],
+			['abort', listener],
+		])
+		const fired = createRecorder<readonly [string]>()
+		unlisted.signal.addEventListener('abort', () => fired.handler('abort'))
+		unlisted.abort()
+		expect(fired.calls).toStrictEqual([['abort']])
+		expect(listens.count).toBe(2)
+	})
+
+	it('records no call for an empty list and keeps a recorded signal abortable', () => {
+		const controller = new AbortController()
+		expect(recordSignalListeners([]).count).toBe(0)
+		const listens = recordSignalListeners([controller.signal])
+		controller.abort('stop')
+		expect([controller.signal.aborted, controller.signal.reason]).toStrictEqual([true, 'stop'])
+		expect(listens.count).toBe(0)
+	})
+})
+
+describe('HostGlobals', () => {
+	const globals = new HostGlobals()
+	const fixtures = ['FIXTURE_HOST', 'FIXTURE_ABSENT', 'FIXTURE_ACCESSOR', 'FIXTURE_VALUE']
+
+	afterEach(() => {
+		globals.restore()
+		for (const name of fixtures) Reflect.deleteProperty(globalThis, name)
+	})
+
+	it('wraps a host function in an observer that sees the arguments and the real result', () => {
+		const original = Object.getOwnPropertyDescriptor(globalThis, 'structuredClone')
+		const seen = createRecorder<readonly [unknown]>()
+		globals.wrap('structuredClone', (proceed, args) => {
+			seen.handler(args)
+			return proceed(args)
+		})
+		const input = { a: 1 }
+		const copy: unknown = Reflect.apply(Reflect.get(globalThis, 'structuredClone'), globalThis, [
+			input,
+		])
+		expect(copy).toStrictEqual(input)
+		expect(copy).not.toBe(input)
+		expect(seen.calls).toStrictEqual([[[input]]])
+		globals.restore()
+		expect(Object.getOwnPropertyDescriptor(globalThis, 'structuredClone')).toStrictEqual(original)
+	})
+
+	it('lets the observer change the arguments that reach the real function', () => {
+		globals.wrap('structuredClone', (proceed) => proceed([8]))
+		const result: unknown = Reflect.apply(
+			Reflect.get(globalThis, 'structuredClone'),
+			globalThis,
+			[7],
+		)
+		expect(result).toBe(8)
+	})
+
+	it('wraps one function member of a host object and calls it on that host object', () => {
+		const host = {
+			value: 3,
+			other: 'kept',
+			read(): number {
+				return this.value
+			},
+		}
+		Object.defineProperty(globalThis, 'FIXTURE_HOST', {
+			value: host,
+			configurable: true,
+			writable: true,
+		})
+		const seen = createRecorder<readonly [unknown]>()
+		globals.wrap(
+			'FIXTURE_HOST',
+			(proceed, args) => {
+				seen.handler(args)
+				return proceed(args)
+			},
+			'read',
+		)
+		const wrapped: unknown = Reflect.get(globalThis, 'FIXTURE_HOST')
+		expect(wrapped).not.toBe(host)
+		expect(Object.getPrototypeOf(Object(wrapped))).toBe(host)
+		expect(Object.keys(Object(wrapped))).toStrictEqual(['read'])
+		expect(Reflect.apply(Reflect.get(Object(wrapped), 'read'), wrapped, [9])).toBe(3)
+		expect(seen.calls).toStrictEqual([[[9]]])
+		globals.restore()
+		expect(Reflect.get(globalThis, 'FIXTURE_HOST')).toBe(host)
+	})
+
+	it.each([
+		['a missing global', 'FIXTURE_ABSENT', undefined],
+		['a non-function global', 'FIXTURE_VALUE', undefined],
+		['a global with no such member', 'FIXTURE_HOST', 'read'],
+		['a non-object global with a member', 'FIXTURE_VALUE', 'read'],
+	] satisfies ReadonlyArray<readonly [string, string, string | undefined]>)(
+		'throws a `TypeError` when wrapping %s',
+		(_title, name, member) => {
+			Object.defineProperty(globalThis, 'FIXTURE_VALUE', {
+				value: 5,
+				configurable: true,
+				writable: true,
+			})
+			Object.defineProperty(globalThis, 'FIXTURE_HOST', {
+				value: {},
+				configurable: true,
+				writable: true,
+			})
+			expect(() => globals.wrap(name, (proceed, args) => proceed(args), member)).toThrow(TypeError)
+		},
+	)
+
+	it('replaces a member with one stub and removes a member through `undefined`', () => {
+		const stub = { scripted: true }
+		globals.stub('structuredClone', stub)
+		expect(Reflect.get(globalThis, 'structuredClone')).toBe(stub)
+		globals.remove('structuredClone')
+		expect(Reflect.get(globalThis, 'structuredClone')).toBeUndefined()
+		expect('structuredClone' in globalThis).toBe(true)
+	})
+
+	it('restores the descriptor held before the first change when a name changes twice', () => {
+		const original = Object.getOwnPropertyDescriptor(globalThis, 'structuredClone')
+		globals.stub('structuredClone', 1)
+		globals.stub('structuredClone', 2)
+		globals.restore()
+		expect(Object.getOwnPropertyDescriptor(globalThis, 'structuredClone')).toStrictEqual(original)
+	})
+
+	it('deletes the own property when none existed before the change', () => {
+		expect(Object.hasOwn(globalThis, 'FIXTURE_ABSENT')).toBe(false)
+		globals.stub('FIXTURE_ABSENT', 1)
+		expect(Object.hasOwn(globalThis, 'FIXTURE_ABSENT')).toBe(true)
+		globals.restore()
+		expect(Object.hasOwn(globalThis, 'FIXTURE_ABSENT')).toBe(false)
+	})
+
+	it('restores an accessor as an accessor rather than as its value', () => {
+		const getter = (): number => 4
+		Object.defineProperty(globalThis, 'FIXTURE_ACCESSOR', { get: getter, configurable: true })
+		globals.stub('FIXTURE_ACCESSOR', 99)
+		expect(Reflect.get(globalThis, 'FIXTURE_ACCESSOR')).toBe(99)
+		globals.restore()
+		const restored = Object.getOwnPropertyDescriptor(globalThis, 'FIXTURE_ACCESSOR')
+		expect(restored?.get).toBe(getter)
+		expect(Reflect.get(globalThis, 'FIXTURE_ACCESSOR')).toBe(4)
 	})
 })

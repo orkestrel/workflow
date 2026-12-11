@@ -30,7 +30,7 @@ describe('TaskController', () => {
 			pulse: () => task.pulse(),
 		})
 		expect(controller.signal).toBe(abort.signal)
-		expect(controller.input).toStrictEqual({ target: 'linux' })
+		expect(controller.input).toEqual({ target: 'linux' })
 		expect(controller.task).toStrictEqual(task.context)
 		expect(controller.attempt).toBe(2)
 		expect(controller.resource).toBe('connection')

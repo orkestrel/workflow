@@ -138,6 +138,16 @@ describe('src core entry', () => {
 				'isWorkflowEntry',
 				'matchesEntryRow',
 				'wrapJournalError',
+				'TaskController',
+				'UNBOUNDED_CONCURRENCY',
+				'WorkflowRunner',
+				'computeRunReadiness',
+				'createWorkflowRunner',
+				'isFlowPacer',
+				'isWorkflowRegistry',
+				'matchesRetryable',
+				'matchesRunBounds',
+				'wrapPoolError',
 			].toSorted(),
 		)
 	})
