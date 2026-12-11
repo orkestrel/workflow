@@ -22,6 +22,7 @@ import {
 	isLifecycle,
 	isPhase,
 	isSnapshotStore,
+	isTask,
 	isWorkflow,
 } from '@src/core'
 import {
@@ -38,7 +39,14 @@ import {
 	taskUpdateContract,
 	WORKFLOW_TABLES,
 } from '@src/core'
-import { createFlowPacer, isFlowPacer, isWorkflowRegistry } from '@src/core'
+import type { WorkflowRunnerEventMap } from '@src/core'
+import {
+	createFlowPacer,
+	isEmitterErrorHandler,
+	isEmitterHooks,
+	isFlowPacer,
+	isWorkflowRegistry,
+} from '@src/core'
 import { createAbort } from '@orkestrel/abort'
 import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
 import { createLogicalReasoner, createReason } from '@orkestrel/reason'
@@ -108,6 +116,15 @@ const LIFECYCLE_MEMBERS = {
 	settle: Math.abs,
 }
 const STORE_MEMBERS = { get: Math.abs, set: Math.abs, delete: Math.abs }
+const TASK_SHELL = {
+	snapshot: Math.abs,
+	context: TASK_CONTEXT,
+	status: 'pending',
+	phase: {},
+	workflow: {},
+	paused: false,
+}
+const TASK_MEMBERS = { ...TASK_SHELL, emitter: {} }
 const UNREADABLE: PropertyDescriptor = {
 	enumerable: true,
 	get: () => {
@@ -765,6 +782,40 @@ describe('isPhase', () => {
 	})
 })
 
+describe('isTask', () => {
+	it('accepts a live task', () => {
+		const workflow = createWorkflow({
+			id: 'release',
+			name: 'Release',
+			phases: [{ id: 'build', name: 'Build', tasks: [{ id: 'compile', name: 'Compile' }] }],
+		})
+		expect(isTask(workflow.phase('build')?.task('compile'))).toBe(true)
+	})
+
+	it('accepts a structural value carrying the seven task members', () => {
+		expect(isTask(TASK_MEMBERS)).toBe(true)
+	})
+
+	it.for<[string, unknown]>([
+		['an empty object', {}],
+		['a bare task context', TASK_CONTEXT],
+		['a `paused` member that is no boolean', { ...TASK_MEMBERS, paused: 'no' }],
+		['a `status` member outside the lifecycle vocabulary', { ...TASK_MEMBERS, status: 'paused' }],
+		['an array carrying the task members', Object.assign([], TASK_MEMBERS)],
+		['a string', 'compile'],
+		['a null value', null],
+	])('rejects %s', ([, value]) => {
+		expect(isTask(value)).toBe(false)
+	})
+
+	it('rejects a revoked proxy and a throwing `emitter` accessor', () => {
+		const { proxy, revoke } = Proxy.revocable({ ...TASK_MEMBERS }, {})
+		revoke()
+		const throwing = Object.defineProperty({ ...TASK_SHELL }, 'emitter', UNREADABLE)
+		expect([isTask(proxy), isTask(throwing)]).toStrictEqual([false, false])
+	})
+})
+
 describe('isWorkflow', () => {
 	it('accepts a live workflow', () => {
 		const workflow = createWorkflow({ id: 'release', name: 'Release', phases: [] })
@@ -937,6 +988,33 @@ describe('isAttempt', () => {
 	)
 })
 
+describe('isFlowPacer', () => {
+	it('accepts a built pacer and a structural value carrying both pacing methods', () => {
+		expect([
+			isFlowPacer(createFlowPacer()),
+			isFlowPacer({ yield: () => Promise.resolve(), delay: () => Promise.resolve() }),
+		]).toStrictEqual([true, true])
+	})
+
+	it.for<[string, unknown]>([
+		['a value missing `delay`', { yield: () => Promise.resolve() }],
+		['a `yield` member that is no function', { yield: 'now', delay: () => Promise.resolve() }],
+		['a null value', null],
+	])('rejects %s', ([, value]) => {
+		expect(isFlowPacer(value)).toBe(false)
+	})
+
+	it('rejects a revoked proxy and a throwing `delay` accessor', () => {
+		const { proxy, revoke } = Proxy.revocable(
+			{ yield: () => Promise.resolve(), delay: () => Promise.resolve() },
+			{},
+		)
+		revoke()
+		const throwing = Object.defineProperty({ yield: () => Promise.resolve() }, 'delay', UNREADABLE)
+		expect([isFlowPacer(proxy), isFlowPacer(throwing)]).toStrictEqual([false, false])
+	})
+})
+
 // === Stores
 
 const ENTRY_AT = { owner: 'writer-a', timestamp: 1_000, run: 'release' }
@@ -987,7 +1065,7 @@ const PARITY_CASES: ReadonlyArray<readonly [string, unknown]> = [
 	['a task definition without a name', { id: 'lint' }],
 	['a task definition with an undeclared member', { ...LINT_TASK, region: 'eu' }],
 	['a task definition carrying a `tasks` member', { ...LINT_TASK, tasks: [] }],
-	['a class instance carrying task members', Object.assign(new (class Lint {})(), LINT_TASK)],
+	['a class instance carrying task members', Object.assign(new Map(), LINT_TASK)],
 	['an object inheriting task members', Object.create(LINT_TASK)],
 	[
 		'a task definition with a non-enumerable undeclared member',
@@ -1005,7 +1083,10 @@ const PARITY_CASES: ReadonlyArray<readonly [string, unknown]> = [
 		'a phase definition holding a malformed task',
 		{ ...VERIFY_PHASE, tasks: [{ ...LINT_TASK, timeout: 0 }] },
 	],
-	['a phase definition holding a sparse task list', { ...VERIFY_PHASE, tasks: [, LINT_TASK] }],
+	[
+		'a phase definition holding a sparse task list',
+		{ ...VERIFY_PHASE, tasks: Object.assign(Array<unknown>(2), { 1: LINT_TASK }) },
+	],
 	['a phase definition holding a phase', { ...VERIFY_PHASE, tasks: [VERIFY_PHASE] }],
 	['a phase definition with a concurrency of 0', { ...VERIFY_PHASE, concurrency: 0 }],
 	['a phase definition with a `-0` concurrency', { ...VERIFY_PHASE, concurrency: -0 }],
@@ -1287,23 +1368,6 @@ describe('isWorkflowDatabase', () => {
 
 // === Runner
 
-describe('isFlowPacer', () => {
-	it('accepts a built pacer and a structural value carrying both pacing methods', () => {
-		expect([
-			isFlowPacer(createFlowPacer()),
-			isFlowPacer({ yield: () => Promise.resolve(), delay: () => Promise.resolve() }),
-		]).toStrictEqual([true, true])
-	})
-
-	it.for<[string, unknown]>([
-		['a value missing `delay`', { yield: () => Promise.resolve() }],
-		['a `yield` member that is no function', { yield: 'now', delay: () => Promise.resolve() }],
-		['a null value', null],
-	])('rejects %s', ([, value]) => {
-		expect(isFlowPacer(value)).toBe(false)
-	})
-})
-
 describe('isWorkflowRegistry', () => {
 	it('accepts an empty record and a record of functions', () => {
 		expect([isWorkflowRegistry({}), isWorkflowRegistry({ compile: () => null })]).toStrictEqual([
@@ -1324,5 +1388,37 @@ describe('isWorkflowRegistry', () => {
 		const { proxy, revoke } = Proxy.revocable({ compile: () => null }, {})
 		revoke()
 		expect(isWorkflowRegistry(proxy)).toBe(false)
+	})
+})
+
+describe('isEmitterHooks', () => {
+	it('accepts a hook record and an empty record', () => {
+		expect([
+			isEmitterHooks<WorkflowRunnerEventMap>({ start: () => undefined }),
+			isEmitterHooks<WorkflowRunnerEventMap>({}),
+		]).toStrictEqual([true, true])
+	})
+
+	it.for<[string, unknown]>([
+		['a function', () => undefined],
+		['a string', 'start'],
+		['a null value', null],
+		['an undefined value', undefined],
+	])('rejects %s', ([, value]) => {
+		expect(isEmitterHooks<WorkflowRunnerEventMap>(value)).toBe(false)
+	})
+})
+
+describe('isEmitterErrorHandler', () => {
+	it('accepts a function', () => {
+		expect(isEmitterErrorHandler(() => undefined)).toBe(true)
+	})
+
+	it.for<[string, unknown]>([
+		['a record', { error: () => undefined }],
+		['a string', 'error'],
+		['an undefined value', undefined],
+	])('rejects %s', ([, value]) => {
+		expect(isEmitterErrorHandler(value)).toBe(false)
 	})
 })

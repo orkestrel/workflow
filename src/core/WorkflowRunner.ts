@@ -3,15 +3,13 @@ import type {
 	LifecycleEvent,
 	LifecycleInterface,
 	PhaseInterface,
-	PhaseOptions,
-	PooledWorkflowRunnerOptions,
+	RunReadiness,
 	SettlementResult,
 	TaskActivity,
 	TaskActivityInput,
 	TaskInterface,
 	WorkflowDefinition,
 	WorkflowEntryInput,
-	WorkflowEventMap,
 	WorkflowInterface,
 	WorkflowOptions,
 	WorkflowPersistenceInterface,
@@ -19,29 +17,26 @@ import type {
 	WorkflowResult,
 	WorkflowRunnerEventMap,
 	WorkflowRunnerInterface,
+	WorkflowRunnerMountOptions,
 	WorkflowRunOptions,
 	WorkflowStorage,
 } from './types.js'
 import type { AbortInterface } from '@orkestrel/abort'
 import type { BudgetInterface, TokenUsage } from '@orkestrel/budget'
 import type { JSONValue, Result } from '@orkestrel/contract'
-import type { EmitterErrorHandler, EmitterHooks, EmitterInterface } from '@orkestrel/emitter'
+import type { EmitterInterface } from '@orkestrel/emitter'
 import type { PoolInterface, PoolOptions } from '@orkestrel/pool'
 import type { QueueContext, QueueInterface } from '@orkestrel/queue'
 import type { TimeoutInterface } from '@orkestrel/timeout'
-import { createAbort, isAbortSignal } from '@orkestrel/abort'
+import { createAbort, isAbortSignal, linkSignal } from '@orkestrel/abort'
 import { isBudget } from '@orkestrel/budget'
 import {
 	attempt,
 	errorToMessage,
 	failure,
-	isBoolean,
-	isFunction,
-	isJSONValue,
 	isNonEmptyString,
 	isNumber,
 	isObject,
-	isRecord,
 	optionalOption,
 	pickDefined,
 	preview,
@@ -59,18 +54,31 @@ import { silenceContract, workflowDefinitionContract } from './contracts.js'
 import { WorkflowError } from './errors.js'
 import {
 	admitDefinition,
+	admitHandlerValue,
 	buildWorkflowOptionError,
+	buildWorkflowOptionFields,
 	computeRunReadiness,
+	computeSweepEvent,
+	computeTaskPath,
 	definitionToSnapshot,
 	matchesRetryable,
 	matchesRunBounds,
 	matchesTerminal,
 	normalizeTaskFailure,
+	rejectFailure,
 	wrapPoolError,
 	wrapQueueError,
 } from './helpers.js'
 import { TaskController } from './TaskController.js'
-import { isClock, isFlowPacer, isLifecycle, isWorkflow, isWorkflowRegistry } from './validators.js'
+import {
+	isClock,
+	isEmitterErrorHandler,
+	isEmitterHooks,
+	isFlowPacer,
+	isLifecycle,
+	isWorkflow,
+	isWorkflowRegistry,
+} from './validators.js'
 import { Workflow } from './Workflow.js'
 
 /**
@@ -79,31 +87,33 @@ import { Workflow } from './Workflow.js'
  * `@orkestrel/pool` pool, and every decision taken from the runner's {@link LifecycleInterface}.
  *
  * @remarks
- * - **Admission.** `execute` builds or takes the tree, reads the `RUN_ADMISSIONS` subject from
- *   its snapshot, the bounds, and the runner's held runs, and rejects with the code the table
- *   names. An admitted run arms its `timeout`, starts its `budget`, folds both with the caller
- *   `signal` into one run signal, and waits on the run queue.
- * - **Attempts.** Each phase queue runs with `retries: 0` and `timeout: 0`; the runner launches
- *   each attempt through `TASK_TRANSITIONS`, arms its deadline and silence timer, leases inside
- *   the queue attempt over the attempt signal, and settles through `ATTEMPT_SETTLEMENTS`. An
- *   attempt applies its settlement only while the task's `attempts` count still equals its own.
+ * A run passes through four stages, and each stage keeps one rule:
+ * - **Admission.** The `execute` method builds or takes the tree, reads the `RUN_ADMISSIONS`
+ *   subject from its snapshot, the bounds, and the runner's held runs and budgets, and rejects with
+ *   the code the table names. An admitted run arms its `timeout` deadline, starts its `budget`
+ *   handle, folds both with the caller `signal` into one run signal, and waits on the run queue; a
+ *   bound that fires while the run waits settles the run `stopped` at once.
+ * - **Attempts.** Each phase queue runs with `retries: 0` and `timeout: 0` options; the runner
+ *   launches each attempt through `TASK_TRANSITIONS`, arms its deadline and its silence window,
+ *   parks on the gates, leases inside the queue attempt over the attempt signal, and settles
+ *   through `ATTEMPT_SETTLEMENTS`. An attempt applies its settlement only while the task's
+ *   `attempts` count still equals its own, and a handler that settles first keeps its outcome.
  * - **Abort handles.** The run handle parents each phase handle, which parents each task handle,
- *   which parents each attempt handle: a bail aborts the phase, and a task `stop` or `skip` aborts
- *   that task alone.
- * - **Errors.** A queue, pool, or timeout failure crossing the boundary rejects the run as a
+ *   which parents each attempt handle: a bail aborts the phase, and a task `stop` or `skip` event
+ *   aborts that task alone.
+ * - **Errors.** A queue or pool failure crossing the boundary rejects the run as a
  *   {@link WorkflowError} carrying it as `cause`; a handler error is recorded verbatim as the
  *   task failure; an abort settles the run `stopped` and `execute` resolves.
- * - **Persistence seam.** Every checkpoint calls one private method, which does nothing while no
- *   {@link WorkflowPersistenceInterface} is registered for the run.
  *
  * @typeParam TResource - The pooled resource each attempt leases
- * @param options - The {@link PooledWorkflowRunnerOptions} bag, with the `pacer`, `lifecycle`,
- * and `now` fields required
- * @throws Thrown when a field is missing, malformed, or unknown, when `storage` is present, or when
- * the pool or the run queue refuses an option, as a `SCHEDULE` {@link WorkflowError}
+ * @param options - The {@link WorkflowRunnerMountOptions} bag, with every default applied
+ * @throws Thrown when a field is missing, malformed, or unknown, when the `storage` field is
+ * present, or when the pool or the run queue refuses an option, as a `SCHEDULE`
+ * {@link WorkflowError}
  *
  * @example
  * ```ts
+ * // RELEASE_DEFINITION: a workflow definition whose one task names the `compile` behavior
  * const runner = new WorkflowRunner({
  * 	pacer: createFlowPacer(),
  * 	lifecycle: createLifecycle(),
@@ -116,42 +126,39 @@ import { Workflow } from './Workflow.js'
  * ```
  */
 export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
-	readonly #emitter: Emitter<WorkflowRunnerEventMap>
 	readonly #pacer: FlowPacerInterface
 	readonly #functions: WorkflowRegistry<TResource>
 	readonly #lifecycle: LifecycleInterface
 	readonly #now: () => number
-	readonly #pool: PoolInterface<TResource>
-	readonly #queue: QueueInterface<string, void>
 	readonly #runs = new Map<string, WorkflowInterface>()
 	readonly #deferreds = new Map<WorkflowInterface, PromiseWithResolvers<WorkflowResult>>()
-	readonly #dispatched = new Set<WorkflowInterface>()
-	readonly #aborts = new Map<WorkflowInterface, AbortInterface>()
+	readonly #dispatched = new Map<WorkflowInterface, Promise<void>>()
 	readonly #signals = new Map<WorkflowInterface, AbortSignal>()
 	readonly #timeouts = new Map<WorkflowInterface, TimeoutInterface>()
+	readonly #budgets = new Map<WorkflowInterface, BudgetInterface<TokenUsage>>()
+	// Each run key is written once, by its first fault, and never replaced, so it is a memo.
 	readonly #faults = new Map<WorkflowInterface, unknown>()
 	readonly #persistences = new Map<WorkflowInterface, WorkflowPersistenceInterface>()
 	readonly #queues = new Map<
 		PhaseInterface,
 		QueueInterface<TaskInterface, LifecycleEvent | undefined>
 	>()
-	readonly #phases = new Map<PhaseInterface, AbortInterface>()
-	readonly #tasks = new Map<TaskInterface, AbortInterface>()
+	readonly #aborts = new Map<WorkflowInterface | PhaseInterface | TaskInterface, AbortInterface>()
 	readonly #launches = new Map<TaskInterface, Promise<unknown>>()
-	readonly #silences = new Map<TaskInterface, TimeoutInterface>()
 	readonly #detaches = new Map<WorkflowInterface | PhaseInterface | TaskInterface, () => void>()
 	#destroying: Promise<void> | undefined
+	readonly #emitter: Emitter<WorkflowRunnerEventMap>
+	readonly #pool: PoolInterface<TResource>
+	readonly #queue: QueueInterface<string, void>
 
-	constructor(options: PooledWorkflowRunnerOptions<TResource>) {
+	constructor(options: WorkflowRunnerMountOptions<TResource>) {
 		const resolved = resolveOptionFields(
 			options,
 			{
-				// A callback carries no checkable signature beyond callability; the substrates check the numbers.
-				on: optionalOption((value): value is EmitterHooks<WorkflowRunnerEventMap> =>
-					isObject(value),
-				),
-				error: optionalOption((value): value is EmitterErrorHandler => isFunction(value)),
+				on: optionalOption(isEmitterHooks<WorkflowRunnerEventMap>),
+				error: optionalOption(isEmitterErrorHandler),
 				pacer: requiredOption(isFlowPacer),
+				// A registry guard checks callability only, so the guard names the resource its handlers read.
 				functions: requiredOption((value): value is WorkflowRegistry<TResource> =>
 					isWorkflowRegistry(value),
 				),
@@ -160,6 +167,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 				concurrency: optionalOption(isNumber),
 				owner: optionalOption(isNonEmptyString),
 				now: requiredOption(isClock),
+				// The pool checks its own option bag, so this guard checks the outer shape only.
 				pool: requiredOption((value): value is PoolOptions<TResource> => isObject(value)),
 			},
 			{
@@ -168,10 +176,10 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 			},
 		)
 		if (resolved.storage !== undefined) {
-			throw new WorkflowError('Durable runs are not wired; omit the storage option', {
-				code: 'SCHEDULE',
-				context: { door: 'new WorkflowRunner' },
-			})
+			throw new WorkflowError(
+				'new WorkflowRunner refused the options.storage field: durable runs are not wired in this version; omit options.storage',
+				{ code: 'SCHEDULE', context: { door: 'new WorkflowRunner', option: 'storage' } },
+			)
 		}
 		this.#pacer = resolved.pacer
 		this.#functions = resolved.functions
@@ -189,17 +197,26 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 			void queue.value.destroy()
 			throw isPoolError(pool.error) ? wrapPoolError(pool.error) : pool.error
 		}
-		this.#queue = queue.value
-		this.#pool = pool.value
 		this.#emitter = new Emitter<WorkflowRunnerEventMap>(
 			pickDefined({ on: resolved.on, error: resolved.error }),
 		)
+		this.#queue = queue.value
+		this.#pool = pool.value
 	}
 
 	get emitter(): EmitterInterface<WorkflowRunnerEventMap> {
 		return this.#emitter
 	}
 
+	/**
+	 * Runs a workflow to its terminal {@link WorkflowResult}, as
+	 * {@link WorkflowRunnerInterface.execute} states.
+	 *
+	 * @remarks
+	 * An aborted attempt settles at the abort, but its lease returns only when its handler settles,
+	 * so a handler that ignores its signal keeps its lease, and runs outside the phase
+	 * `concurrency` count, until it settles.
+	 */
 	execute(definition: WorkflowDefinition, options?: WorkflowRunOptions): Promise<WorkflowResult>
 	execute(
 		workflow: WorkflowInterface,
@@ -209,8 +226,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		subject: WorkflowDefinition | WorkflowInterface,
 		options?: WorkflowRunOptions,
 	): Promise<WorkflowResult> {
-		const admitted = attempt(() => this.#admit(subject, options))
-		return admitted.success ? admitted.value : Promise.reject(admitted.error)
+		return rejectFailure(attempt(() => this.#admit(subject, options)))
 	}
 
 	restore(): Promise<readonly WorkflowResult[]> {
@@ -219,27 +235,34 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 
 	destroy(): Promise<void> {
 		if (this.#destroying !== undefined) return this.#destroying
-		this.#destroying = this.#teardown()
-		return this.#destroying
+		// Publishing first lets a listener the teardown abort triggers read the same barrier.
+		const barrier = Promise.withResolvers<void>()
+		this.#destroying = barrier.promise
+		void this.#teardown().then(barrier.resolve, barrier.reject)
+		return barrier.promise
 	}
 
 	// Aborts runs before the run queue's cleanup, so each in-flight run drains and settles `stopped`.
 	async #teardown(): Promise<void> {
 		for (const abort of this.#aborts.values()) abort.abort()
-		const queued = await this.#queue.destroy().then(
-			() => undefined,
-			(error: unknown) => failure(error),
-		)
+		const queued = await this.#queue.destroy().then(success, (error: unknown) => failure(error))
 		await Promise.allSettled(Array.from(this.#deferreds.values(), (deferred) => deferred.promise))
-		const pooled = await this.#pool.destroy().then(
-			() => undefined,
-			(error: unknown) => failure(error),
-		)
+		const pooled = await this.#pool.destroy().then(success, (error: unknown) => failure(error))
 		this.#emitter.destroy()
-		if (queued !== undefined) {
+		if (!queued.success && !pooled.success) {
+			throw new WorkflowError('WorkflowRunner.destroy failed in the run queue and in the pool', {
+				code: 'SCHEDULE',
+				cause: new AggregateError([queued.error, pooled.error], 'Run queue and pool teardown'),
+				context: pickDefined({
+					queue: isQueueError(queued.error) ? queued.error.code : undefined,
+					pool: isPoolError(pooled.error) ? pooled.error.code : undefined,
+				}),
+			})
+		}
+		if (!queued.success) {
 			throw isQueueError(queued.error) ? wrapQueueError(queued.error) : queued.error
 		}
-		if (pooled !== undefined) {
+		if (!pooled.success) {
 			throw isPoolError(pooled.error) ? wrapPoolError(pooled.error) : pooled.error
 		}
 	}
@@ -251,14 +274,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		const resolved = resolveOptions(
 			options,
 			{
-				// A callback carries no checkable signature beyond callability; the tree admits each nested bag.
-				on: optionalOption((value): value is EmitterHooks<WorkflowEventMap> => isObject(value)),
-				bail: optionalOption(isBoolean),
-				error: optionalOption((value): value is EmitterErrorHandler => isFunction(value)),
-				phases: optionalOption((value): value is Readonly<Record<string, PhaseOptions>> =>
-					isRecord(value),
-				),
-				silence: optionalOption(silenceContract.is),
+				...buildWorkflowOptionFields(silenceContract.is),
 				signal: optionalOption(isAbortSignal),
 				timeout: optionalOption(isNumber),
 				budget: optionalOption((value): value is BudgetInterface<TokenUsage> => isBudget(value)),
@@ -271,58 +287,95 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		const workflow = isWorkflow(subject) ? subject : this.#build(subject, resolved)
 		const snapshot = workflow.snapshot()
 		const { signal, timeout, budget } = resolved
+		const holder = Array.from(this.#budgets).find(([, held]) => held === budget)?.[0]
+		const tree = computeRunReadiness(
+			snapshot,
+			workflow.destroyed || this.#destroying !== undefined,
+			Object.keys(this.#functions),
+		)
+		const valid = matchesRunBounds(snapshot, timeout, MAX_TIMEOUT_MS) && holder === undefined
 		const admission = this.#lifecycle.admit({
-			tree: computeRunReadiness(
-				snapshot,
-				workflow.destroyed || this.#destroying !== undefined,
-				Object.keys(this.#functions),
-			),
-			valid: matchesRunBounds(snapshot, timeout, MAX_TIMEOUT_MS),
+			tree,
+			valid,
 			claim: this.#runs.has(workflow.id) ? 'lost' : 'claimed',
-			// A budget at its ceiling aborts on `start`, so it reads as a bound that already fired.
+			// A budget at its ceiling aborts on its `start` call, so it reads as a bound that already fired.
 			aborted:
 				signal?.aborted === true || budget?.signal.aborted === true || budget?.exhausted === true,
 		})
 		if (!admission.admitted) {
-			throw new WorkflowError(`Run of workflow ${preview(workflow.id)} is refused`, {
+			throw new WorkflowError(this.#describe(workflow, admission.rule, tree, valid, holder), {
 				code: admission.code ?? 'INVARIANT',
-				context: { workflow: workflow.id, rule: admission.rule },
+				context: pickDefined({
+					workflow: workflow.id,
+					rule: admission.rule,
+					tree,
+					holder: holder?.id,
+				}),
 			})
 		}
 		const run = createAbort({ id: workflow.id })
 		const deadline =
 			timeout === undefined ? undefined : createTimeout({ id: workflow.id, ms: timeout })
-		// Starting first folds the signal each bound arms on `start`, which can replace the one read earlier.
+		// Each bound arms a fresh signal on its `start` call, so the fold reads the signals after it.
 		deadline?.start()
 		budget?.start()
-		const folded = AbortSignal.any([
-			run.signal,
-			...(signal === undefined ? [] : [signal]),
-			...(deadline === undefined ? [] : [deadline.signal]),
-			...(budget === undefined ? [] : [budget.signal]),
-		])
+		const folded = linkSignal(
+			linkSignal(linkSignal(run.signal, signal), deadline?.signal),
+			budget?.signal,
+		)
 		const deferred = Promise.withResolvers<WorkflowResult>()
 		this.#runs.set(workflow.id, workflow)
 		this.#deferreds.set(workflow, deferred)
 		this.#aborts.set(workflow, run)
 		this.#signals.set(workflow, folded)
 		if (deadline !== undefined) this.#timeouts.set(workflow, deadline)
-		this.#watch(workflow)
-		folded.addEventListener('abort', this.#halt.bind(this, workflow), { once: true })
-		this.#persist(workflow, { event: 'execute', path: [], snapshot })
+		if (budget !== undefined) this.#budgets.set(workflow, budget)
+		this.#watch(workflow, folded)
+		this.#record(workflow, { event: 'execute', path: [], snapshot })
 		this.#emitter.emit('start', workflow)
 		if (admission.stopped) {
-			this.#halt(workflow)
-			this.#finish(workflow)
+			this.#stop(workflow)
+			this.#runs.delete(workflow.id)
 			return deferred.promise
 		}
-		const queued = attempt(() => this.#queue.enqueue(workflow.id, { id: workflow.id }))
-		const entry = queued.success ? queued.value : Promise.reject(queued.error)
-		void entry.catch(this.#unqueued.bind(this, workflow))
+		const entry = rejectFailure(
+			attempt(() => this.#queue.enqueue(workflow.id, { id: workflow.id })),
+		)
+		void entry.then(this.#leave.bind(this, workflow), this.#evict.bind(this, workflow))
 		return deferred.promise
 	}
 
-	// Mirrors `createWorkflow`, so a definition run builds its tree over the runner's evaluator and clock.
+	// Names the refused field, the rule, and what a run admits, so one message carries the remedy.
+	#describe(
+		workflow: WorkflowInterface,
+		rule: string,
+		tree: RunReadiness,
+		valid: boolean,
+		holder: WorkflowInterface | undefined,
+	): string {
+		const subject = `Run of workflow ${preview(workflow.id)} is refused by rule ${rule}`
+		if (tree === 'destroyed') {
+			return `${subject}: the workflow or this runner is destroyed; run an undestroyed tree on a runner whose destroy method was not called`
+		}
+		if (tree === 'running' || tree === 'terminal') {
+			return `${subject}: the tree status is ${preview(workflow.status)}; run a tree whose status is 'pending'`
+		}
+		if (tree === 'empty') {
+			return `${subject}: no phases[].tasks list holds a task; add a task to a phase`
+		}
+		if (tree === 'unresolved') {
+			return `${subject}: a phases[].tasks[].behavior field names no registered behavior; name one of ${preview(Object.keys(this.#functions))} or omit the field`
+		}
+		if (holder !== undefined) {
+			return `${subject}: the options.budget handle ${preview(this.#budgets.get(holder)?.id)} is held by in-flight run ${preview(holder.id)}; pass a budget no in-flight run holds`
+		}
+		if (!valid) {
+			return `${subject}: options.timeout or a phases[].concurrency, phases[].tasks[].timeout, or phases[].tasks[].retries field is out of range; pass a timeout integer from 1 through ${MAX_TIMEOUT_MS}, a positive safe integer concurrency, and a non-negative safe integer retries`
+		}
+		return `${subject}: an in-flight run of this runner holds workflow id ${preview(workflow.id)}; run another workflow id or execute again after that run settles`
+	}
+
+	// Builds the tree as `createWorkflow` does, over the runner's evaluator and clock.
 	#build(
 		definition: WorkflowDefinition,
 		options: Omit<WorkflowRunOptions, 'signal' | 'timeout' | 'budget'>,
@@ -342,37 +395,44 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		})
 	}
 
-	#watch(workflow: WorkflowInterface): void {
-		const interrupt = this.#interrupt.bind(this, workflow)
+	#watch(workflow: WorkflowInterface, folded: AbortSignal): void {
+		const abort = this.#abort.bind(this, workflow)
 		const pause = this.#pace.bind(this, workflow, 'pause')
 		const resume = this.#pace.bind(this, workflow, 'resume')
-		workflow.emitter.on('stop', interrupt)
-		workflow.emitter.on('skip', interrupt)
-		workflow.emitter.on('destroy', interrupt)
+		const stop = this.#stop.bind(this, workflow)
+		workflow.emitter.on('stop', abort)
+		workflow.emitter.on('skip', abort)
+		workflow.emitter.on('destroy', abort)
 		workflow.emitter.on('pause', pause)
 		workflow.emitter.on('resume', resume)
-		this.#detaches.set(workflow, this.#unwatch.bind(this, workflow, interrupt, pause, resume))
+		folded.addEventListener('abort', stop, { once: true })
+		this.#detaches.set(workflow, () => {
+			workflow.emitter.off('stop', abort)
+			workflow.emitter.off('skip', abort)
+			workflow.emitter.off('destroy', abort)
+			workflow.emitter.off('pause', pause)
+			workflow.emitter.off('resume', resume)
+			folded.removeEventListener('abort', stop)
+		})
 	}
 
-	#unwatch(
-		workflow: WorkflowInterface,
-		interrupt: () => void,
-		pause: () => void,
-		resume: () => void,
-	): void {
-		workflow.emitter.off('stop', interrupt)
-		workflow.emitter.off('skip', interrupt)
-		workflow.emitter.off('destroy', interrupt)
-		workflow.emitter.off('pause', pause)
-		workflow.emitter.off('resume', resume)
+	#detach(entity: WorkflowInterface | PhaseInterface | TaskInterface): void {
+		this.#detaches.get(entity)?.()
+		this.#detaches.delete(entity)
 	}
 
-	#interrupt(workflow: WorkflowInterface): void {
-		this.#aborts.get(workflow)?.abort()
+	// Aborts the entity's handle, which every handle under it descends from, and each phase queue it covers.
+	#abort(entity: WorkflowInterface | PhaseInterface | TaskInterface): void {
+		this.#aborts.get(entity)?.abort()
+		for (const [phase, queue] of this.#queues) {
+			if (phase === entity || phase.workflow === entity) {
+				void queue.abort().then(undefined, this.#fault.bind(this, phase.workflow))
+			}
+		}
 	}
 
 	#pace(workflow: WorkflowInterface, event: 'pause' | 'resume'): void {
-		this.#persist(workflow, { event, path: [] })
+		this.#record(workflow, { event, path: [] })
 		for (const phase of this.#queues.keys()) {
 			if (phase.workflow === workflow) this.#gate(phase)
 		}
@@ -385,44 +445,58 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		else queue.resume()
 	}
 
-	// Forces the workflow `stopped` and unparks each phase queue, so pending entries reject and drain.
-	#halt(workflow: WorkflowInterface): void {
+	// Forces the workflow `stopped` and aborts its phase queues; a run the run queue still holds settles here.
+	#stop(workflow: WorkflowInterface): void {
 		if (!this.#signals.has(workflow)) return
 		if (!matchesTerminal(workflow.status)) {
 			workflow.stop()
-			this.#persist(workflow, { event: 'stop', path: [] })
+			this.#record(workflow, { event: 'stop', path: [] })
 		}
-		for (const [phase, queue] of this.#queues) {
-			if (phase.workflow === workflow) {
-				void queue.abort().then(undefined, this.#fault.bind(this, workflow))
-			}
+		this.#abort(workflow)
+		if (!this.#dispatched.has(workflow)) {
+			this.#finish(workflow)
+			this.#settle(workflow)
 		}
 	}
 
+	// Records the first fault of a live run, wrapped when a queue or a pool raised it, and aborts the run.
 	#fault(workflow: WorkflowInterface, error: unknown): void {
-		if (!this.#deferreds.has(workflow)) return
-		if (!this.#faults.has(workflow)) this.#faults.set(workflow, error)
+		if (!this.#deferreds.has(workflow) || this.#faults.has(workflow)) return
+		const wrapped = isQueueError(error) ? wrapQueueError(error) : error
+		this.#faults.set(workflow, isPoolError(wrapped) ? wrapPoolError(wrapped) : wrapped)
 		this.#aborts.get(workflow)?.abort(error)
 	}
 
 	#dispatch(id: string): Promise<void> {
 		const workflow = this.#runs.get(id)
+		// A run a bound settled while it waited holds no deferred, so its entry does nothing.
 		if (workflow === undefined || !this.#deferreds.has(workflow)) return Promise.resolve()
-		this.#dispatched.add(workflow)
-		return this.#phase(workflow, 0).then(
+		const dispatch = this.#phase(workflow, 0).then(
 			this.#finish.bind(this, workflow),
 			this.#crash.bind(this, workflow),
 		)
+		this.#dispatched.set(workflow, dispatch)
+		return dispatch
 	}
 
-	// Settles a run the run queue refused before dispatch: `stopped` under destroy, else a fault.
-	#unqueued(workflow: WorkflowInterface, error: unknown): void {
-		if (this.#dispatched.has(workflow)) return
-		if (this.#destroying === undefined) {
-			this.#fault(workflow, isQueueError(error) ? wrapQueueError(error) : error)
+	// Settles a run after the run queue releases its id, so the caller can run that id again.
+	#leave(workflow: WorkflowInterface): void {
+		this.#runs.delete(workflow.id)
+		this.#settle(workflow)
+	}
+
+	// Settles a run whose run-queue entry rejected: after its phase loop when dispatched, else at once.
+	#evict(workflow: WorkflowInterface, error: unknown): void {
+		this.#runs.delete(workflow.id)
+		const dispatch = this.#dispatched.get(workflow)
+		if (dispatch !== undefined) {
+			void dispatch.then(this.#settle.bind(this, workflow))
+			return
 		}
-		this.#aborts.get(workflow)?.abort()
+		if (this.#destroying === undefined) this.#fault(workflow, error)
+		this.#abort(workflow)
 		this.#finish(workflow)
+		this.#settle(workflow)
 	}
 
 	#crash(workflow: WorkflowInterface, error: unknown): void {
@@ -431,19 +505,22 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 	}
 
 	#finish(workflow: WorkflowInterface): void {
-		const deferred = this.#deferreds.get(workflow)
-		if (deferred === undefined) return
+		if (!this.#signals.has(workflow)) return
 		this.#sweep(workflow, workflow.phases.phases())
-		this.#detaches.get(workflow)?.()
-		this.#detaches.delete(workflow)
+		this.#detach(workflow)
 		this.#timeouts.get(workflow)?.clear()
 		this.#timeouts.delete(workflow)
 		this.#signals.delete(workflow)
 		this.#aborts.delete(workflow)
-		this.#dispatched.delete(workflow)
+		this.#budgets.delete(workflow)
+		this.#finalize(workflow)
+	}
+
+	#settle(workflow: WorkflowInterface): void {
+		const deferred = this.#deferreds.get(workflow)
+		if (deferred === undefined) return
 		this.#deferreds.delete(workflow)
-		this.#runs.delete(workflow.id)
-		this.#persist(workflow)
+		this.#dispatched.delete(workflow)
 		if (this.#faults.has(workflow)) {
 			const fault = this.#faults.get(workflow)
 			this.#faults.delete(workflow)
@@ -471,29 +548,37 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		) {
 			return Promise.resolve()
 		}
-		const paced =
+		const boundary =
 			index === 0
 				? Promise.resolve()
-				: this.#pacer.yield({ signal }).catch(this.#paced.bind(this, signal))
-		return paced
+				: this.#pacer.yield({ signal }).catch(this.#absorb.bind(this, signal))
+		return boundary
 			.then(this.#open.bind(this, workflow, phase, signal))
 			.then(this.#phase.bind(this, workflow, index + 1))
 	}
 
-	#paced(signal: AbortSignal, error: unknown): void {
+	// Drops a pacer rejection the run abort caused; any other rejection faults the run.
+	#absorb(signal: AbortSignal, error: unknown): void {
 		if (!signal.aborted) throw error
 	}
 
 	#open(workflow: WorkflowInterface, phase: PhaseInterface, signal: AbortSignal): Promise<void> {
 		if (signal.aborted || matchesTerminal(phase.status)) return Promise.resolve()
 		const tasks = phase.tasks.tasks()
-		// A phase with no task derives `pending` forever, so the runner closes it by force.
+		// A phase with no task derives `pending` forever, so the runner moves it through the `skip` row.
 		if (tasks.length === 0) {
-			phase.skip()
-			this.#persist(workflow, { event: 'skip', path: [phase.id] })
+			const transition = this.#lifecycle.transition({
+				from: phase.status,
+				event: 'skip',
+				retryable: false,
+			})
+			if (transition.accepted) {
+				phase.skip()
+				this.#record(workflow, { event: 'skip', path: [phase.id], rule: transition.rule })
+			}
 			return Promise.resolve()
 		}
-		const created = attempt(() =>
+		const construction = attempt(() =>
 			createQueue<TaskInterface, LifecycleEvent | undefined>({
 				handler: this.#attempt.bind(this),
 				concurrency: phase.concurrency ?? UNBOUNDED_CONCURRENCY,
@@ -501,109 +586,79 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 				timeout: 0,
 			}),
 		)
-		if (!created.success) {
-			return Promise.reject(
-				isQueueError(created.error) ? wrapQueueError(created.error) : created.error,
-			)
-		}
-		const queue = created.value
+		if (!construction.success) return Promise.reject(construction.error)
+		const queue = construction.value
 		if (workflow.paused || phase.paused) queue.pause()
 		this.#queues.set(phase, queue)
-		this.#phases.set(phase, createAbort({ id: `${workflow.id}/${phase.id}`, signal }))
+		this.#aborts.set(phase, createAbort({ id: `${workflow.id}/${phase.id}`, signal }))
 		const gate = this.#gate.bind(this, phase)
-		const cut = this.#cut.bind(this, phase)
+		const abort = this.#abort.bind(this, phase)
 		const append = this.#append.bind(this, phase)
 		phase.emitter.on('pause', gate)
 		phase.emitter.on('resume', gate)
-		phase.emitter.on('stop', cut)
-		phase.emitter.on('skip', cut)
+		phase.emitter.on('stop', abort)
+		phase.emitter.on('skip', abort)
 		phase.emitter.on('add', append)
-		this.#detaches.set(phase, this.#unopen.bind(this, phase, gate, cut, append))
+		this.#detaches.set(phase, () => {
+			phase.emitter.off('pause', gate)
+			phase.emitter.off('resume', gate)
+			phase.emitter.off('stop', abort)
+			phase.emitter.off('skip', abort)
+			phase.emitter.off('add', append)
+		})
 		for (const task of tasks) {
 			if (task.status === 'pending') void this.#launch(phase, task)
 		}
-		return this.#drained(phase).then(this.#close.bind(this, phase))
-	}
-
-	#unopen(
-		phase: PhaseInterface,
-		gate: () => void,
-		cut: () => void,
-		append: (task: TaskInterface) => void,
-	): void {
-		phase.emitter.off('pause', gate)
-		phase.emitter.off('resume', gate)
-		phase.emitter.off('stop', cut)
-		phase.emitter.off('skip', cut)
-		phase.emitter.off('add', append)
-	}
-
-	// Aborts the phase handle, which every task handle of the phase descends from.
-	#cut(phase: PhaseInterface): void {
-		this.#phases.get(phase)?.abort()
-		void this.#queues.get(phase)?.abort().then(undefined, this.#fault.bind(this, phase.workflow))
+		return this.#drain(phase).then(this.#conclude.bind(this, phase))
 	}
 
 	#append(phase: PhaseInterface, task: TaskInterface): void {
 		if (task.status === 'pending' && this.#queues.has(phase)) void this.#launch(phase, task)
 	}
 
-	#drained(phase: PhaseInterface): Promise<void> {
-		const launches = phase.tasks.tasks().flatMap((task) => {
-			const launch = this.#launches.get(task)
-			return launch === undefined ? [] : [launch]
+	#drain(phase: PhaseInterface): Promise<void> {
+		const chains = phase.tasks.tasks().flatMap((task) => {
+			const chain = this.#launches.get(task)
+			return chain === undefined ? [] : [chain]
 		})
-		if (launches.length === 0) return Promise.resolve()
-		return Promise.allSettled(launches).then(this.#drained.bind(this, phase))
+		if (chains.length === 0) return Promise.resolve()
+		return Promise.allSettled(chains).then(this.#drain.bind(this, phase))
 	}
 
-	#close(phase: PhaseInterface): Promise<void> {
+	#conclude(phase: PhaseInterface): Promise<void> {
 		const queue = this.#queues.get(phase)
-		this.#detaches.get(phase)?.()
-		this.#detaches.delete(phase)
+		this.#detach(phase)
 		this.#queues.delete(phase)
-		this.#phases.get(phase)?.abort()
-		this.#phases.delete(phase)
+		this.#aborts.get(phase)?.abort()
+		this.#aborts.delete(phase)
 		this.#sweep(phase.workflow, [phase])
-		if (queue === undefined) return Promise.resolve()
-		return queue.destroy().catch(this.#wrap.bind(this))
+		return queue === undefined ? Promise.resolve() : queue.destroy()
 	}
 
-	#wrap(error: unknown): never {
-		throw isQueueError(error) ? wrapQueueError(error) : error
-	}
-
-	// Registers the task handle once per task, so every retry of the task shares it.
+	// Registers the task handle at the first launch, so every retry of the task shares it.
 	#launch(phase: PhaseInterface, task: TaskInterface): Promise<unknown> {
 		const queue = this.#queues.get(phase)
-		const parent = this.#phases.get(phase)
+		const parent = this.#aborts.get(phase)
 		if (queue === undefined || parent === undefined) return Promise.resolve()
-		if (!this.#tasks.has(task)) {
-			this.#tasks.set(
+		const first = !this.#launches.has(task)
+		if (first) {
+			this.#aborts.set(
 				task,
 				createAbort({ id: `${phase.workflow.id}/${phase.id}/${task.id}`, signal: parent.signal }),
 			)
-			const cancel = this.#cancel.bind(this, task)
-			task.emitter.on('stop', cancel)
-			task.emitter.on('skip', cancel)
-			this.#detaches.set(task, this.#uncancel.bind(this, task, cancel))
+			const abort = this.#abort.bind(this, task)
+			task.emitter.on('stop', abort)
+			task.emitter.on('skip', abort)
+			this.#detaches.set(task, () => {
+				task.emitter.off('stop', abort)
+				task.emitter.off('skip', abort)
+			})
 		}
-		const entered = attempt(() => queue.enqueue(task, { id: `${task.id}:${task.attempts + 1}` }))
-		const launch = (entered.success ? entered.value : Promise.reject(entered.error)).then(
-			this.#relaunch.bind(this, phase, task),
-			this.#unlaunched.bind(this, task),
-		)
-		this.#launches.set(task, launch)
-		return launch
-	}
-
-	#cancel(task: TaskInterface): void {
-		this.#tasks.get(task)?.abort()
-	}
-
-	#uncancel(task: TaskInterface, cancel: () => void): void {
-		task.emitter.off('stop', cancel)
-		task.emitter.off('skip', cancel)
+		const chain = rejectFailure(
+			attempt(() => queue.enqueue(task, { id: `${task.id}:${task.attempts + 1}` })),
+		).then(this.#relaunch.bind(this, phase, task), this.#forfeit.bind(this, task))
+		if (first) this.#launches.set(task, chain)
+		return chain
 	}
 
 	#relaunch(
@@ -612,185 +667,182 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		event: LifecycleEvent | undefined,
 	): Promise<unknown> | undefined {
 		if (event === 'start') return this.#launch(phase, task)
-		this.#release(task)
+		this.#drop(task)
 		return undefined
 	}
 
 	// A queue refusal under an aborted task handle is an unparked entry; anything else is a fault.
-	#unlaunched(task: TaskInterface, error: unknown): void {
-		const aborted = this.#tasks.get(task)?.aborted === true
-		if (!isQueueError(error)) this.#fault(task.workflow, error)
-		else if (!aborted) this.#fault(task.workflow, wrapQueueError(error))
-		this.#release(task)
+	#forfeit(task: TaskInterface, error: unknown): void {
+		if (!isQueueError(error) || this.#aborts.get(task)?.aborted !== true) {
+			this.#fault(task.workflow, error)
+		}
+		this.#drop(task)
 	}
 
-	#release(task: TaskInterface): void {
-		this.#detaches.get(task)?.()
-		this.#detaches.delete(task)
-		this.#tasks.delete(task)
+	#drop(task: TaskInterface): void {
+		this.#detach(task)
+		this.#aborts.delete(task)
 		this.#launches.delete(task)
 	}
 
 	async #attempt(task: TaskInterface, context: QueueContext): Promise<LifecycleEvent | undefined> {
-		const abort = this.#tasks.get(task)
+		const abort = this.#aborts.get(task)
 		if (abort === undefined || abort.aborted || matchesTerminal(task.status)) return undefined
-		const launch = this.#lifecycle.transition({
+		const transition = this.#lifecycle.transition({
 			from: task.status,
 			event: 'start',
 			retryable: matchesRetryable(task.attempts, task.retries),
 		})
-		if (!launch.accepted) {
-			throw new WorkflowError(`Task ${preview(task.id)} refuses another attempt`, {
-				code: 'INVARIANT',
-				context: { task: task.id, rule: launch.rule },
-			})
+		if (!transition.accepted) {
+			throw new WorkflowError(
+				`Task ${preview(task.id)} refuses attempt ${task.attempts + 1} by rule ${transition.rule} while ${preview(task.status)}; a task launches only from a status the TASK_TRANSITIONS table admits`,
+				{ code: 'INVARIANT', context: { task: task.id, rule: transition.rule } },
+			)
 		}
 		task.start()
-		const count = task.attempts
-		const path = [task.phase.id, task.id]
-		this.#persist(task.workflow, { event: 'start', path, attempt: count, rule: launch.rule })
-		const own = createAbort({
-			id: `${abort.id}:${count}`,
-			signal: AbortSignal.any([abort.signal, context.signal]),
+		const ordinal = task.attempts
+		this.#record(task.workflow, {
+			event: 'start',
+			path: computeTaskPath(task),
+			attempt: ordinal,
+			rule: transition.rule,
+		})
+		const handle = createAbort({
+			id: `${abort.id}:${ordinal}`,
+			signal: linkSignal(abort.signal, context.signal),
 		})
 		const deadline =
 			task.timeout === undefined
 				? undefined
-				: createTimeout({ id: `${abort.id}:${count}`, ms: task.timeout, signal: own.signal })
-		const signal =
-			deadline === undefined ? own.signal : AbortSignal.any([own.signal, deadline.signal])
-		const rearm = this.#arm.bind(this, task, signal)
-		task.emitter.on('report', rearm)
-		task.emitter.on('pulse', rearm)
+				: createTimeout({ id: `${abort.id}:${ordinal}`, ms: task.timeout, signal: handle.signal })
+		const signal = linkSignal(handle.signal, deadline?.signal)
+		const silence =
+			task.silence === undefined
+				? undefined
+				: createTimeout({ id: `${abort.id}:${ordinal}:silence`, ms: task.silence, signal })
+		const lapse = this.#lapse.bind(this, task, ordinal, silence)
+		const arm = this.#arm.bind(this, silence, lapse)
+		task.emitter.on('report', arm)
+		task.emitter.on('pulse', arm)
 		deadline?.start()
-		this.#arm(task, signal)
+		arm()
 		try {
-			const outcome = await this.#lease(task, count, signal)
-			if (task.attempts !== count) return undefined
+			const handled = await this.#lease(task, ordinal, signal)
+			if (task.attempts !== ordinal) return undefined
+			// A handler that settled first keeps its outcome, so a later sibling bail cannot change it.
 			const settlement = this.#lifecycle.settle({
-				aborted: abort.aborted,
-				expired: deadline?.expired === true,
-				rejected: !outcome.success,
+				aborted: handled === undefined && abort.aborted,
+				expired: handled === undefined && deadline?.expired === true,
+				rejected: handled === undefined || !handled.success,
 				retryable: matchesRetryable(task.attempts, task.retries),
 			})
-			return this.#apply(task, settlement, outcome)
+			return this.#apply(task, settlement, handled ?? failure(signal.reason))
 		} finally {
-			task.emitter.off('report', rearm)
-			task.emitter.off('pulse', rearm)
-			this.#silences.get(task)?.clear()
-			this.#silences.delete(task)
-			own.abort()
+			task.emitter.off('report', arm)
+			task.emitter.off('pulse', arm)
+			silence?.clear()
+			handle.abort()
 			deadline?.clear()
 		}
 	}
 
-	// Releases the lease on every settle path, so an aborted or rejected attempt holds no resource.
+	// Parks on the gates before leasing, so a paused task holds no resource, and returns the lease
+	// when the handler's own promise settles, so the `pool.max` bound counts every live handler.
 	async #lease(
 		task: TaskInterface,
-		count: number,
+		ordinal: number,
 		signal: AbortSignal,
-	): Promise<Result<JSONValue, unknown>> {
-		const leased = await this.#pool.acquire(signal).then(success, failure)
-		if (!leased.success) {
-			if (signal.aborted) return failure(signal.reason)
-			throw isPoolError(leased.error) ? wrapPoolError(leased.error) : leased.error
+	): Promise<Result<JSONValue, unknown> | undefined> {
+		const options = {
+			signal,
+			task,
+			attempt: ordinal,
+			results: task.workflow.results.bind(task.workflow),
+			report: this.#report.bind(this, task, ordinal, signal),
+			pulse: this.#pulse.bind(this, task, ordinal, signal),
 		}
-		try {
-			const controller = new TaskController<TResource>({
-				signal,
-				task,
-				attempt: count,
-				resource: leased.value.value,
-				results: () => task.workflow.results(),
-				report: this.#report.bind(this, task, count, signal),
-				pulse: this.#pulse.bind(this, task, count, signal),
-			})
-			await controller.wait()
-			if (signal.aborted) return failure(signal.reason)
-			return await this.#call(task, controller, signal)
-		} finally {
-			leased.value.release()
+		await new TaskController({ ...options, resource: undefined }).wait()
+		if (signal.aborted) return undefined
+		const lease = await this.#pool.acquire(signal).then(success, (error: unknown) => failure(error))
+		if (!lease.success) {
+			if (signal.aborted) return undefined
+			throw lease.error
 		}
+		const release = lease.value.release.bind(lease.value)
+		const controller = new TaskController<TResource>({ ...options, resource: lease.value.value })
+		const invoked = this.#invoke(task.behavior, controller)
+		void invoked.then(release, release)
+		return this.#race(invoked, signal)
 	}
 
-	#call(
-		task: TaskInterface,
-		controller: TaskController<TResource>,
+	// Resolves `undefined` when the signal aborts before the handler settles.
+	#race(
+		invoked: Promise<Result<JSONValue, unknown>>,
 		signal: AbortSignal,
-	): Promise<Result<JSONValue, unknown>> {
-		const called = attempt(() => this.#invoke(task.behavior, controller))
-		const outcome = called.success
-			? Promise.resolve(called.value).then(this.#admitValue.bind(this), failure)
-			: Promise.resolve(failure(called.error))
-		const aborted = Promise.withResolvers<Result<JSONValue, unknown>>()
-		if (signal.aborted) aborted.resolve(failure(signal.reason))
-		else signal.addEventListener('abort', this.#abandon.bind(this, aborted, signal), { once: true })
-		return Promise.race([outcome, aborted.promise])
+	): Promise<Result<JSONValue, unknown> | undefined> {
+		const abandoned = Promise.withResolvers<undefined>()
+		if (signal.aborted) abandoned.resolve(undefined)
+		else signal.addEventListener('abort', this.#abandon.bind(this, abandoned), { once: true })
+		return Promise.race([invoked, abandoned.promise])
+	}
+
+	#abandon(abandoned: PromiseWithResolvers<undefined>): void {
+		abandoned.resolve(undefined)
 	}
 
 	#invoke(
 		behavior: string | undefined,
 		controller: TaskController<TResource>,
-	): Promise<JSONValue> | JSONValue {
-		if (behavior === undefined) return null
+	): Promise<Result<JSONValue, unknown>> {
+		if (behavior === undefined) return Promise.resolve(success(null))
 		const handler = Object.hasOwn(this.#functions, behavior) ? this.#functions[behavior] : undefined
 		if (handler === undefined) {
-			throw new WorkflowError(`Behavior ${preview(behavior)} is not registered`, {
-				code: 'TRANSITION',
-				context: { behavior },
-			})
+			return Promise.resolve(
+				failure(
+					new WorkflowError(
+						`Behavior ${preview(behavior)} is not registered in the options.functions registry; register it there or name one of ${preview(Object.keys(this.#functions))}`,
+						{ code: 'TRANSITION', context: { behavior } },
+					),
+				),
+			)
 		}
-		return handler(controller)
-	}
-
-	#admitValue(value: unknown): Result<JSONValue, unknown> {
-		if (isJSONValue(value)) return success(value)
-		return failure(
-			new WorkflowError('Handler returned a value that is not plain JSON data', {
-				code: 'MUTATION',
-			}),
+		return rejectFailure(attempt(() => Promise.resolve(handler(controller)))).then(
+			admitHandlerValue,
+			failure,
 		)
-	}
-
-	#abandon(aborted: PromiseWithResolvers<Result<JSONValue, unknown>>, signal: AbortSignal): void {
-		aborted.resolve(failure(signal.reason))
 	}
 
 	#report(
 		task: TaskInterface,
-		count: number,
+		ordinal: number,
 		signal: AbortSignal,
 		input: TaskActivityInput,
 	): Result<TaskActivity, WorkflowError> {
-		if (signal.aborted || task.attempts !== count) {
+		if (signal.aborted || task.attempts !== ordinal) {
 			return failure(
-				new WorkflowError(`Attempt ${count} of task ${preview(task.id)} no longer owns the task`, {
-					code: 'TRANSITION',
-					context: { task: task.id, attempt: count },
-				}),
+				new WorkflowError(
+					`Attempt ${ordinal} of task ${preview(task.id)} no longer owns the task, because its signal aborted or attempt ${task.attempts} started; report only from the attempt that holds the task`,
+					{ code: 'TRANSITION', context: { task: task.id, attempt: ordinal } },
+				),
 			)
 		}
 		return task.report(input)
 	}
 
-	#pulse(task: TaskInterface, count: number, signal: AbortSignal): boolean {
-		if (signal.aborted || task.attempts !== count) return false
+	#pulse(task: TaskInterface, ordinal: number, signal: AbortSignal): boolean {
+		if (signal.aborted || task.attempts !== ordinal) return false
 		return task.pulse()
 	}
 
-	// Re-arms the silence window on each report or pulse; expiry records the lapse on the task.
-	#arm(task: TaskInterface, signal: AbortSignal): void {
-		this.#silences.get(task)?.clear()
-		this.#silences.delete(task)
-		if (task.silence === undefined || signal.aborted) return
-		const timer = createTimeout({ id: `${task.id}:silence`, ms: task.silence, signal })
-		timer.signal.addEventListener('abort', this.#lapse.bind(this, task, timer), { once: true })
-		this.#silences.set(task, timer)
-		timer.start()
+	// Arms or re-arms the window; an expiry installs a fresh signal, so the lapse registers again.
+	#arm(silence: TimeoutInterface | undefined, lapse: () => void): void {
+		if (silence === undefined) return
+		silence.start()
+		silence.signal.addEventListener('abort', lapse, { once: true })
 	}
 
-	#lapse(task: TaskInterface, timer: TimeoutInterface): void {
-		if (timer.expired && this.#silences.get(task) === timer) task.lapse()
+	#lapse(task: TaskInterface, ordinal: number, silence: TimeoutInterface | undefined): void {
+		if (silence?.expired === true && task.attempts === ordinal) task.lapse()
 	}
 
 	#apply(
@@ -812,43 +864,57 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 			task.fail(
 				normalizeTaskFailure({
 					origin: settlement.origin ?? 'handler',
-					message: outcome.success ? 'Attempt deadline expired' : errorToMessage(outcome.error),
+					message:
+						settlement.origin === 'timeout' || outcome.success
+							? `Attempt ${task.attempts} of task ${preview(task.id)} passed its ${task.timeout ?? 0} ms deadline`
+							: errorToMessage(outcome.error),
 				}),
 			)
-		} else if (event === 'stop') task.stop()
-		else if (event === 'skip') task.skip()
-		this.#persist(task.workflow, {
-			event,
-			path: [task.phase.id, task.id],
-			rule: transition.rule,
-			...pickDefined({ result: task.result }),
-		})
-		if (event === 'fail' && task.phase.bail) this.#cut(task.phase)
+		}
+		this.#enact(task, event, transition.rule)
+		if (event === 'fail' && task.phase.bail) this.#abort(task.phase)
 		return event
 	}
 
-	// Settles each task no attempt holds: `stop` under a stopped workflow or phase, else `skip`.
+	// Settles each task no attempt holds: a running task as an aborted attempt, a pending one by its cause.
 	#sweep(workflow: WorkflowInterface, phases: readonly PhaseInterface[]): void {
 		for (const task of phases.flatMap((phase) => phase.tasks.tasks())) {
 			if (this.#launches.has(task)) continue
 			const event =
-				workflow.status === 'stopped' || task.phase.status === 'stopped' ? 'stop' : 'skip'
+				task.status === 'running'
+					? this.#lifecycle.settle({
+							aborted: true,
+							expired: false,
+							rejected: false,
+							retryable: false,
+						}).event
+					: computeSweepEvent(workflow.status, task.phase.status)
 			const transition = this.#lifecycle.transition({ from: task.status, event, retryable: false })
-			if (!transition.accepted) continue
-			if (event === 'stop') task.stop()
-			else task.skip()
-			this.#persist(workflow, { event, path: [task.phase.id, task.id], rule: transition.rule })
+			if (transition.accepted) this.#enact(task, event, transition.rule)
 		}
 	}
 
-	// The one persistence seam: an entry records a checkpoint; no entry finalizes the run.
-	#persist(workflow: WorkflowInterface, entry?: WorkflowEntryInput): void {
+	// Moves a task by a `stop` or `skip` event and records the accepted move with its result.
+	#enact(task: TaskInterface, event: LifecycleEvent, rule: string): void {
+		if (event === 'stop') task.stop()
+		else if (event === 'skip') task.skip()
+		this.#record(task.workflow, {
+			event,
+			path: computeTaskPath(task),
+			rule,
+			...pickDefined({ result: task.result }),
+		})
+	}
+
+	#record(workflow: WorkflowInterface, entry: WorkflowEntryInput): void {
 		const persistence = this.#persistences.get(workflow)
 		if (persistence === undefined) return
-		if (entry !== undefined) {
-			void persistence.record(entry).then(undefined, this.#fault.bind(this, workflow))
-			return
-		}
+		void persistence.record(entry).then(undefined, this.#fault.bind(this, workflow))
+	}
+
+	#finalize(workflow: WorkflowInterface): void {
+		const persistence = this.#persistences.get(workflow)
+		if (persistence === undefined) return
 		this.#persistences.delete(workflow)
 		const detach = persistence.detach.bind(persistence)
 		void persistence.finalize().then(detach, detach)

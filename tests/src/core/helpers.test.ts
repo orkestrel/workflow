@@ -1,5 +1,11 @@
 import type { Expression } from '@orkestrel/reason'
-import type { PhaseSnapshot, TaskFailure, TaskResult } from '@src/core'
+import type {
+	LifecycleEvent,
+	LifecycleStatus,
+	PhaseSnapshot,
+	TaskFailure,
+	TaskResult,
+} from '@src/core'
 import {
 	admitDefinition,
 	admitPatch,
@@ -61,21 +67,33 @@ import {
 	wrapJournalError,
 } from '@src/core'
 import {
+	admitHandlerValue,
+	buildWorkflowOptionFields,
 	computeRunReadiness,
+	computeSweepEvent,
+	computeTaskPath,
 	createWorkflow,
 	matchesRetryable,
 	matchesRunBounds,
+	rejectFailure,
+	silenceContract,
 	wrapPoolError,
 } from '@src/core'
 import type { PoolCode } from '@orkestrel/pool'
 import { PoolError } from '@orkestrel/pool'
 import { requireValue } from '@orkestrel/test'
-import { FAULT_TEXT_LIMIT, isNonEmptyString, optionalOf } from '@orkestrel/contract'
+import {
+	attempt,
+	FAULT_TEXT_LIMIT,
+	isNonEmptyString,
+	optionalOf,
+	resolveOptionFields,
+} from '@orkestrel/contract'
 import { QueueError } from '@orkestrel/queue'
 import { createAtom, createCompound, createRule } from '@orkestrel/reason'
 import { createRecorder } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
-import { DEFINITION_FIXTURE, ENTRY_FIXTURE } from '../../setup.js'
+import { DEFINITION_FIXTURE, ENTRY_FIXTURE, LIFECYCLE_FIXTURE } from '../../setup.js'
 
 const { task: DEFINITION_TASK, phase: DEFINITION_PHASE, workflow: DEFINITION } = DEFINITION_FIXTURE
 
@@ -1763,11 +1781,6 @@ describe('buildRowMismatchError', () => {
 			'Journal row "release:0000000000000009" disagrees on its sequence column with 10',
 		],
 		[
-			'a snapshot row whose `id` column disagrees with its key',
-			['Snapshot', 'release', 'id', 'hotfix'],
-			'Snapshot row "release" disagrees on its id column with "hotfix"',
-		],
-		[
 			'a snapshot row whose snapshot names another workflow',
 			['Snapshot', 'release', 'snapshot', 'hotfix'],
 			'Snapshot row "release" disagrees on its snapshot column with "hotfix"',
@@ -1903,5 +1916,103 @@ describe('matchesRetryable', () => {
 		[3, 2, false],
 	])('reads %i launches under %s retries as retryable %s', ([attempts, retries, expected]) => {
 		expect(matchesRetryable(attempts, retries)).toBe(expected)
+	})
+})
+
+describe('computeSweepEvent', () => {
+	it.for<[LifecycleStatus, LifecycleStatus, LifecycleEvent]>([
+		['stopped', 'running', 'stop'],
+		['running', 'stopped', 'stop'],
+		['running', 'running', 'skip'],
+		['failed', 'completed', 'skip'],
+	])(
+		'settles a pending task under a %s workflow and a %s phase by %s',
+		([workflow, phase, event]) => {
+			expect(computeSweepEvent(workflow, phase)).toBe(event)
+		},
+	)
+
+	it('matches each answer with a move the task table accepts from the pending status', () => {
+		expect(
+			[computeSweepEvent('stopped', 'running'), computeSweepEvent('running', 'running')].map(
+				(event) => LIFECYCLE_FIXTURE.transition({ from: 'pending', event, retryable: false }),
+			),
+		).toMatchObject([
+			{ accepted: true, to: 'stopped' },
+			{ accepted: true, to: 'skipped' },
+		])
+	})
+})
+
+describe('computeTaskPath', () => {
+	it('lists the phase id, then the task id', () => {
+		const task = requireValue(createWorkflow(RUNNER_DEFINITION).phase('build')?.task('lint'))
+		expect(computeTaskPath(task)).toStrictEqual(['build', 'lint'])
+	})
+})
+
+describe('admitHandlerValue', () => {
+	it.for<[string, unknown]>([
+		['null', null],
+		['a record', { artifact: 'build.tar' }],
+		['a list', [1, 'two', false]],
+	])('admits %s as the task result', ([, value]) => {
+		expect(admitHandlerValue(value)).toStrictEqual({ success: true, value })
+	})
+
+	it.for<[string, unknown]>([
+		['undefined', undefined],
+		['a function', () => 'build.tar'],
+		['a non-finite number', Number.NaN],
+	])('refuses %s with a `MUTATION` code', ([, value]) => {
+		const admitted = admitHandlerValue(value)
+		expect(admitted).toMatchObject({ success: false, error: { code: 'MUTATION' } })
+		expect(Reflect.get(Object(Reflect.get(admitted, 'error')), 'message')).toMatch(
+			/not plain JSON data; return a JSON value/u,
+		)
+	})
+})
+
+describe('rejectFailure', () => {
+	it('returns the promise a successful call produced', async () => {
+		const produced = Promise.resolve(7)
+		const result = rejectFailure(attempt(() => produced))
+		expect(result).toBe(produced)
+		await expect(result).resolves.toBe(7)
+	})
+
+	it('rejects with the exact error a failed call threw', async () => {
+		const thrown = new Error('enqueue refused')
+		await expect(
+			rejectFailure(
+				attempt((): Promise<number> => {
+					throw thrown
+				}),
+			),
+		).rejects.toBe(thrown)
+	})
+})
+
+describe('buildWorkflowOptionFields', () => {
+	it('resolves the five tree fields and omits the absent ones', () => {
+		const hooks = { stop: Math.abs }
+		expect(
+			resolveOptionFields(
+				{ on: hooks, bail: true, silence: 30 },
+				buildWorkflowOptionFields(silenceContract.is),
+			),
+		).toStrictEqual({ on: hooks, bail: true, silence: 30 })
+	})
+
+	it.for<[string, Readonly<Record<string, unknown>>]>([
+		['a non-boolean bail', { bail: 'yes' }],
+		['a non-function error handler', { error: 'log' }],
+		['a non-record phases bag', { phases: ['build'] }],
+		['a silence window the guard refuses', { silence: 0 }],
+		['a non-object hooks bag', { on: 'stop' }],
+	])('refuses %s', ([, bag]) => {
+		expect(() => resolveOptionFields(bag, buildWorkflowOptionFields(silenceContract.is))).toThrow(
+			expect.objectContaining({ name: 'ContractError' }),
+		)
 	})
 })

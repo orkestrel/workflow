@@ -140,18 +140,19 @@ describe('TaskController', () => {
 	it('rejects a task value that lacks the task members with SCHEDULE', () => {
 		const workflow = createWorkflow(DEFINITION, { lifecycle: LIFECYCLE_FIXTURE })
 		const task = requireValue(workflow.phase('build')?.task('compile'))
-		const bag = {
-			signal: createAbort().signal,
-			task: {},
-			attempt: 1,
-			resource: undefined,
-			results: () => [],
-			report: (input: TaskActivityInput) => task.report(input),
-			pulse: () => task.pulse(),
-		}
-		expect(() => Reflect.construct(TaskController, [bag])).toThrow(
-			expect.objectContaining({ code: 'SCHEDULE' }),
-		)
+		expect(() =>
+			Reflect.construct(TaskController, [
+				{
+					signal: createAbort().signal,
+					task: {},
+					attempt: 1,
+					resource: undefined,
+					results: () => [],
+					report: (input: TaskActivityInput) => task.report(input),
+					pulse: () => task.pulse(),
+				},
+			]),
+		).toThrow(expect.objectContaining({ code: 'SCHEDULE' }))
 	})
 
 	it('reads each bag member one time and exposes the resource its guard saw', () => {

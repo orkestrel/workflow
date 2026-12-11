@@ -5,6 +5,8 @@
 // A write the database refuses as retryable leaves its outcome unknown, so the writer repeats it
 // until the outcome is known; after a `CLAIM` refusal it reads the run to recognize its own entry.
 import type { WorkflowEntry } from '../../src/core/index.ts'
+import { retryUntil } from '@orkestrel/test'
+import { once } from 'node:events'
 import { registerHooks } from 'node:module'
 import { createInterface } from 'node:readline'
 
@@ -21,6 +23,7 @@ registerHooks({
 
 // Bounds the repeats of one write, so a write that never settles reports `exhausted`.
 const ATTEMPTS = 100_000
+const BUDGET_MS = 60_000
 const [path = '', owner = '', count = '0', mode = 'add'] = process.argv.slice(2)
 const { createDatabase, isDatabaseError } = await import('@orkestrel/database')
 const { createSQLiteDriver } = await import('@orkestrel/database/server')
@@ -36,16 +39,15 @@ const database = createDatabase({ driver: createSQLiteDriver({ path }), tables: 
 await database.open()
 const { journal } = createWorkflowStorage({ database })
 const entries = database.table('entries')
-const lines = createInterface({ input: process.stdin })
-const go = new Promise<void>((resolve) => lines.once('line', () => resolve()))
+const input = createInterface({ input: process.stdin })
 process.stdout.write('ready\n')
-await go
-lines.close()
+await once(input, 'line')
+input.close()
 
 const outcomes: string[] = []
 const escaped: string[] = []
-const retries: string[] = []
-for (let key = 0; key < Number(count); key += 1) {
+const refusals: string[] = []
+for (const key of Array(Number(count)).keys()) {
 	const run = `run-${key}`
 	const entry: WorkflowEntry = {
 		id: buildEntryId(run, 0),
@@ -57,34 +59,41 @@ for (let key = 0; key < Number(count); key += 1) {
 		path: [],
 		snapshot: definitionToSnapshot({ id: run, name: 'Run', phases: [] }, key),
 	}
-	for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
-		const write =
-			mode === 'set' ? entries.set({ id: entry.id, run, sequence: 0, entry }) : journal.save(entry)
-		const outcome = await write.then(
-			() => 'won',
-			async (error: unknown) => {
-				if (isWorkflowError(error) && error.code === 'CLAIM') {
-					const stored = await journal.load(run).catch(() => undefined)
-					if (stored === undefined) return 'retry'
-					return stored[0]?.owner === owner ? 'recognized' : 'CLAIM'
-				}
-				const cause: unknown = isWorkflowError(error) ? error.cause : error
-				const known = isWorkflowError(error) || mode === 'set'
-				if (known && isDatabaseError(cause) && cause.context?.retryable === true) {
-					retries.push(isWorkflowError(error) ? error.code : cause.code)
-					return 'retry'
-				}
-				escaped.push(String(error))
-				return 'escaped'
-			},
-		)
-		if (outcome !== 'retry') {
-			outcomes.push(outcome)
-			break
-		}
-	}
-	if (outcomes.length === key) outcomes.push('exhausted')
+	const outcome = await retryUntil(
+		`the claim of ${run}`,
+		async () => {
+			const write =
+				mode === 'set'
+					? entries.set({ id: entry.id, run, sequence: 0, entry })
+					: journal.save(entry)
+			const record = await write.then(
+				() => ({ outcome: 'won', refusal: [], failure: [] }),
+				async (error: unknown) => {
+					if (isWorkflowError(error) && error.code === 'CLAIM') {
+						const stored = await journal.load(run).catch(() => undefined)
+						if (stored === undefined) return { outcome: 'retry', refusal: [], failure: [] }
+						const recognized = stored[0]?.owner === owner
+						return { outcome: recognized ? 'recognized' : 'CLAIM', refusal: [], failure: [] }
+					}
+					const cause: unknown = isWorkflowError(error) ? error.cause : error
+					const known = isWorkflowError(error) || mode === 'set'
+					if (known && isDatabaseError(cause) && cause.context?.retryable === true) {
+						const code = isWorkflowError(error) ? error.code : cause.code
+						return { outcome: 'retry', refusal: [code], failure: [] }
+					}
+					return { outcome: 'escaped', refusal: [], failure: [String(error)] }
+				},
+			)
+			refusals.push(...record.refusal)
+			escaped.push(...record.failure)
+			return record.outcome
+		},
+		(settled) => settled !== 'retry',
+		{ attempts: ATTEMPTS, budget: BUDGET_MS, interval: 0 },
+	).catch(() => 'exhausted')
+	outcomes.push(outcome)
 }
 await database.close()
-const refusals = Object.groupBy(retries, (code) => code)
-process.stdout.write(`${JSON.stringify({ owner, outcomes, refusals, escaped })}\n`)
+process.stdout.write(
+	`${JSON.stringify({ owner, outcomes, refusals: Object.groupBy(refusals, (code) => code), escaped })}\n`,
+)

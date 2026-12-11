@@ -2,7 +2,7 @@ import * as entry from '@src/core'
 import { describe, expect, it } from 'vitest'
 
 describe('src core entry', () => {
-	it('exports exactly the runtime names of the data, lifecycle, substrate, entity, and store groups of the core entry', () => {
+	it('exports exactly the runtime names of the data, lifecycle, substrate, entity, store, and runner groups of the core entry', () => {
 		expect(Object.keys(entry).toSorted()).toStrictEqual(
 			[
 				'ADMISSION_SUBJECTS',
@@ -87,6 +87,7 @@ describe('src core entry', () => {
 				'isAbortHandle',
 				'generateAttempts',
 				'isAttempt',
+				'isFlowPacer',
 				'wrapQueueError',
 				// === Entities
 				'Phase',
@@ -105,6 +106,7 @@ describe('src core entry', () => {
 				'isLifecycle',
 				'isPhase',
 				'isSnapshotStore',
+				'isTask',
 				'isWorkflow',
 				'matchesFrontier',
 				'matchesTerminal',
@@ -145,15 +147,23 @@ describe('src core entry', () => {
 				'requireArgument',
 				'requireJSONValue',
 				'wrapJournalError',
+				// === Runner
+				'GATE_EVENTS',
 				'TaskController',
 				'UNBOUNDED_CONCURRENCY',
 				'WorkflowRunner',
+				'admitHandlerValue',
+				'buildWorkflowOptionFields',
 				'computeRunReadiness',
+				'computeSweepEvent',
+				'computeTaskPath',
 				'createWorkflowRunner',
-				'isFlowPacer',
+				'isEmitterErrorHandler',
+				'isEmitterHooks',
 				'isWorkflowRegistry',
 				'matchesRetryable',
 				'matchesRunBounds',
+				'rejectFailure',
 				'wrapPoolError',
 			].toSorted(),
 		)

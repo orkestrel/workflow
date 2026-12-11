@@ -554,7 +554,34 @@ describe('createWorkflowRunner', () => {
 
 	it('throws a `SCHEDULE` error for a storage option, because durable runs are not wired', () => {
 		expect(() => createWorkflowRunner({ storage: createInMemoryWorkflowStorage() })).toThrow(
-			expect.objectContaining({ name: 'WorkflowError', code: 'SCHEDULE' }),
+			expect.objectContaining({
+				name: 'WorkflowError',
+				code: 'SCHEDULE',
+				context: { door: 'new WorkflowRunner', option: 'storage' },
+			}),
+		)
+	})
+
+	it('passes the supplied clock to the runner it mounts', async () => {
+		const runner = createWorkflowRunner({ now: () => 7, functions: { compile: () => null } })
+		const result = await runner.execute({
+			id: 'release',
+			name: 'Release',
+			phases: [
+				{
+					id: 'build',
+					name: 'Build',
+					tasks: [{ id: 'compile', name: 'Compile', behavior: 'compile' }],
+				},
+			],
+		})
+		expect(result.results.map((entry) => entry.timestamp)).toStrictEqual([7])
+		await runner.destroy()
+	})
+
+	it('mounts the runner on resolved fields, so the constructor refuses a bag without a pacer', () => {
+		expect(() => Reflect.construct(WorkflowRunner, [{}])).toThrow(
+			expect.objectContaining({ code: 'SCHEDULE', context: { door: 'new WorkflowRunner' } }),
 		)
 	})
 

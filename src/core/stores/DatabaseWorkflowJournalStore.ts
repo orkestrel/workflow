@@ -83,9 +83,10 @@ export class DatabaseWorkflowJournalStore implements WorkflowJournalStoreInterfa
 	 * bound.
 	 *
 	 * @remarks
-	 * Makes one ranged read of the run's rows, which scans every row of the table on the in-memory
-	 * and JSON drivers and searches the primary-key index from the lower `id` bound on the SQLite
-	 * driver, and admits every row before it returns any.
+	 * Reads the run's rows past the `after` bound in one ranged read: every row of the table on the
+	 * in-memory and JSON drivers, and the returned rows alone on the SQLite driver, whose engine
+	 * searches the primary-key index from the lower `id` bound. Admits every row before it returns
+	 * any.
 	 *
 	 * @param run - The run id to read
 	 * @param after - The `after` bound: the last sequence the caller holds. Default: every entry

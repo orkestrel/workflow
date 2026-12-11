@@ -7,10 +7,8 @@ import type {
 	HostOperationOptions,
 	LifecycleInterface,
 	LifecycleOptions,
-	PhaseOptions,
 	PooledWorkflowRunnerOptions,
 	WorkflowDefinition,
-	WorkflowEventMap,
 	WorkflowInterface,
 	WorkflowManagerInterface,
 	WorkflowManagerOptions,
@@ -22,22 +20,19 @@ import type {
 	WorkflowRegistry,
 	WorkflowRunnerEventMap,
 	WorkflowRunnerInterface,
+	WorkflowRunnerMountOptions,
 	WorkflowRunnerOptions,
 	WorkflowStorage,
 	WorkflowStorageOptions,
 } from './types.js'
 import type { TableInterface } from '@orkestrel/database'
-import type { EmitterErrorHandler, EmitterHooks } from '@orkestrel/emitter'
 import type { PoolOptions } from '@orkestrel/pool'
 import {
 	attempt,
 	defaultOption,
-	isBoolean,
-	isFunction,
 	isNonEmptyString,
 	isNumber,
 	isObject,
-	isRecord,
 	lazyOption,
 	optionalOption,
 	requiredOption,
@@ -49,7 +44,12 @@ import { silenceContract, workflowDefinitionContract } from './contracts.js'
 import { WorkflowError } from './errors.js'
 import { FlowPacer } from './FlowPacer.js'
 import { FlowRunner } from './FlowRunner.js'
-import { admitDefinition, buildWorkflowOptionError, definitionToSnapshot } from './helpers.js'
+import {
+	admitDefinition,
+	buildWorkflowOptionError,
+	buildWorkflowOptionFields,
+	definitionToSnapshot,
+} from './helpers.js'
 import { HostOperation } from './HostOperation.js'
 import { Lifecycle } from './Lifecycle.js'
 import { DatabaseWorkflowJournalStore } from './stores/DatabaseWorkflowJournalStore.js'
@@ -58,6 +58,8 @@ import { InMemoryWorkflowJournalStore } from './stores/InMemoryWorkflowJournalSt
 import { InMemoryWorkflowSnapshotStore } from './stores/InMemoryWorkflowSnapshotStore.js'
 import {
 	isClock,
+	isEmitterErrorHandler,
+	isEmitterHooks,
 	isFlowPacer,
 	isLifecycle,
 	isSnapshotStore,
@@ -134,14 +136,7 @@ export function createWorkflow(
 	const resolved = resolveOptions(
 		options,
 		{
-			// A callback carries no checkable signature beyond callability; the tree admits each nested bag.
-			on: optionalOption((value): value is EmitterHooks<WorkflowEventMap> => isObject(value)),
-			bail: optionalOption(isBoolean),
-			error: optionalOption((value): value is EmitterErrorHandler => isFunction(value)),
-			phases: optionalOption((value): value is Readonly<Record<string, PhaseOptions>> =>
-				isRecord(value),
-			),
-			silence: optionalOption(silenceContract.is),
+			...buildWorkflowOptionFields(silenceContract.is),
 			lifecycle: lazyOption(isLifecycle, () => new Lifecycle()),
 			now: defaultOption(isClock, Date.now),
 		},
@@ -427,12 +422,15 @@ export function createInMemoryWorkflowStorage(): WorkflowStorage {
  * one, over one evaluator, one clock, and one pacer.
  *
  * @remarks
- * Applies the defaults the `WorkflowRunner` constructor requires: the `pacer` option defaults to
- * `createFlowPacer()`, the `functions` option to an empty registry, the `lifecycle` option to one
- * built evaluator, the `now` option to the `Date.now` function, and the `owner` option to a random
- * universally unique identifier (UUID). Without a `pool` option the runner leases `undefined` from
- * a pool whose record count is unbounded, so every handler reads `controller.resource` as
- * `undefined`.
+ * Resolves the {@link WorkflowRunnerMountOptions} bag the `WorkflowRunner` constructor takes, with
+ * these defaults:
+ * - `pacer`: Default: `createFlowPacer()`.
+ * - `functions`: Default: an empty registry.
+ * - `lifecycle`: Default: one built evaluator.
+ * - `now`: Default: the `Date.now` function.
+ * - `owner`: Default: a random universally unique identifier (UUID).
+ * - `pool`: Default: a stand-in pool whose `create` hook returns `undefined` and whose record count
+ *   is unbounded, so every handler reads `controller.resource` as `undefined`.
  *
  * @param options - The {@link WorkflowRunnerOptions} or {@link PooledWorkflowRunnerOptions} bag
  * @returns The runner, holding no run
@@ -457,12 +455,11 @@ export function createWorkflowRunner<TResource>(
 export function createWorkflowRunner(
 	options?: WorkflowRunnerOptions | PooledWorkflowRunnerOptions<unknown>,
 ): WorkflowRunnerInterface {
-	const resolved = resolveOptions(
+	const resolved: WorkflowRunnerMountOptions<unknown> = resolveOptions(
 		options,
 		{
-			// A callback carries no checkable signature beyond callability; the runner checks the rest.
-			on: optionalOption((value): value is EmitterHooks<WorkflowRunnerEventMap> => isObject(value)),
-			error: optionalOption((value): value is EmitterErrorHandler => isFunction(value)),
+			on: optionalOption(isEmitterHooks<WorkflowRunnerEventMap>),
+			error: optionalOption(isEmitterErrorHandler),
 			pacer: lazyOption(isFlowPacer, createFlowPacer),
 			functions: defaultOption(
 				(value): value is WorkflowRegistry<unknown> => isWorkflowRegistry(value),

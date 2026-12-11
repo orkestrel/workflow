@@ -1,29 +1,33 @@
+import type { ChildProcessByStdio } from 'node:child_process'
+import type { Readable, Writable } from 'node:stream'
 import { isWorkflowEntry, WORKFLOW_TABLES } from '@src/core'
 import { arrayOf, isRecord, isString, objectOf } from '@orkestrel/contract'
 import { createDatabase } from '@orkestrel/database'
 import { createSQLiteDriver } from '@orkestrel/database/server'
-import { createScratch } from '@orkestrel/test/server'
+import { createRecorder, waitForEvent } from '@orkestrel/test'
+import { createScratch, terminateChild } from '@orkestrel/test/server'
 import { spawn } from 'node:child_process'
-import { once } from 'node:events'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, onTestFinished } from 'vitest'
 
 const CLAIMANT = fileURLToPath(new URL('../../fixtures/claimant.ts', import.meta.url))
 // Enough processes to contend on every key, and enough keys that one lost claim surfaces.
 const WRITERS = 4
 const KEYS = 300
+const READY_BUDGET_MS = 30_000
+const EXIT_BUDGET_MS = 170_000
 
 describe('cross-process journal claim', { timeout: 180_000 }, () => {
 	const scratch = createScratch({ prefix: 'wf-claim-' })
 	afterAll(() => scratch.destroy())
 
 	it.each([
-		{ mode: 'add', settled: 'CLAIM,CLAIM,CLAIM,won', doubled: false },
-		{ mode: 'set', settled: 'won,won,won,won', doubled: true },
+		{ mode: 'add', pattern: 'CLAIM,CLAIM,CLAIM,won', shared: false },
+		{ mode: 'set', pattern: 'won,won,won,won', shared: true },
 	])(
-		'settles every key as $settled and stores one owner the writer that won it, when the writers write through $mode over one SQLite file',
-		async ({ mode, settled, doubled }) => {
+		'settles every key with the $pattern outcome pattern and stores, for each key, an owner that won it when the writers write through $mode calls over one SQLite file',
+		async ({ mode, pattern, shared }) => {
 			const isReport = objectOf({
 				owner: isString,
 				outcomes: arrayOf(isString),
@@ -38,30 +42,42 @@ describe('cross-process journal claim', { timeout: 180_000 }, () => {
 			await schema.open()
 			await schema.close()
 			const writers: Array<{
-				start: () => void
-				closed: Promise<{ code: unknown; text: string }>
+				child: ChildProcessByStdio<Writable, Readable, null>
+				exit: Promise<{ code: number | null; text: string }>
 			}> = []
-			for (let index = 0; index < WRITERS; index += 1) {
+			for (const index of Array(WRITERS).keys()) {
 				const child = spawn(
 					process.execPath,
 					[CLAIMANT, path, `writer-${index}`, String(KEYS), mode],
 					{ stdio: ['pipe', 'pipe', 'inherit'] },
 				)
+				onTestFinished(() => terminateChild(child))
 				child.stdout.setEncoding('utf8')
-				const chunks: string[] = []
-				child.stdout.on('data', (chunk: string) => chunks.push(chunk))
+				const chunks = createRecorder<[string]>()
+				child.stdout.on('data', chunks.handler)
 				// A writer that exits before the start line refuses that write; its exit code reports it.
 				child.stdin.on('error', () => undefined)
-				const closed = once(child, 'close').then(([code]: unknown[]) => ({
-					code,
-					text: chunks.join(''),
-				}))
+				const exit = waitForEvent(
+					(listener: (code: number | null) => void) => {
+						child.once('close', listener)
+						return () => child.off('close', listener)
+					},
+					`the exit of writer-${index}`,
+					{ budget: EXIT_BUDGET_MS },
+				).then(([code]) => ({ code, text: chunks.calls.map(([chunk]) => chunk).join('') }))
 				// SQLite refuses an open that overlaps another as busy, so writers open one at a time.
-				await Promise.race([once(child.stdout, 'data'), closed])
-				writers.push({ start: () => child.stdin.end('go\n'), closed })
+				await waitForEvent(
+					(listener: (chunk: string) => void) => {
+						child.stdout.once('data', listener)
+						return () => child.stdout.off('data', listener)
+					},
+					`the ready line of writer-${index}`,
+					{ budget: READY_BUDGET_MS },
+				)
+				writers.push({ child, exit })
 			}
-			writers.forEach((writer) => writer.start())
-			const exits = await Promise.all(writers.map((writer) => writer.closed))
+			writers.forEach(({ child }) => child.stdin.end('go\n'))
+			const exits = await Promise.all(writers.map((writer) => writer.exit))
 			const reports = exits.flatMap((exit) => {
 				const report: unknown =
 					exit.code === 0 ? JSON.parse(exit.text.trim().split('\n').at(-1) ?? 'null') : null
@@ -71,10 +87,10 @@ describe('cross-process journal claim', { timeout: 180_000 }, () => {
 				driver: createSQLiteDriver({ path }),
 				tables: WORKFLOW_TABLES,
 			})
+			onTestFinished(() => reader.close())
 			const rows = await reader.table('entries').records()
-			await reader.close()
 			const patterns = new Set(
-				Array.from({ length: KEYS }, (_, key) =>
+				[...Array(KEYS).keys()].map((key) =>
 					reports
 						.map((report) => report.outcomes[key])
 						.toSorted()
@@ -82,23 +98,21 @@ describe('cross-process journal claim', { timeout: 180_000 }, () => {
 				),
 			)
 			const winners = new Map(
-				Array.from({ length: KEYS }, (_, key) => [
+				[...Array(KEYS).keys()].map((key) => [
 					`run-${key}`,
 					reports.flatMap((report) => (report.outcomes[key] === 'won' ? [report.owner] : [])),
 				]),
 			)
-			const doubles = [...winners.values()].filter((owners) => owners.length > 1).length
+			const sharedKeys = [...winners.values()].filter((owners) => owners.length > 1).length
 			const strays = rows.filter(
 				(row) =>
 					!isWorkflowEntry(row.entry) || !(winners.get(row.run) ?? []).includes(row.entry.owner),
 			).length
-			expect(reports.map((report) => report.escaped)).toEqual(
-				Array.from({ length: WRITERS }, () => []),
-			)
-			expect({ mode, patterns: [...patterns], doubled: doubles > 0, strays }).toEqual({
+			expect(reports.map((report) => report.escaped)).toStrictEqual(Array(WRITERS).fill([]))
+			expect({ mode, patterns: [...patterns], shared: sharedKeys > 0, strays }).toStrictEqual({
 				mode,
-				patterns: [settled],
-				doubled,
+				patterns: [pattern],
+				shared,
 				strays: 0,
 			})
 			expect(rows).toHaveLength(KEYS)

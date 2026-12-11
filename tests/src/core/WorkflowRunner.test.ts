@@ -1023,4 +1023,114 @@ describe('WorkflowRunner', () => {
 		expect(readings.calls).toStrictEqual([[true], [false], [true]])
 		await runner.destroy()
 	})
+
+	it('keeps the outcome of a handler that settled before a sibling bail aborts its task', async () => {
+		const gate = createAbort()
+		const starts = createRecorder<readonly []>()
+		const runner = createWorkflowRunner({
+			functions: {
+				fail: async () => {
+					starts.handler()
+					await waitForAbort(gate.signal)
+					throw new Error('broken')
+				},
+				pass: async () => {
+					starts.handler()
+					await waitForAbort(gate.signal)
+					return 'built'
+				},
+			},
+		})
+		const run = runner.execute({
+			id: 'photo',
+			name: 'Photo finish',
+			bail: true,
+			phases: [
+				{
+					id: 'one',
+					name: 'One',
+					tasks: [
+						{ id: 'a', name: 'A', behavior: 'fail' },
+						{ id: 'b', name: 'B', behavior: 'pass' },
+					],
+				},
+			],
+		})
+		await waitForCondition('both attempts began', () => starts.count === 2)
+		gate.abort()
+		const result = await run
+		const b = requireValue(result.workflow.phase('one')?.task('b'))
+		expect([b.status, b.result?.result]).toStrictEqual([
+			'completed',
+			{ success: true, value: 'built' },
+		])
+		await runner.destroy()
+	})
+
+	it('records a deadline message for an attempt whose timeout expires', async () => {
+		const runner = createWorkflowRunner({
+			functions: {
+				hang: async (controller) => {
+					await waitForAbort(controller.signal)
+					throw controller.signal.reason
+				},
+			},
+		})
+		const result = await runner.execute({
+			id: 'deadline',
+			name: 'Deadline',
+			phases: [
+				{
+					id: 'one',
+					name: 'One',
+					tasks: [{ id: 'wait', name: 'Wait', behavior: 'hang', timeout: 5 }],
+				},
+			],
+		})
+		expect(result.results[0]?.result).toMatchObject({
+			success: false,
+			error: {
+				origin: 'timeout',
+				message: expect.stringMatching(/Attempt 1 .*passed its 5 ms deadline/u),
+			},
+		})
+		await runner.destroy()
+	})
+
+	it('leases no resource and calls no handler while its task is paused', async () => {
+		const created = createRecorder<readonly []>()
+		const calls = createRecorder<readonly []>()
+		const runner = createWorkflowRunner<string>({
+			pool: {
+				create: () => {
+					created.handler()
+					return 'socket'
+				},
+			},
+			functions: {
+				work: () => {
+					calls.handler()
+					return 'done'
+				},
+			},
+		})
+		const workflow = createWorkflow(
+			{
+				id: 'parked',
+				name: 'Parked',
+				phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'work' }] }],
+			},
+			{ lifecycle: LIFECYCLE_FIXTURE },
+		)
+		const task = requireValue(workflow.phase('one')?.task('a'))
+		task.pause()
+		const run = runner.execute(workflow)
+		await waitForCondition('the attempt began', () => task.attempts === 1)
+		await waitForDelay(10)
+		expect([created.count, calls.count]).toStrictEqual([0, 0])
+		task.resume()
+		expect((await run).status).toBe('completed')
+		expect([created.count, calls.count]).toStrictEqual([1, 1])
+		await runner.destroy()
+	})
 })

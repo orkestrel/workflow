@@ -1074,12 +1074,13 @@ export function isWorkflowRegistry(value: unknown): value is WorkflowRegistry {
  *
  * @remarks
  * A hook carries no checkable signature beyond callability, and the emitter checks each hook it
- * binds, so the check stops at a non-array object or function; the type argument names the event
- * map the caller binds the hooks to.
+ * binds, so the check stops at the `isObject` guard of `@orkestrel/contract` (a non-null object,
+ * an array included and a function excluded); the type argument names the event map the caller
+ * binds the hooks to.
  *
  * @typeParam TMap - The event map the hooks serve
  * @param value - The value to check
- * @returns True if `value` is a non-array object or function; false otherwise
+ * @returns True if `value` is a non-null object; false otherwise
  *
  * @example
  * ```ts

@@ -22,9 +22,10 @@ import { isWorkflowSnapshot } from '../validators.js'
  *
  * @remarks
  * - **Reads.** The `get` method reads 1 row by primary key and admits the stored snapshot before
- *   it returns it; `set` and `delete` read no row. A row that fails admission, or whose `id`
- *   column or snapshot names another workflow than its key, rejects with a `RESTORE`
+ *   it returns it; `set` and `delete` read no row. A row that fails admission, or whose snapshot
+ *   names another workflow than its key, rejects with a `RESTORE`
  *   {@link import('../errors.js').WorkflowError}, so a corrupt row stays distinct from an absent one.
+ *   The database binds the `id` column to the key, so the store checks the snapshot alone.
  * - **Faults.** Every other database refusal rejects with a `STORAGE` {@link import('../errors.js').WorkflowError}
  *   that keeps the refusal as `cause`.
  * - **Arguments.** A malformed snapshot or id rejects with an `INVARIANT` {@link import('../errors.js').WorkflowError}
@@ -54,8 +55,8 @@ export class DatabaseWorkflowSnapshotStore implements WorkflowSnapshotStoreInter
 	 * @param id - The workflow id to resolve
 	 * @returns The admitted snapshot, deeply frozen, or `undefined` when absent
 	 * @throws Thrown when the id is malformed, as an `INVARIANT` {@link import('../errors.js').WorkflowError}; when the
-	 * row fails the table contract or admission, or its `id` column or snapshot names another
-	 * workflow, as a `RESTORE` {@link import('../errors.js').WorkflowError}; or when the database refuses the read for
+	 * row fails the table contract or admission, or its snapshot names another workflow, as a
+	 * `RESTORE` {@link import('../errors.js').WorkflowError}; or when the database refuses the read for
 	 * another reason, as a `STORAGE` {@link import('../errors.js').WorkflowError}
 	 */
 	async get(id: string): Promise<WorkflowSnapshot | undefined> {
@@ -63,7 +64,6 @@ export class DatabaseWorkflowSnapshotStore implements WorkflowSnapshotStoreInter
 		const row = await this.#read(id)
 		if (row === undefined) return undefined
 		const snapshot = cloneWorkflowSnapshot(row.snapshot)
-		if (row.id !== id) throw buildRowMismatchError('Snapshot', id, 'id', row.id)
 		if (snapshot.id !== id) throw buildRowMismatchError('Snapshot', id, 'snapshot', snapshot.id)
 		return snapshot
 	}
