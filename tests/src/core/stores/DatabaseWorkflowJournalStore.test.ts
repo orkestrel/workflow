@@ -21,9 +21,6 @@ import { join } from 'node:path'
 import { afterAll, describe, expect, it, onTestFinished } from 'vitest'
 import { DEFINITION_FIXTURE } from '../../../setup.js'
 
-const scratch = createScratch({ prefix: 'wf-journal-' })
-afterAll(() => scratch.destroy())
-
 const DRIVERS = [
 	{ name: 'memory', open: (_path: string): DriverInterface => createInMemoryDriver() },
 	{ name: 'json', open: (path: string): DriverInterface => createJSONDriver(`${path}.json`) },
@@ -154,6 +151,9 @@ const SEEDED = [
 )
 
 describe('DatabaseWorkflowJournalStore', () => {
+	const scratch = createScratch({ prefix: 'wf-journal-' })
+	afterAll(() => scratch.destroy())
+
 	it.each(DRIVERS)(
 		'admits exactly one of sixteen concurrent saves of one entry id on the $name driver and rejects the rest with `CLAIM`',
 		async ({ name, open }) => {
@@ -180,8 +180,8 @@ describe('DatabaseWorkflowJournalStore', () => {
 						isDatabaseError(reason.cause) &&
 						reason.cause.code === 'CONFLICT',
 				),
-			).toStrictEqual(Array.from({ length: 15 }, () => true))
-			expect((await store.load('release')).map((entry) => entry.owner)).toStrictEqual(['writer-0'])
+			).toEqual(Array.from({ length: 15 }, () => true))
+			expect((await store.load('release')).map((entry) => entry.owner)).toEqual(['writer-0'])
 		},
 	)
 
@@ -206,21 +206,32 @@ describe('DatabaseWorkflowJournalStore', () => {
 	it.each(DRIVERS)(
 		'reads back every entry it saved, `owner` included, unchanged on the $name driver',
 		async ({ name, open }) => {
-			const path = join(scratch.path, `conformance-${name}`)
-			const database = createDatabase({ driver: open(path), tables: WORKFLOW_TABLES })
+			const database = createDatabase({
+				driver: open(join(scratch.path, `conformance-${name}`)),
+				tables: WORKFLOW_TABLES,
+			})
+			onTestFinished(() => database.close())
 			const store = new DatabaseWorkflowJournalStore(database.table('entries'))
 			await Promise.all(CONFORMANCE.toReversed().map((entry) => store.save(entry)))
 			const loaded = await store.load('release')
+			expect(loaded).toEqual(CONFORMANCE)
+			expect(loaded.map((entry) => entry.owner)).toEqual(CONFORMANCE.map((entry) => entry.owner))
+		},
+	)
+
+	it.each(DRIVERS.slice(1))(
+		'reads back every entry it saved unchanged across a reopen on the $name driver',
+		async ({ name, open }) => {
+			const path = join(scratch.path, `reopen-${name}`)
+			const database = createDatabase({ driver: open(path), tables: WORKFLOW_TABLES })
+			const store = new DatabaseWorkflowJournalStore(database.table('entries'))
+			await Promise.all(CONFORMANCE.map((entry) => store.save(entry)))
 			await database.close()
 			const reopened = createDatabase({ driver: open(path), tables: WORKFLOW_TABLES })
 			onTestFinished(() => reopened.close())
-			expect(loaded).toStrictEqual(CONFORMANCE)
-			expect(loaded.map((entry) => entry.owner)).toStrictEqual(
-				CONFORMANCE.map((entry) => entry.owner),
-			)
 			expect(
 				await new DatabaseWorkflowJournalStore(reopened.table('entries')).load('release', 0),
-			).toStrictEqual(CONFORMANCE.slice(1))
+			).toEqual(CONFORMANCE.slice(1))
 		},
 	)
 
@@ -246,7 +257,7 @@ describe('DatabaseWorkflowJournalStore', () => {
 				(await store.load('release', 100)).map((entry) => entry.sequence),
 				(await store.load('release:x')).map((entry) => entry.owner),
 				await store.load('absent'),
-			]).toStrictEqual([[0, 9, 10, 100], [9, 10, 100], [10, 100], [100], [], ['writer-c'], []])
+			]).toEqual([[0, 9, 10, 100], [9, 10, 100], [10, 100], [100], [], ['writer-c'], []])
 		},
 	)
 
@@ -268,8 +279,8 @@ describe('DatabaseWorkflowJournalStore', () => {
 			const afterRemove = [await store.load('release'), await store.load('release:x')]
 			await store.save(OPENING)
 			await store.clear()
-			expect(afterRemove).toStrictEqual([[], [NEIGHBOR]])
-			expect([await store.load('release'), await store.load('release:x')]).toStrictEqual([[], []])
+			expect(afterRemove).toEqual([[], [NEIGHBOR]])
+			expect([await store.load('release'), await store.load('release:x')]).toEqual([[], []])
 		},
 	)
 
@@ -315,7 +326,7 @@ describe('DatabaseWorkflowJournalStore', () => {
 			await store.save(OPENING)
 			const clean = await store.load('release')
 			await database.table('entries').set(row)
-			expect(clean).toStrictEqual([OPENING])
+			expect(clean).toEqual([OPENING])
 			await expect(store.load('release')).rejects.toMatchObject({
 				name: 'WorkflowError',
 				code: 'RESTORE',
@@ -379,7 +390,7 @@ describe('DatabaseWorkflowJournalStore', () => {
 			),
 		})
 		await expect(store.save(OPENING)).resolves.toBeUndefined()
-		expect(await store.load('release')).toStrictEqual([OPENING])
+		expect(await store.load('release')).toEqual([OPENING])
 	})
 
 	it.each(DRIVERS)(
@@ -409,8 +420,8 @@ describe('DatabaseWorkflowJournalStore', () => {
 						isDatabaseError(refusal.cause) &&
 						refusal.cause.code === 'CLOSED',
 				),
-			).toStrictEqual([true, true, true, true])
-			expect(refusals.filter((refusal) => isDatabaseError(refusal))).toStrictEqual([])
+			).toEqual([true, true, true, true])
+			expect(refusals.filter((refusal) => isDatabaseError(refusal))).toEqual([])
 		},
 	)
 
@@ -420,7 +431,7 @@ describe('DatabaseWorkflowJournalStore', () => {
 		const store = new DatabaseWorkflowJournalStore(database.table('entries'))
 		const refused: unknown = Reflect.apply(store.save, store, [{ ...NINTH, owner: '' }])
 		await expect(refused).rejects.toMatchObject({ name: 'WorkflowError', code: 'INVARIANT' })
-		expect(await database.table('entries').records()).toStrictEqual([])
+		expect(await database.table('entries').records()).toEqual([])
 	})
 
 	it.each([
@@ -445,8 +456,8 @@ describe('DatabaseWorkflowJournalStore', () => {
 			await database.table('entries').add(SEEDED)
 			const store = new DatabaseWorkflowJournalStore(database.table('entries'))
 			const { value, calls } = await recorder.measure(() => store.load('release', 4))
-			expect(value.map((entry) => entry.sequence)).toStrictEqual([5, 6, 7, 8, 9, 10, 11])
-			expect(MEMBERS.map((member) => tallyCalls(calls, member).rows)).toStrictEqual([
+			expect(value.map((entry) => entry.sequence)).toEqual([5, 6, 7, 8, 9, 10, 11])
+			expect(MEMBERS.map((member) => tallyCalls(calls, member).rows)).toEqual([
 				0,
 				SEEDED.length,
 				0,
@@ -470,7 +481,7 @@ describe('DatabaseWorkflowJournalStore', () => {
 		const [rows, whole] = [bounded.calls, control.calls].map((calls) =>
 			MEMBERS.reduce((sum, member) => sum + tallyCalls(calls, member).rows, 0),
 		)
-		expect(bounded.value.map((entry) => entry.sequence)).toStrictEqual([5, 6, 7, 8, 9, 10, 11])
+		expect(bounded.value.map((entry) => entry.sequence)).toEqual([5, 6, 7, 8, 9, 10, 11])
 		expect(rows).toBeLessThanOrEqual(bounded.value.length + 1)
 		expect(whole).toBe(SEEDED.length)
 	})

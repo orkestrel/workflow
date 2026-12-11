@@ -1,4 +1,4 @@
-import type { WorkflowSnapshot } from '@src/core'
+import type { WorkflowEntry, WorkflowSnapshot } from '@src/core'
 import { createLifecycle, Lifecycle, TASK_TRANSITIONS } from '@src/core'
 import { createWorkflow, createWorkflowManager, Workflow, WorkflowManager } from '@src/core'
 import {
@@ -10,6 +10,21 @@ import {
 	FlowRunner,
 	HostOperation,
 } from '@src/core'
+import {
+	createDatabaseWorkflowJournalStore,
+	createDatabaseWorkflowSnapshotStore,
+	createInMemoryWorkflowJournalStore,
+	createInMemoryWorkflowSnapshotStore,
+	createInMemoryWorkflowStorage,
+	createWorkflowStorage,
+	DatabaseWorkflowJournalStore,
+	DatabaseWorkflowSnapshotStore,
+	definitionToSnapshot,
+	InMemoryWorkflowJournalStore,
+	InMemoryWorkflowSnapshotStore,
+	WORKFLOW_TABLES,
+} from '@src/core'
+import { createDatabase, createInMemoryDriver, isDatabaseError } from '@orkestrel/database'
 import { createLogicalReasoner, createReason, isReasonError } from '@orkestrel/reason'
 import { createRecorder, requireValue } from '@orkestrel/test'
 import { MAX_TIMEOUT_MS } from '@orkestrel/timeout'
@@ -325,5 +340,143 @@ describe('createHostDelay', () => {
 		const pending: unknown = Reflect.apply(createHostDelay, undefined, [0, { signal: {} }])
 		if (!(pending instanceof Promise)) throw new Error('expected a pending promise')
 		await expect(pending).rejects.toMatchObject({ name: 'WorkflowError', code: 'SCHEDULE' })
+	})
+})
+
+// === Stores
+
+const STORED_SNAPSHOT = definitionToSnapshot({ id: 'release', name: 'Release', phases: [] }, 1_000)
+const OPENING_ENTRY = {
+	id: 'release:0000000000000000',
+	run: 'release',
+	sequence: 0,
+	event: 'execute',
+	owner: 'writer-a',
+	timestamp: 1_000,
+	path: [],
+	snapshot: STORED_SNAPSHOT,
+} satisfies WorkflowEntry
+const PENDING_JOB = { id: 'job-release', input: 'release', attempts: 0 }
+
+describe('createInMemoryWorkflowJournalStore', () => {
+	it('returns an empty `InMemoryWorkflowJournalStore` instance, distinct on each call', async () => {
+		const journal = createInMemoryWorkflowJournalStore()
+		await journal.save(OPENING_ENTRY)
+		expect(journal).toBeInstanceOf(InMemoryWorkflowJournalStore)
+		expect([
+			await journal.load('release'),
+			await createInMemoryWorkflowJournalStore().load('release'),
+		]).toEqual([[OPENING_ENTRY], []])
+	})
+})
+
+describe('createDatabaseWorkflowJournalStore', () => {
+	it('returns a `DatabaseWorkflowJournalStore` instance over the `entries` table', async () => {
+		const database = createDatabase({ driver: createInMemoryDriver(), tables: WORKFLOW_TABLES })
+		const journal = createDatabaseWorkflowJournalStore(database.table('entries'))
+		await journal.save(OPENING_ENTRY)
+		expect(journal).toBeInstanceOf(DatabaseWorkflowJournalStore)
+		expect(await database.table('entries').keys()).toEqual([OPENING_ENTRY.id])
+		await database.close()
+	})
+})
+
+describe('createInMemoryWorkflowSnapshotStore', () => {
+	it('returns an empty `InMemoryWorkflowSnapshotStore` instance, distinct on each call', async () => {
+		const snapshots = createInMemoryWorkflowSnapshotStore()
+		await snapshots.set(STORED_SNAPSHOT)
+		expect(snapshots).toBeInstanceOf(InMemoryWorkflowSnapshotStore)
+		expect([
+			await snapshots.get('release'),
+			await createInMemoryWorkflowSnapshotStore().get('release'),
+		]).toEqual([STORED_SNAPSHOT, undefined])
+	})
+})
+
+describe('createDatabaseWorkflowSnapshotStore', () => {
+	it('returns a `DatabaseWorkflowSnapshotStore` instance over the `snapshots` table', async () => {
+		const database = createDatabase({ driver: createInMemoryDriver(), tables: WORKFLOW_TABLES })
+		const snapshots = createDatabaseWorkflowSnapshotStore(database.table('snapshots'))
+		await snapshots.set(STORED_SNAPSHOT)
+		expect(snapshots).toBeInstanceOf(DatabaseWorkflowSnapshotStore)
+		expect(await database.table('snapshots').keys()).toEqual(['release'])
+		await database.close()
+	})
+})
+
+describe('createWorkflowStorage', () => {
+	it('binds the journal, the snapshot cache, and the jobs index to the three tables of one database', async () => {
+		const database = createDatabase({ driver: createInMemoryDriver(), tables: WORKFLOW_TABLES })
+		const storage = createWorkflowStorage({ database })
+		await storage.journal.save(OPENING_ENTRY)
+		await storage.snapshots.set(STORED_SNAPSHOT)
+		await storage.jobs.save(PENDING_JOB)
+		expect([
+			Object.isFrozen(storage),
+			storage.journal instanceof DatabaseWorkflowJournalStore,
+			storage.snapshots instanceof DatabaseWorkflowSnapshotStore,
+		]).toEqual([true, true, true])
+		expect([
+			await database.table('entries').keys(),
+			await database.table('snapshots').keys(),
+			await database.table('jobs').records(),
+			await storage.jobs.load(),
+		]).toEqual([[OPENING_ENTRY.id], ['release'], [PENDING_JOB], [PENDING_JOB]])
+		await database.close()
+	})
+
+	it.for<[string, unknown]>([
+		['no options', undefined],
+		['a missing database', {}],
+		['a database without a `table` member', { database: {} }],
+		['an unknown key', { database: { table: Math.abs }, clock: Date.now }],
+	])(
+		'throws an `INVARIANT` error naming the `createWorkflowStorage` factory for %s',
+		([, options]) => {
+			expect(() => Reflect.apply(createWorkflowStorage, undefined, [options])).toThrow(
+				expect.objectContaining({
+					name: 'WorkflowError',
+					code: 'INVARIANT',
+					context: expect.objectContaining({ door: 'createWorkflowStorage' }),
+				}),
+			)
+		},
+	)
+
+	it('throws a `STORAGE` error keeping the refusal as cause when the database refuses a table handle', async () => {
+		const database = createDatabase({ driver: createInMemoryDriver(), tables: WORKFLOW_TABLES })
+		await database.close()
+		expect(() => createWorkflowStorage({ database })).toThrow(
+			expect.objectContaining({
+				name: 'WorkflowError',
+				code: 'STORAGE',
+				cause: expect.toSatisfy(
+					(cause: unknown) => isDatabaseError(cause) && cause.code === 'CLOSED',
+				),
+			}),
+		)
+	})
+})
+
+describe('createInMemoryWorkflowStorage', () => {
+	it('returns frozen in-memory stores, each empty and distinct on each call', async () => {
+		const storage = createInMemoryWorkflowStorage()
+		await storage.journal.save(OPENING_ENTRY)
+		await storage.snapshots.set(STORED_SNAPSHOT)
+		await storage.jobs.save(PENDING_JOB)
+		const fresh = createInMemoryWorkflowStorage()
+		expect([
+			Object.isFrozen(storage),
+			storage.journal instanceof InMemoryWorkflowJournalStore,
+			storage.snapshots instanceof InMemoryWorkflowSnapshotStore,
+		]).toEqual([true, true, true])
+		expect([
+			await storage.journal.load('release'),
+			await storage.snapshots.get('release'),
+			await storage.jobs.load(),
+			await fresh.journal.load('release'),
+			await fresh.snapshots.get('release'),
+			await fresh.jobs.load(),
+		]).toEqual([[OPENING_ENTRY], STORED_SNAPSHOT, [PENDING_JOB], [], undefined, []])
 	})
 })

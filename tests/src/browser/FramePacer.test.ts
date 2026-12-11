@@ -1,16 +1,20 @@
 import type { FlowPacerPriority } from '@src/core'
 import { createRecorder, waitForDelay } from '@orkestrel/test'
 import { FramePacer } from '@src/browser'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
-// FramePacer runs in real Chromium. A host global is wrapped only to read what the face asked of
-// it; the wrapper delegates to the real primitive and `vi.unstubAllGlobals` restores it.
-
-afterEach(() => {
-	vi.unstubAllGlobals()
-})
+// FramePacer runs in real Chromium. A host global is replaced only by a wrapper that delegates to
+// the real primitive and reads what the face asked of it; `afterEach` restores each original.
 
 describe('FramePacer', () => {
+	const originals = createRecorder<readonly [string, unknown]>()
+
+	afterEach(() => {
+		for (const [name, value] of originals.calls) {
+			Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+		}
+	})
+
 	it('exposes the animation frame pair in this Chromium', () => {
 		expect(typeof Reflect.get(globalThis, 'requestAnimationFrame')).toBe('function')
 		expect(typeof Reflect.get(globalThis, 'cancelAnimationFrame')).toBe('function')
@@ -29,9 +33,14 @@ describe('FramePacer', () => {
 		it('requests one animation frame from the host', async () => {
 			const requests = createRecorder<readonly unknown[]>()
 			const request = Reflect.get(globalThis, 'requestAnimationFrame')
-			vi.stubGlobal('requestAnimationFrame', (callback: () => void) => {
-				requests.handler(callback)
-				return Reflect.apply(request, globalThis, [callback])
+			originals.handler('requestAnimationFrame', request)
+			Object.defineProperty(globalThis, 'requestAnimationFrame', {
+				value: (callback: () => void) => {
+					requests.handler(callback)
+					return Reflect.apply(request, globalThis, [callback])
+				},
+				configurable: true,
+				writable: true,
 			})
 			await new FramePacer().yield()
 			expect(requests.count).toBe(1)
@@ -40,26 +49,33 @@ describe('FramePacer', () => {
 		it.each(['user', 'normal', 'background'] satisfies readonly FlowPacerPriority[])(
 			'resolves under the %s priority as if none were given',
 			async (priority) => {
-				const options = createRecorder<readonly unknown[]>()
+				const rests = createRecorder<readonly unknown[]>()
 				const request = Reflect.get(globalThis, 'requestAnimationFrame')
-				vi.stubGlobal(
-					'requestAnimationFrame',
-					(callback: () => void, ...rest: readonly unknown[]) => {
-						options.handler(...rest)
+				originals.handler('requestAnimationFrame', request)
+				Object.defineProperty(globalThis, 'requestAnimationFrame', {
+					value: (callback: () => void, ...rest: readonly unknown[]) => {
+						rests.handler(...rest)
 						return Reflect.apply(request, globalThis, [callback])
 					},
-				)
+					configurable: true,
+					writable: true,
+				})
 				await expect(new FramePacer().yield({ priority })).resolves.toBeUndefined()
-				expect(options.calls).toEqual([[]])
+				expect(rests.calls).toEqual([[]])
 			},
 		)
 
 		it('rejects a call whose signal is already aborted with the exact reason and requests no frame', async () => {
 			const requests = createRecorder<readonly unknown[]>()
 			const request = Reflect.get(globalThis, 'requestAnimationFrame')
-			vi.stubGlobal('requestAnimationFrame', (callback: () => void) => {
-				requests.handler(callback)
-				return Reflect.apply(request, globalThis, [callback])
+			originals.handler('requestAnimationFrame', request)
+			Object.defineProperty(globalThis, 'requestAnimationFrame', {
+				value: (callback: () => void) => {
+					requests.handler(callback)
+					return Reflect.apply(request, globalThis, [callback])
+				},
+				configurable: true,
+				writable: true,
 			})
 			const controller = new AbortController()
 			const reason = new Error('aborted before the call')
@@ -74,19 +90,29 @@ describe('FramePacer', () => {
 			const fired = createRecorder<readonly [string]>()
 			const request = Reflect.get(globalThis, 'requestAnimationFrame')
 			const cancel = Reflect.get(globalThis, 'cancelAnimationFrame')
-			vi.stubGlobal('requestAnimationFrame', (callback: () => void) => {
-				const handle: number = Reflect.apply(request, globalThis, [
-					() => {
-						fired.handler('callback')
-						callback()
-					},
-				])
-				handles.handler(handle)
-				return handle
+			originals.handler('requestAnimationFrame', request)
+			originals.handler('cancelAnimationFrame', cancel)
+			Object.defineProperty(globalThis, 'requestAnimationFrame', {
+				value: (callback: () => void) => {
+					const handle: number = Reflect.apply(request, globalThis, [
+						() => {
+							fired.handler('callback')
+							callback()
+						},
+					])
+					handles.handler(handle)
+					return handle
+				},
+				configurable: true,
+				writable: true,
 			})
-			vi.stubGlobal('cancelAnimationFrame', (handle: number) => {
-				cancels.handler(handle)
-				return Reflect.apply(cancel, globalThis, [handle])
+			Object.defineProperty(globalThis, 'cancelAnimationFrame', {
+				value: (handle: number) => {
+					cancels.handler(handle)
+					return Reflect.apply(cancel, globalThis, [handle])
+				},
+				configurable: true,
+				writable: true,
 			})
 			const controller = new AbortController()
 			const reason = { code: 'CANCELLED' }
@@ -111,7 +137,12 @@ describe('FramePacer', () => {
 		it.each(['requestAnimationFrame', 'cancelAnimationFrame'])(
 			'resumes through a macrotask when `%s` is absent',
 			async (name) => {
-				vi.stubGlobal(name, undefined)
+				originals.handler(name, Reflect.get(globalThis, name))
+				Object.defineProperty(globalThis, name, {
+					value: undefined,
+					configurable: true,
+					writable: true,
+				})
 				const order = createRecorder<readonly [string]>()
 				const pending = new FramePacer().yield().then(() => order.handler('yield'))
 				queueMicrotask(() => order.handler('microtask'))
@@ -120,8 +151,35 @@ describe('FramePacer', () => {
 			},
 		)
 
+		it('requests no frame when only `cancelAnimationFrame` is absent', async () => {
+			const requests = createRecorder<readonly unknown[]>()
+			const request = Reflect.get(globalThis, 'requestAnimationFrame')
+			originals.handler('requestAnimationFrame', request)
+			originals.handler('cancelAnimationFrame', Reflect.get(globalThis, 'cancelAnimationFrame'))
+			Object.defineProperty(globalThis, 'requestAnimationFrame', {
+				value: (callback: () => void) => {
+					requests.handler(callback)
+					return Reflect.apply(request, globalThis, [callback])
+				},
+				configurable: true,
+				writable: true,
+			})
+			Object.defineProperty(globalThis, 'cancelAnimationFrame', {
+				value: undefined,
+				configurable: true,
+				writable: true,
+			})
+			await new FramePacer().yield()
+			expect(requests.count).toBe(0)
+		})
+
 		it('rejects with the exact reason when the frame pair is absent', async () => {
-			vi.stubGlobal('requestAnimationFrame', undefined)
+			originals.handler('requestAnimationFrame', Reflect.get(globalThis, 'requestAnimationFrame'))
+			Object.defineProperty(globalThis, 'requestAnimationFrame', {
+				value: undefined,
+				configurable: true,
+				writable: true,
+			})
 			const controller = new AbortController()
 			const reason = new Error('fallback abort')
 			const pending = new FramePacer().yield({ signal: controller.signal })

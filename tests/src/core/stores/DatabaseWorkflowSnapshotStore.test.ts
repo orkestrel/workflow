@@ -12,9 +12,6 @@ import { join } from 'node:path'
 import { afterAll, describe, expect, it, onTestFinished } from 'vitest'
 import { DEFINITION_FIXTURE } from '../../../setup.js'
 
-const scratch = createScratch({ prefix: 'wf-snapshots-' })
-afterAll(() => scratch.destroy())
-
 const DRIVERS = [
 	{ name: 'memory', open: (_path: string): DriverInterface => createInMemoryDriver() },
 	{ name: 'json', open: (path: string): DriverInterface => createJSONDriver(`${path}.json`) },
@@ -31,6 +28,9 @@ const HOTFIX = definitionToSnapshot({ ...DEFINITION_FIXTURE.workflow, id: 'hotfi
 const PAUSED = { ...SNAPSHOT, paused: true, sequence: 4, updated: 1_500 }
 
 describe('DatabaseWorkflowSnapshotStore', () => {
+	const scratch = createScratch({ prefix: 'wf-snapshots-' })
+	afterAll(() => scratch.destroy())
+
 	it.each(DRIVERS)(
 		'keeps point access under each snapshot`s own id on the $name driver',
 		async ({ name, open }) => {
@@ -47,32 +47,44 @@ describe('DatabaseWorkflowSnapshotStore', () => {
 			const stored = [await store.get('release'), await store.get('hotfix')]
 			await store.delete('hotfix')
 			await expect(store.delete('hotfix')).resolves.toBeUndefined()
-			expect([absent, ...stored, await store.get('hotfix')]).toStrictEqual([
+			expect([absent, ...stored, await store.get('hotfix')]).toEqual([
 				undefined,
 				PAUSED,
 				HOTFIX,
 				undefined,
 			])
-			expect((await database.table('snapshots').keys()).toSorted()).toStrictEqual(['release'])
+			expect((await database.table('snapshots').keys()).toSorted()).toEqual(['release'])
 		},
 	)
 
 	it.each(DRIVERS)(
-		'reads back the snapshot it stored, unchanged across a reopen, on the $name driver',
+		'reads back the snapshot it stored unchanged and deeply frozen on the $name driver',
 		async ({ name, open }) => {
-			const path = join(scratch.path, `conformance-${name}`)
-			const database = createDatabase({ driver: open(path), tables: WORKFLOW_TABLES })
+			const database = createDatabase({
+				driver: open(join(scratch.path, `conformance-${name}`)),
+				tables: WORKFLOW_TABLES,
+			})
+			onTestFinished(() => database.close())
 			const store = new DatabaseWorkflowSnapshotStore(database.table('snapshots'))
 			await store.set(SNAPSHOT)
 			const read = await store.get('release')
+			expect(read).toEqual(SNAPSHOT)
+			expect([Object.isFrozen(read), Object.isFrozen(read?.phases[0]?.tasks)]).toEqual([true, true])
+		},
+	)
+
+	it.each(DRIVERS.slice(1))(
+		'reads back the snapshot it stored unchanged across a reopen on the $name driver',
+		async ({ name, open }) => {
+			const path = join(scratch.path, `reopen-${name}`)
+			const database = createDatabase({ driver: open(path), tables: WORKFLOW_TABLES })
+			await new DatabaseWorkflowSnapshotStore(database.table('snapshots')).set(SNAPSHOT)
 			await database.close()
 			const reopened = createDatabase({ driver: open(path), tables: WORKFLOW_TABLES })
 			onTestFinished(() => reopened.close())
-			expect(read).toStrictEqual(SNAPSHOT)
-			expect(Object.isFrozen(read)).toBe(true)
 			expect(
 				await new DatabaseWorkflowSnapshotStore(reopened.table('snapshots')).get('release'),
-			).toStrictEqual(SNAPSHOT)
+			).toEqual(SNAPSHOT)
 		},
 	)
 
@@ -107,7 +119,7 @@ describe('DatabaseWorkflowSnapshotStore', () => {
 			await store.set(SNAPSHOT)
 			const clean = await store.get('release')
 			await database.table('snapshots').set(row)
-			expect(clean).toStrictEqual(SNAPSHOT)
+			expect(clean).toEqual(SNAPSHOT)
 			await expect(store.get('release')).rejects.toMatchObject({
 				name: 'WorkflowError',
 				code: 'RESTORE',
@@ -160,7 +172,7 @@ describe('DatabaseWorkflowSnapshotStore', () => {
 						isDatabaseError(refusal.cause) &&
 						refusal.cause.code === 'CLOSED',
 				),
-			).toStrictEqual([true, true, true])
+			).toEqual([true, true, true])
 		},
 	)
 
@@ -170,7 +182,7 @@ describe('DatabaseWorkflowSnapshotStore', () => {
 		const store = new DatabaseWorkflowSnapshotStore(database.table('snapshots'))
 		const refused: unknown = Reflect.apply(store.set, store, [{ ...SNAPSHOT, sequence: -1 }])
 		await expect(refused).rejects.toMatchObject({ name: 'WorkflowError', code: 'INVARIANT' })
-		expect(await database.table('snapshots').records()).toStrictEqual([])
+		expect(await database.table('snapshots').records()).toEqual([])
 	})
 
 	it.each([

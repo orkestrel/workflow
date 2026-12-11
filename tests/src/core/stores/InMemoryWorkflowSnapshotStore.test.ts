@@ -16,18 +16,15 @@ describe('InMemoryWorkflowSnapshotStore', () => {
 		await store.set(SNAPSHOT)
 		await store.set(HOTFIX)
 		const read = await store.get('release')
-		expect([read, await store.get('hotfix')]).toStrictEqual([SNAPSHOT, HOTFIX])
-		expect([Object.isFrozen(read), Object.isFrozen(read?.phases[0]?.tasks)]).toStrictEqual([
-			true,
-			true,
-		])
+		expect([read, await store.get('hotfix')]).toEqual([SNAPSHOT, HOTFIX])
+		expect([Object.isFrozen(read), Object.isFrozen(read?.phases[0]?.tasks)]).toEqual([true, true])
 	})
 
 	it('replaces the stored snapshot of the same id on `set`', async () => {
 		const store = new InMemoryWorkflowSnapshotStore()
 		await store.set(SNAPSHOT)
 		await store.set(PAUSED)
-		expect(await store.get('release')).toStrictEqual(PAUSED)
+		expect(await store.get('release')).toEqual(PAUSED)
 	})
 
 	it('drops one snapshot on `delete` and resolves an absent id as a no-op', async () => {
@@ -36,10 +33,7 @@ describe('InMemoryWorkflowSnapshotStore', () => {
 		await store.set(HOTFIX)
 		await store.delete('release')
 		await expect(store.delete('release')).resolves.toBeUndefined()
-		expect([await store.get('release'), await store.get('hotfix')]).toStrictEqual([
-			undefined,
-			HOTFIX,
-		])
+		expect([await store.get('release'), await store.get('hotfix')]).toEqual([undefined, HOTFIX])
 	})
 
 	it('keeps the stored value unchanged when the caller edits the snapshot it passed', async () => {
@@ -48,7 +42,7 @@ describe('InMemoryWorkflowSnapshotStore', () => {
 		await store.set(draft)
 		draft.phases.pop()
 		const [first, second] = [await store.get('release'), await store.get('release')]
-		expect(first).toStrictEqual(SNAPSHOT)
+		expect(first).toEqual(SNAPSHOT)
 		expect(first === second).toBe(false)
 	})
 

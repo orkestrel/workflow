@@ -14,11 +14,9 @@ describe('browser pacer factories', () => {
 		['createBrowserPacer', createBrowserPacer, BrowserPacer],
 		['createFramePacer', createFramePacer, FramePacer],
 		['createIdlePacer', createIdlePacer, IdlePacer],
-	] satisfies readonly (readonly [
-		string,
-		() => FlowPacerInterface,
-		new () => FlowPacerInterface,
-	])[])('returns a working pacer interface from %s', async (_name, create, face) => {
+	] satisfies ReadonlyArray<
+		readonly [string, () => FlowPacerInterface, new () => FlowPacerInterface]
+	>)('returns a working pacer interface from %s', async (_name, create, face) => {
 		const pacer: FlowPacerInterface = create()
 		expect(pacer).toBeInstanceOf(face)
 		await expect(pacer.yield()).resolves.toBeUndefined()

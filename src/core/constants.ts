@@ -1929,3 +1929,11 @@ export const WORKFLOW_TABLES: WorkflowTableMap = Object.freeze({
 		attempts: integerShape({ min: 0, max: Number.MAX_SAFE_INTEGER }),
 	}),
 })
+
+// === Runner
+
+/**
+ * Names the queue concurrency an unbounded phase or run queue takes: the largest safe integer,
+ * which `@orkestrel/queue` admits and which spawns only one loop per accepted entry.
+ */
+export const UNBOUNDED_CONCURRENCY: number = Number.MAX_SAFE_INTEGER

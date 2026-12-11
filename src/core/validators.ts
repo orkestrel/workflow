@@ -1,4 +1,5 @@
 import type {
+	FlowPacerInterface,
 	LifecycleInterface,
 	LifecycleStatus,
 	PhaseContext,
@@ -15,6 +16,7 @@ import type {
 	WorkflowContext,
 	WorkflowEntry,
 	WorkflowInterface,
+	WorkflowRegistry,
 	WorkflowSnapshot,
 	WorkflowSnapshotStoreInterface,
 	WorkflowTableMap,
@@ -846,4 +848,47 @@ export function isWorkflowEntry(value: unknown): value is WorkflowEntry {
  */
 export function isWorkflowDatabase(value: unknown): value is DatabaseInterface<WorkflowTableMap> {
 	return objectOf({ table: isFunction })(value)
+}
+
+// === Runner
+
+/**
+ * Checks whether a value carries the two pacing methods of a {@link FlowPacerInterface}.
+ *
+ * @remarks
+ * A revoked proxy or a throwing accessor yields `false` rather than a throw.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is an object whose `yield` and `delay` members are functions; false
+ * otherwise
+ *
+ * @example
+ * ```ts
+ * isFlowPacer(createFlowPacer()) // true
+ * isFlowPacer({ yield: () => Promise.resolve() }) // false
+ * ```
+ */
+export function isFlowPacer(value: unknown): value is FlowPacerInterface {
+	return objectOf({ yield: isFunction, delay: isFunction })(value)
+}
+
+/**
+ * Checks whether a value is a {@link WorkflowRegistry}: a plain record whose every own value is a
+ * function.
+ *
+ * @remarks
+ * A revoked proxy or a throwing accessor yields `false` rather than a throw. An empty record
+ * passes.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a record of functions; false otherwise
+ *
+ * @example
+ * ```ts
+ * isWorkflowRegistry({ compile: () => null }) // true
+ * isWorkflowRegistry({ compile: 'compile' }) // false
+ * ```
+ */
+export function isWorkflowRegistry(value: unknown): value is WorkflowRegistry {
+	return isRecord(value) && holds(() => Object.values(value).every((entry) => isFunction(entry)))
 }

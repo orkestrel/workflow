@@ -1,16 +1,20 @@
 import type { FlowPacerPriority } from '@src/core'
 import { createRecorder, waitForDelay } from '@orkestrel/test'
 import { IdlePacer } from '@src/browser'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
-// IdlePacer runs in real Chromium. A host global is wrapped only to read what the face asked of
-// it; the wrapper delegates to the real primitive and `vi.unstubAllGlobals` restores it.
-
-afterEach(() => {
-	vi.unstubAllGlobals()
-})
+// IdlePacer runs in real Chromium. A host global is replaced only by a wrapper that delegates to
+// the real primitive and reads what the face asked of it; `afterEach` restores each original.
 
 describe('IdlePacer', () => {
+	const originals = createRecorder<readonly [string, unknown]>()
+
+	afterEach(() => {
+		for (const [name, value] of originals.calls) {
+			Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+		}
+	})
+
 	it('exposes the idle callback pair in this Chromium', () => {
 		expect(typeof Reflect.get(globalThis, 'requestIdleCallback')).toBe('function')
 		expect(typeof Reflect.get(globalThis, 'cancelIdleCallback')).toBe('function')
@@ -29,9 +33,14 @@ describe('IdlePacer', () => {
 		it('requests one idle callback from the host', async () => {
 			const requests = createRecorder<readonly unknown[]>()
 			const request = Reflect.get(globalThis, 'requestIdleCallback')
-			vi.stubGlobal('requestIdleCallback', (callback: () => void) => {
-				requests.handler(callback)
-				return Reflect.apply(request, globalThis, [callback])
+			originals.handler('requestIdleCallback', request)
+			Object.defineProperty(globalThis, 'requestIdleCallback', {
+				value: (callback: () => void) => {
+					requests.handler(callback)
+					return Reflect.apply(request, globalThis, [callback])
+				},
+				configurable: true,
+				writable: true,
 			})
 			await new IdlePacer().yield()
 			expect(requests.count).toBe(1)
@@ -40,26 +49,33 @@ describe('IdlePacer', () => {
 		it.each(['user', 'normal', 'background'] satisfies readonly FlowPacerPriority[])(
 			'resolves under the %s priority as if none were given',
 			async (priority) => {
-				const options = createRecorder<readonly unknown[]>()
+				const rests = createRecorder<readonly unknown[]>()
 				const request = Reflect.get(globalThis, 'requestIdleCallback')
-				vi.stubGlobal(
-					'requestIdleCallback',
-					(callback: () => void, ...rest: readonly unknown[]) => {
-						options.handler(...rest)
+				originals.handler('requestIdleCallback', request)
+				Object.defineProperty(globalThis, 'requestIdleCallback', {
+					value: (callback: () => void, ...rest: readonly unknown[]) => {
+						rests.handler(...rest)
 						return Reflect.apply(request, globalThis, [callback])
 					},
-				)
+					configurable: true,
+					writable: true,
+				})
 				await expect(new IdlePacer().yield({ priority })).resolves.toBeUndefined()
-				expect(options.calls).toEqual([[]])
+				expect(rests.calls).toEqual([[]])
 			},
 		)
 
 		it('rejects a call whose signal is already aborted with the exact reason and requests no callback', async () => {
 			const requests = createRecorder<readonly unknown[]>()
 			const request = Reflect.get(globalThis, 'requestIdleCallback')
-			vi.stubGlobal('requestIdleCallback', (callback: () => void) => {
-				requests.handler(callback)
-				return Reflect.apply(request, globalThis, [callback])
+			originals.handler('requestIdleCallback', request)
+			Object.defineProperty(globalThis, 'requestIdleCallback', {
+				value: (callback: () => void) => {
+					requests.handler(callback)
+					return Reflect.apply(request, globalThis, [callback])
+				},
+				configurable: true,
+				writable: true,
 			})
 			const controller = new AbortController()
 			const reason = new Error('aborted before the call')
@@ -74,19 +90,29 @@ describe('IdlePacer', () => {
 			const fired = createRecorder<readonly [string]>()
 			const request = Reflect.get(globalThis, 'requestIdleCallback')
 			const cancel = Reflect.get(globalThis, 'cancelIdleCallback')
-			vi.stubGlobal('requestIdleCallback', (callback: () => void) => {
-				const handle: number = Reflect.apply(request, globalThis, [
-					() => {
-						fired.handler('callback')
-						callback()
-					},
-				])
-				handles.handler(handle)
-				return handle
+			originals.handler('requestIdleCallback', request)
+			originals.handler('cancelIdleCallback', cancel)
+			Object.defineProperty(globalThis, 'requestIdleCallback', {
+				value: (callback: () => void) => {
+					const handle: number = Reflect.apply(request, globalThis, [
+						() => {
+							fired.handler('callback')
+							callback()
+						},
+					])
+					handles.handler(handle)
+					return handle
+				},
+				configurable: true,
+				writable: true,
 			})
-			vi.stubGlobal('cancelIdleCallback', (handle: number) => {
-				cancels.handler(handle)
-				return Reflect.apply(cancel, globalThis, [handle])
+			Object.defineProperty(globalThis, 'cancelIdleCallback', {
+				value: (handle: number) => {
+					cancels.handler(handle)
+					return Reflect.apply(cancel, globalThis, [handle])
+				},
+				configurable: true,
+				writable: true,
 			})
 			const controller = new AbortController()
 			const reason = { code: 'CANCELLED' }
@@ -111,7 +137,12 @@ describe('IdlePacer', () => {
 		it.each(['requestIdleCallback', 'cancelIdleCallback'])(
 			'resumes through a macrotask when `%s` is absent',
 			async (name) => {
-				vi.stubGlobal(name, undefined)
+				originals.handler(name, Reflect.get(globalThis, name))
+				Object.defineProperty(globalThis, name, {
+					value: undefined,
+					configurable: true,
+					writable: true,
+				})
 				const order = createRecorder<readonly [string]>()
 				const pending = new IdlePacer().yield().then(() => order.handler('yield'))
 				queueMicrotask(() => order.handler('microtask'))
@@ -120,8 +151,35 @@ describe('IdlePacer', () => {
 			},
 		)
 
+		it('requests no idle callback when only `cancelIdleCallback` is absent', async () => {
+			const requests = createRecorder<readonly unknown[]>()
+			const request = Reflect.get(globalThis, 'requestIdleCallback')
+			originals.handler('requestIdleCallback', request)
+			originals.handler('cancelIdleCallback', Reflect.get(globalThis, 'cancelIdleCallback'))
+			Object.defineProperty(globalThis, 'requestIdleCallback', {
+				value: (callback: () => void) => {
+					requests.handler(callback)
+					return Reflect.apply(request, globalThis, [callback])
+				},
+				configurable: true,
+				writable: true,
+			})
+			Object.defineProperty(globalThis, 'cancelIdleCallback', {
+				value: undefined,
+				configurable: true,
+				writable: true,
+			})
+			await new IdlePacer().yield()
+			expect(requests.count).toBe(0)
+		})
+
 		it('rejects with the exact reason when the idle callback pair is absent', async () => {
-			vi.stubGlobal('requestIdleCallback', undefined)
+			originals.handler('requestIdleCallback', Reflect.get(globalThis, 'requestIdleCallback'))
+			Object.defineProperty(globalThis, 'requestIdleCallback', {
+				value: undefined,
+				configurable: true,
+				writable: true,
+			})
 			const controller = new AbortController()
 			const reason = new Error('fallback abort')
 			const pending = new IdlePacer().yield({ signal: controller.signal })

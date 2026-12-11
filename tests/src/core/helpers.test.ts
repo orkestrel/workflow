@@ -43,6 +43,20 @@ import {
 	WorkflowError,
 	wrapStoreError,
 } from '@src/core'
+import type { WorkflowEntry } from '@src/core'
+import {
+	admitJSONValue,
+	buildArgumentError,
+	buildClaimError,
+	buildEntryId,
+	buildEntryQuery,
+	buildRowFaultError,
+	buildRowMismatchError,
+	ENTRY_SEQUENCE_WIDTH,
+	isWorkflowEntry,
+	matchesEntryRow,
+	wrapJournalError,
+} from '@src/core'
 import { FAULT_TEXT_LIMIT } from '@orkestrel/contract'
 import { QueueError } from '@orkestrel/queue'
 import { createAtom, createCompound, createRule } from '@orkestrel/reason'
@@ -1402,5 +1416,228 @@ describe('generateAttempts', () => {
 		first.next()
 		first.next()
 		expect([second.next().value, first.next().value, second.next().value]).toEqual([1, 3, 2])
+	})
+})
+
+// === Stores
+
+const STORED_ENTRY: WorkflowEntry = {
+	id: 'release:0000000000000009',
+	run: 'release',
+	sequence: 9,
+	event: 'pause',
+	owner: 'writer-a',
+	timestamp: 1_009,
+	path: [],
+}
+
+describe('buildEntryId', () => {
+	it('pads the sequence to the digit count of the largest safe integer', () => {
+		expect([
+			ENTRY_SEQUENCE_WIDTH,
+			buildEntryId('release', 0),
+			buildEntryId('release', 10),
+			buildEntryId('release', Number.MAX_SAFE_INTEGER),
+		]).toEqual([
+			16,
+			'release:0000000000000000',
+			'release:0000000000000010',
+			'release:9007199254740991',
+		])
+	})
+
+	it('sorts the ids of one run as text in sequence order, which unpadded ids do not', () => {
+		const sequences = [100, 9, Number.MAX_SAFE_INTEGER, 10, 0]
+		const padded = sequences.map((sequence) => buildEntryId('release', sequence)).toSorted()
+		const unpadded = sequences.map((sequence) => `release:${sequence}`).toSorted()
+		expect(padded).toEqual(
+			[0, 9, 10, 100, Number.MAX_SAFE_INTEGER].map((sequence) => buildEntryId('release', sequence)),
+		)
+		expect(unpadded).toEqual([
+			'release:0',
+			'release:10',
+			'release:100',
+			'release:9',
+			'release:9007199254740991',
+		])
+	})
+})
+
+describe('buildEntryQuery', () => {
+	it('reads every id of the run from the opening entry when no bound is given', () => {
+		expect(buildEntryQuery('release')).toEqual({
+			conditions: [
+				{
+					column: 'id',
+					operator: 'from',
+					values: ['release:0000000000000000'],
+					connector: 'and',
+				},
+				{
+					column: 'id',
+					operator: 'to',
+					values: ['release:9007199254740991'],
+					connector: 'and',
+				},
+				{ column: 'run', operator: 'equals', values: ['release'], connector: 'and' },
+			],
+			order: [{ column: 'id', direction: 'ascending' }],
+		})
+	})
+
+	it('reads only the ids above the bound when one is given', () => {
+		expect(buildEntryQuery('release', 4).conditions?.[0]).toEqual({
+			column: 'id',
+			operator: 'above',
+			values: ['release:0000000000000004'],
+			connector: 'and',
+		})
+	})
+})
+
+describe('admitJSONValue', () => {
+	it('returns an owned, deeply frozen copy of an admitted value', () => {
+		const admitted = admitJSONValue(STORED_ENTRY, isWorkflowEntry, 'RESTORE', 'Journal entry')
+		const owned = [admitted].flatMap((result) => (result.success ? [result.value] : []))
+		expect(owned).toEqual([STORED_ENTRY])
+		expect(
+			owned.flatMap((value) => [Object.is(value, STORED_ENTRY), Object.isFrozen(value.path)]),
+		).toEqual([false, true])
+	})
+
+	it('refuses a value the guard rejects with the given code', () => {
+		const refused = admitJSONValue(
+			{ ...STORED_ENTRY, owner: '' },
+			isWorkflowEntry,
+			'RESTORE',
+			'Journal entry',
+		)
+		expect(refused).toMatchObject({
+			success: false,
+			error: { name: 'WorkflowError', code: 'RESTORE', message: 'Journal entry is malformed' },
+		})
+	})
+
+	it('refuses a value that is not plain JSON data, keeping the read failure as cause', () => {
+		const refused = admitJSONValue(
+			{ ...STORED_ENTRY, timestamp: Number.NaN },
+			isWorkflowEntry,
+			'INVARIANT',
+			'Journal entry',
+		)
+		expect(refused).toMatchObject({
+			success: false,
+			error: {
+				name: 'WorkflowError',
+				code: 'INVARIANT',
+				message: 'Journal entry is not plain JSON data',
+				cause: expect.any(Error),
+			},
+		})
+	})
+})
+
+describe('matchesEntryRow', () => {
+	it('accepts a row whose key columns equal the entry fields', () => {
+		expect(
+			matchesEntryRow(
+				{ id: STORED_ENTRY.id, run: 'release', sequence: 9, entry: {} },
+				STORED_ENTRY,
+			),
+		).toBe(true)
+	})
+
+	it.each([
+		['id', { id: 'release:9', run: 'release', sequence: 9, entry: {} }],
+		['run', { id: STORED_ENTRY.id, run: 'release:x', sequence: 9, entry: {} }],
+		['sequence', { id: STORED_ENTRY.id, run: 'release', sequence: 10, entry: {} }],
+	])('refuses a row whose %s column disagrees with the entry', (_, row) => {
+		expect(matchesEntryRow(row, STORED_ENTRY)).toBe(false)
+	})
+})
+
+describe('buildClaimError', () => {
+	it('builds a `CLAIM` error naming the stored id and keeping the refusal as cause', () => {
+		const refusal = new Error('duplicate key')
+		const claim = buildClaimError(STORED_ENTRY.id, refusal)
+		expect(claim).toMatchObject({
+			name: 'WorkflowError',
+			code: 'CLAIM',
+			message: 'Journal entry "release:0000000000000009" is already stored',
+			context: { id: STORED_ENTRY.id },
+		})
+		expect(claim.cause).toBe(refusal)
+	})
+})
+
+describe('wrapJournalError', () => {
+	it('wraps a foreign rejection in a `STORAGE` error carrying it as cause beside the operation and the id', () => {
+		const fault = new Error('disk full')
+		const wrapped = wrapJournalError(fault, 'load', 'release')
+		expect(wrapped).toMatchObject({
+			name: 'WorkflowError',
+			code: 'STORAGE',
+			message: 'Journal store load failed for "release"',
+			context: { operation: 'load', id: 'release' },
+		})
+		expect(wrapped.cause).toBe(fault)
+	})
+
+	it('omits the id from a `clear` failure', () => {
+		const wrapped = wrapJournalError(new Error('disk full'), 'clear')
+		expect([wrapped.message, wrapped.context]).toEqual([
+			'Journal store clear failed',
+			{ operation: 'clear' },
+		])
+	})
+
+	it('returns a `WorkflowError` instance unchanged', () => {
+		const corrupt = new WorkflowError('row is corrupt', { code: 'RESTORE' })
+		expect(wrapJournalError(corrupt, 'load', 'release')).toBe(corrupt)
+	})
+
+	it('wraps a revoked proxy without reading it', () => {
+		const { proxy, revoke } = Proxy.revocable({}, {})
+		revoke()
+		const wrapped = wrapJournalError(proxy, 'save', STORED_ENTRY.id)
+		expect([wrapped.code, Object.is(wrapped.cause, proxy)]).toEqual(['STORAGE', true])
+	})
+})
+
+describe('buildArgumentError', () => {
+	it('builds an `INVARIANT` error naming the method, the argument, the value, and what to send', () => {
+		expect(
+			buildArgumentError('Journal store load', 'after', -1, 'a non-negative safe integer'),
+		).toMatchObject({
+			name: 'WorkflowError',
+			code: 'INVARIANT',
+			message: 'Journal store load refused the after argument -1; send a non-negative safe integer',
+			context: { door: 'Journal store load', argument: 'after' },
+		})
+	})
+})
+
+describe('buildRowFaultError', () => {
+	it('builds a `RESTORE` error naming the read and keeping the database refusal as cause', () => {
+		const refusal = new Error('row fails the table contract')
+		const fault = buildRowFaultError('Journal', 'release', refusal)
+		expect(fault).toMatchObject({
+			name: 'WorkflowError',
+			code: 'RESTORE',
+			message: 'Journal row read for "release" fails the table contract',
+			context: { id: 'release' },
+		})
+		expect(fault.cause).toBe(refusal)
+	})
+})
+
+describe('buildRowMismatchError', () => {
+	it('builds a `RESTORE` error naming the row key and the id its value carries', () => {
+		expect(buildRowMismatchError('Snapshot', 'release', 'hotfix')).toMatchObject({
+			name: 'WorkflowError',
+			code: 'RESTORE',
+			message: 'Snapshot row "release" disagrees with the value it holds, "hotfix"',
+			context: { key: 'release', stored: 'hotfix' },
+		})
 	})
 })

@@ -1064,6 +1064,71 @@ describe('entity import set', () => {
 	})
 })
 
+// === Stores
+
+describe('store import set', () => {
+	const storeDirectory = new URL('../src/core/stores/', import.meta.url)
+	const STORE_MODULES = [
+		'InMemoryWorkflowJournalStore.ts',
+		'DatabaseWorkflowJournalStore.ts',
+		'InMemoryWorkflowSnapshotStore.ts',
+		'DatabaseWorkflowSnapshotStore.ts',
+	]
+	const KIND_MODULES = [
+		'types.ts',
+		'constants.ts',
+		'errors.ts',
+		'helpers.ts',
+		'validators.ts',
+		'cloners.ts',
+	]
+	const ALLOWED_PACKAGES = ['@orkestrel/contract', '@orkestrel/database']
+
+	it('imports only the contract and database packages, the kind files, and its own modules', () => {
+		const moduleEntries = STORE_MODULES.map((path) => ({
+			path,
+			text: readFileSync(new URL(path, storeDirectory), 'utf8'),
+		}))
+		const plantedEntries = [
+			{
+				path: 'planted.ts',
+				text: "import { isDatabaseError } from '@orkestrel/database'\nimport { createSQLiteDriver } from '@orkestrel/database/server'\nimport { createQueue } from '@orkestrel/queue'\nimport { Workflow } from '../Workflow.js'\nimport { createWorkflowStorage } from '../factories.js'\nimport { buildEntryId } from '../helpers.js'\nimport { InMemoryWorkflowJournalStore } from './InMemoryWorkflowJournalStore.js'\n",
+			},
+		]
+		const [findings, control] = [moduleEntries, plantedEntries].map((entries) =>
+			entries.flatMap((entry) =>
+				scanImports(entry.text).flatMap((finding) => {
+					const kind = finding.specifier.startsWith('../')
+					const sibling = finding.specifier.startsWith('./')
+					const file = finding.specifier.replace(/^\.{1,2}\//u, '').replace(/\.js$/u, '.ts')
+					const permitted =
+						(kind && KIND_MODULES.includes(file)) ||
+						(sibling && STORE_MODULES.includes(file)) ||
+						(!kind && !sibling && ALLOWED_PACKAGES.includes(finding.specifier))
+					return permitted ? [] : [`${entry.path} ${finding.specifier}`]
+				}),
+			),
+		)
+		expect(findings).toStrictEqual([])
+		expect(control).toStrictEqual([
+			'planted.ts @orkestrel/database/server',
+			'planted.ts @orkestrel/queue',
+			'planted.ts ../Workflow.js',
+			'planted.ts ../factories.js',
+		])
+		expect(moduleEntries.map((entry) => scanImports(entry.text).length)).not.toContain(0)
+	})
+
+	it('reads no host global in a store module', () => {
+		const [findings, control] = [
+			STORE_MODULES.map((path) => readFileSync(new URL(path, storeDirectory), 'utf8')),
+			['const stamp = Date.now()\nconst id = crypto.randomUUID()\n'],
+		].map((texts) => texts.flatMap((text) => scanHostGlobals(text)))
+		expect(findings).toStrictEqual([])
+		expect(control).toStrictEqual(['Date', 'crypto'])
+	})
+})
+
 describe('lifecycle readback', () => {
 	const glossary = {
 		labels: {

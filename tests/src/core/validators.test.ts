@@ -24,7 +24,9 @@ import {
 	isSnapshotStore,
 	isWorkflow,
 } from '@src/core'
+import { isSequence, isWorkflowDatabase, isWorkflowEntry, WORKFLOW_TABLES } from '@src/core'
 import { createAbort } from '@orkestrel/abort'
+import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
 import { createLogicalReasoner, createReason } from '@orkestrel/reason'
 import { describe, expect, it } from 'vitest'
 
@@ -918,4 +920,188 @@ describe('isAttempt', () => {
 			expect(isAttempt(value)).toBe(false)
 		},
 	)
+})
+
+// === Stores
+
+const PAUSE_ENTRY = {
+	id: 'release:0000000000000009',
+	run: 'release',
+	sequence: 9,
+	event: 'pause',
+	owner: 'writer-a',
+	timestamp: 1_009,
+	path: [],
+}
+const ENTRY_AT = { owner: 'writer-a', timestamp: 1_000, run: 'release' }
+
+describe('isSequence', () => {
+	it.each([0, 9, Number.MAX_SAFE_INTEGER])('accepts %s', (value) => {
+		expect(isSequence(value)).toBe(true)
+	})
+
+	it.each([-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1, '1'])(
+		'rejects %s',
+		(value) => {
+			expect(isSequence(value)).toBe(false)
+		},
+	)
+})
+
+describe('isWorkflowEntry', () => {
+	it.for<[string, unknown]>([
+		['a workflow `pause` entry', PAUSE_ENTRY],
+		[
+			'an `execute` entry carrying the snapshot of its run',
+			{
+				...ENTRY_AT,
+				id: 'release:0000000000000000',
+				sequence: 0,
+				event: 'execute',
+				path: [],
+				snapshot: WORKFLOW_SNAPSHOT,
+			},
+		],
+		[
+			'a task `start` entry carrying its rule and attempt',
+			{
+				...ENTRY_AT,
+				id: 'release:0000000000000001',
+				sequence: 1,
+				event: 'start',
+				rule: 'taskLifecycle-1',
+				path: ['build', 'compile'],
+				attempt: 1,
+			},
+		],
+		[
+			'a task `complete` entry carrying its result',
+			{
+				...ENTRY_AT,
+				id: 'release:0000000000000002',
+				sequence: 2,
+				event: 'complete',
+				path: ['build', 'compile'],
+				result: COMPLETED_RESULT,
+			},
+		],
+		[
+			'a phase `skip` entry',
+			{ ...ENTRY_AT, id: 'release:0000000000000003', sequence: 3, event: 'skip', path: ['build'] },
+		],
+		[
+			'an `add` entry carrying a definition and an index',
+			{
+				...ENTRY_AT,
+				id: 'release:0000000000000004',
+				sequence: 4,
+				event: 'add',
+				path: ['build'],
+				definition: { id: 'lint', name: 'Lint' },
+				index: 0,
+			},
+		],
+		[
+			'a `move` entry carrying an index',
+			{
+				...ENTRY_AT,
+				id: 'release:0000000000000005',
+				sequence: 5,
+				event: 'move',
+				path: ['build', 'lint'],
+				index: 1,
+			},
+		],
+		[
+			'an `update` entry carrying a patch',
+			{
+				...ENTRY_AT,
+				id: 'release:0000000000000006',
+				sequence: 6,
+				event: 'update',
+				path: ['build', 'lint'],
+				patch: { name: 'Lint sources' },
+			},
+		],
+	])('accepts %s', ([, value]) => {
+		expect(isWorkflowEntry(value)).toBe(true)
+	})
+
+	it.for<[string, unknown]>([
+		['a missing owner', { ...PAUSE_ENTRY, owner: undefined }],
+		['an empty owner', { ...PAUSE_ENTRY, owner: '' }],
+		['an empty run', { ...PAUSE_ENTRY, run: '', id: ':0000000000000009' }],
+		['an unpadded id', { ...PAUSE_ENTRY, id: 'release:9' }],
+		['an id of another sequence', { ...PAUSE_ENTRY, id: 'release:0000000000000010' }],
+		['a negative sequence', { ...PAUSE_ENTRY, sequence: -1 }],
+		['an unknown event', { ...PAUSE_ENTRY, event: 'resend' }],
+		['an empty rule', { ...PAUSE_ENTRY, rule: '' }],
+		['a negative timestamp', { ...PAUSE_ENTRY, timestamp: -1 }],
+		['an undeclared member', { ...PAUSE_ENTRY, region: 'eu' }],
+		['a path of three ids', { ...PAUSE_ENTRY, event: 'skip', path: ['build', 'compile', 'emit'] }],
+		['a path holding an empty id', { ...PAUSE_ENTRY, event: 'skip', path: [''] }],
+		['a `pause` entry on a phase', { ...PAUSE_ENTRY, path: ['build'] }],
+		[
+			'a rule on a structural edit',
+			{ ...PAUSE_ENTRY, event: 'remove', path: ['build'], rule: 'r' },
+		],
+		[
+			'an attempt on a phase start',
+			{ ...PAUSE_ENTRY, event: 'start', path: ['build'], attempt: 1 },
+		],
+		['an attempt of 0', { ...PAUSE_ENTRY, event: 'start', path: ['build', 'compile'], attempt: 0 }],
+		['a result on a `skip` entry', { ...PAUSE_ENTRY, event: 'skip', result: COMPLETED_RESULT }],
+		['an `execute` entry without a snapshot', { ...PAUSE_ENTRY, event: 'execute' }],
+		[
+			'an `execute` entry carrying the snapshot of another run',
+			{ ...PAUSE_ENTRY, event: 'execute', snapshot: { ...WORKFLOW_SNAPSHOT, id: 'hotfix' } },
+		],
+		['a snapshot on a `pause` entry', { ...PAUSE_ENTRY, snapshot: WORKFLOW_SNAPSHOT }],
+		[
+			'an `add` entry without an index',
+			{ ...PAUSE_ENTRY, event: 'add', definition: { id: 'lint' } },
+		],
+		[
+			'an `add` entry whose definition has no id',
+			{ ...PAUSE_ENTRY, event: 'add', definition: {}, index: 0 },
+		],
+		['an index on a `pause` entry', { ...PAUSE_ENTRY, index: 0 }],
+		['an `update` entry with an empty patch', { ...PAUSE_ENTRY, event: 'update', patch: {} }],
+		['a patch on a `pause` entry', { ...PAUSE_ENTRY, patch: { name: 'Lint' } }],
+		['a string', 'release:0000000000000009'],
+		['a null value', null],
+	])('rejects %s', ([, value]) => {
+		expect(isWorkflowEntry(value)).toBe(false)
+	})
+
+	it('returns false when reading a member throws', () => {
+		expect(isWorkflowEntry(Object.defineProperty({ ...PAUSE_ENTRY }, 'owner', UNREADABLE))).toBe(
+			false,
+		)
+	})
+})
+
+describe('isWorkflowDatabase', () => {
+	it('accepts a database and a structural value whose `table` member is a prototype method', () => {
+		const database = createDatabase({ driver: createInMemoryDriver(), tables: WORKFLOW_TABLES })
+		expect([
+			isWorkflowDatabase(database),
+			isWorkflowDatabase(Object.create({ table: Math.abs })),
+		]).toEqual([true, true])
+	})
+
+	it.for<[string, unknown]>([
+		['an empty object', {}],
+		['a `table` member that is no function', { table: 'entries' }],
+		['a null value', null],
+		['a string', 'database'],
+	])('rejects %s', ([, value]) => {
+		expect(isWorkflowDatabase(value)).toBe(false)
+	})
+
+	it('rejects a revoked proxy', () => {
+		const { proxy, revoke } = Proxy.revocable({ table: Math.abs }, {})
+		revoke()
+		expect(isWorkflowDatabase(proxy)).toBe(false)
+	})
 })

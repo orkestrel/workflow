@@ -2,7 +2,7 @@ import * as entry from '@src/core'
 import { describe, expect, it } from 'vitest'
 
 describe('src core entry', () => {
-	it('exports exactly the runtime names of the data, lifecycle, substrate, and entity groups of the core entry', () => {
+	it('exports exactly the runtime names of the data, lifecycle, substrate, entity, and store groups of the core entry', () => {
 		expect(Object.keys(entry).toSorted()).toStrictEqual(
 			[
 				'ADMISSION_SUBJECTS',
@@ -112,6 +112,32 @@ describe('src core entry', () => {
 				'silenceContract',
 				'silenceShape',
 				'wrapStoreError',
+				// === Stores
+				'DatabaseWorkflowJournalStore',
+				'DatabaseWorkflowSnapshotStore',
+				'ENTRY_SEQUENCE_WIDTH',
+				'InMemoryWorkflowJournalStore',
+				'InMemoryWorkflowSnapshotStore',
+				'WORKFLOW_ENTRY_EVENTS',
+				'WORKFLOW_TABLES',
+				'admitJSONValue',
+				'buildArgumentError',
+				'buildClaimError',
+				'buildEntryId',
+				'buildEntryQuery',
+				'buildRowFaultError',
+				'buildRowMismatchError',
+				'createDatabaseWorkflowJournalStore',
+				'createDatabaseWorkflowSnapshotStore',
+				'createInMemoryWorkflowJournalStore',
+				'createInMemoryWorkflowSnapshotStore',
+				'createInMemoryWorkflowStorage',
+				'createWorkflowStorage',
+				'isSequence',
+				'isWorkflowDatabase',
+				'isWorkflowEntry',
+				'matchesEntryRow',
+				'wrapJournalError',
 			].toSorted(),
 		)
 	})

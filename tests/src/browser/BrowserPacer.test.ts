@@ -1,16 +1,20 @@
 import type { FlowPacerPriority } from '@src/core'
 import { createRecorder, waitForDelay } from '@orkestrel/test'
 import { BrowserPacer, POST_TASK_PRIORITY } from '@src/browser'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
-// BrowserPacer runs in real Chromium. A host global is wrapped only to read what the face asked
-// of it; the wrapper delegates to the real primitive and `vi.unstubAllGlobals` restores it.
-
-afterEach(() => {
-	vi.unstubAllGlobals()
-})
+// BrowserPacer runs in real Chromium. A host global is replaced only by a wrapper that delegates
+// to the real primitive and reads what the face asked of it; `afterEach` restores each original.
 
 describe('BrowserPacer', () => {
+	const originals = createRecorder<readonly [string, unknown]>()
+
+	afterEach(() => {
+		for (const [name, value] of originals.calls) {
+			Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+		}
+	})
+
 	it('exposes the prioritized task scheduling API in this Chromium', () => {
 		const candidate: unknown = Reflect.get(globalThis, 'scheduler')
 		expect(typeof Reflect.get(Object(candidate), 'postTask')).toBe('function')
@@ -31,11 +35,16 @@ describe('BrowserPacer', () => {
 			const posts = createRecorder<readonly [string | undefined]>()
 			const scheduler = Reflect.get(globalThis, 'scheduler')
 			const postTask = Reflect.get(scheduler, 'postTask')
-			vi.stubGlobal('scheduler', {
-				postTask: (callback: () => void, options: { readonly priority?: string }) => {
-					posts.handler(options.priority)
-					return Reflect.apply(postTask, scheduler, [callback, options])
+			originals.handler('scheduler', scheduler)
+			Object.defineProperty(globalThis, 'scheduler', {
+				value: {
+					postTask: (callback: () => void, options: { readonly priority?: string }) => {
+						posts.handler(options.priority)
+						return Reflect.apply(postTask, scheduler, [callback, options])
+					},
 				},
+				configurable: true,
+				writable: true,
 			})
 			await new BrowserPacer().yield()
 			expect(posts.count).toBe(1)
@@ -45,17 +54,22 @@ describe('BrowserPacer', () => {
 			['user', 'user-blocking'],
 			['normal', 'user-visible'],
 			['background', 'background'],
-		] satisfies readonly (readonly [FlowPacerPriority, string])[])(
+		] satisfies ReadonlyArray<readonly [FlowPacerPriority, string]>)(
 			'posts the %s priority as the %s host priority',
 			async (priority, expected) => {
 				const posts = createRecorder<readonly [string | undefined]>()
 				const scheduler = Reflect.get(globalThis, 'scheduler')
 				const postTask = Reflect.get(scheduler, 'postTask')
-				vi.stubGlobal('scheduler', {
-					postTask: (callback: () => void, options: { readonly priority?: string }) => {
-						posts.handler(options.priority)
-						return Reflect.apply(postTask, scheduler, [callback, options])
+				originals.handler('scheduler', scheduler)
+				Object.defineProperty(globalThis, 'scheduler', {
+					value: {
+						postTask: (callback: () => void, options: { readonly priority?: string }) => {
+							posts.handler(options.priority)
+							return Reflect.apply(postTask, scheduler, [callback, options])
+						},
 					},
+					configurable: true,
+					writable: true,
 				})
 				await new BrowserPacer().yield({ priority })
 				expect(posts.calls).toEqual([[expected]])
@@ -67,11 +81,16 @@ describe('BrowserPacer', () => {
 			const posts = createRecorder<readonly [string | undefined]>()
 			const scheduler = Reflect.get(globalThis, 'scheduler')
 			const postTask = Reflect.get(scheduler, 'postTask')
-			vi.stubGlobal('scheduler', {
-				postTask: (callback: () => void, options: { readonly priority?: string }) => {
-					posts.handler(options.priority)
-					return Reflect.apply(postTask, scheduler, [callback, options])
+			originals.handler('scheduler', scheduler)
+			Object.defineProperty(globalThis, 'scheduler', {
+				value: {
+					postTask: (callback: () => void, options: { readonly priority?: string }) => {
+						posts.handler(options.priority)
+						return Reflect.apply(postTask, scheduler, [callback, options])
+					},
 				},
+				configurable: true,
+				writable: true,
 			})
 			await new BrowserPacer().yield()
 			expect(posts.calls).toEqual([['user-visible']])
@@ -81,11 +100,16 @@ describe('BrowserPacer', () => {
 			const posts = createRecorder<readonly unknown[]>()
 			const scheduler = Reflect.get(globalThis, 'scheduler')
 			const postTask = Reflect.get(scheduler, 'postTask')
-			vi.stubGlobal('scheduler', {
-				postTask: (callback: () => void, options: unknown) => {
-					posts.handler(options)
-					return Reflect.apply(postTask, scheduler, [callback, options])
+			originals.handler('scheduler', scheduler)
+			Object.defineProperty(globalThis, 'scheduler', {
+				value: {
+					postTask: (callback: () => void, options: unknown) => {
+						posts.handler(options)
+						return Reflect.apply(postTask, scheduler, [callback, options])
+					},
 				},
+				configurable: true,
+				writable: true,
 			})
 			const controller = new AbortController()
 			const reason = new Error('aborted before the call')
@@ -98,21 +122,37 @@ describe('BrowserPacer', () => {
 			const signals = createRecorder<readonly [AbortSignal]>()
 			const scheduler = Reflect.get(globalThis, 'scheduler')
 			const postTask = Reflect.get(scheduler, 'postTask')
-			vi.stubGlobal('scheduler', {
-				postTask: (callback: () => void, options: { readonly signal: AbortSignal }) => {
-					signals.handler(options.signal)
-					return Reflect.apply(postTask, scheduler, [callback, options])
+			originals.handler('scheduler', scheduler)
+			Object.defineProperty(globalThis, 'scheduler', {
+				value: {
+					postTask: (callback: () => void, options: { readonly signal: AbortSignal }) => {
+						signals.handler(options.signal)
+						return Reflect.apply(postTask, scheduler, [callback, options])
+					},
 				},
+				configurable: true,
+				writable: true,
 			})
 			const controller = new AbortController()
 			const reason = { code: 'CANCELLED' }
 			const pending = new BrowserPacer().yield({ signal: controller.signal })
-			const [[posted]] = signals.calls
+			const [posted] = signals.calls.flat()
 			expect(posted?.aborted).toBe(false)
 			controller.abort(reason)
 			await expect(pending).rejects.toBe(reason)
 			expect(posted?.aborted).toBe(true)
 			expect(posted).not.toBe(controller.signal)
+		})
+
+		it('rejects with the exact host failure when the posted task rejects', async () => {
+			const failure = new Error('host refused the task')
+			originals.handler('scheduler', Reflect.get(globalThis, 'scheduler'))
+			Object.defineProperty(globalThis, 'scheduler', {
+				value: { postTask: () => Promise.reject(failure) },
+				configurable: true,
+				writable: true,
+			})
+			await expect(new BrowserPacer().yield()).rejects.toBe(failure)
 		})
 
 		it('rejects with the platform abort error on a bare abort', async () => {
@@ -138,7 +178,12 @@ describe('BrowserPacer', () => {
 		})
 
 		it('resumes through a macrotask when the host scheduler is absent', async () => {
-			vi.stubGlobal('scheduler', undefined)
+			originals.handler('scheduler', Reflect.get(globalThis, 'scheduler'))
+			Object.defineProperty(globalThis, 'scheduler', {
+				value: undefined,
+				configurable: true,
+				writable: true,
+			})
 			const order = createRecorder<readonly [string]>()
 			const pending = new BrowserPacer().yield().then(() => order.handler('yield'))
 			queueMicrotask(() => order.handler('microtask'))
@@ -147,12 +192,22 @@ describe('BrowserPacer', () => {
 		})
 
 		it('resumes through a macrotask when the host scheduler lacks `postTask`', async () => {
-			vi.stubGlobal('scheduler', {})
+			originals.handler('scheduler', Reflect.get(globalThis, 'scheduler'))
+			Object.defineProperty(globalThis, 'scheduler', {
+				value: {},
+				configurable: true,
+				writable: true,
+			})
 			await expect(new BrowserPacer().yield({ priority: 'user' })).resolves.toBeUndefined()
 		})
 
 		it('rejects with the exact reason when the host scheduler is absent', async () => {
-			vi.stubGlobal('scheduler', undefined)
+			originals.handler('scheduler', Reflect.get(globalThis, 'scheduler'))
+			Object.defineProperty(globalThis, 'scheduler', {
+				value: undefined,
+				configurable: true,
+				writable: true,
+			})
 			const controller = new AbortController()
 			const reason = new Error('fallback abort')
 			const pending = new BrowserPacer().yield({ signal: controller.signal })

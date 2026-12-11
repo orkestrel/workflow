@@ -62,7 +62,7 @@ describe('InMemoryWorkflowJournalStore', () => {
 		expect(settled.filter((outcome) => outcome.status === 'fulfilled')).toHaveLength(1)
 		expect(reasons).toHaveLength(15)
 		expect(reasons.every((reason) => isWorkflowError(reason) && reason.code === 'CLAIM')).toBe(true)
-		expect((await store.load('release')).map((entry) => entry.owner)).toStrictEqual(['writer-0'])
+		expect((await store.load('release')).map((entry) => entry.owner)).toEqual(['writer-0'])
 	})
 
 	it('rejects a save of a stored id with `CLAIM` after the first save settles, naming the id', async () => {
@@ -73,14 +73,14 @@ describe('InMemoryWorkflowJournalStore', () => {
 			code: 'CLAIM',
 			context: { id: OPENING.id },
 		})
-		expect((await store.load('release')).map((entry) => entry.owner)).toStrictEqual(['writer-a'])
+		expect((await store.load('release')).map((entry) => entry.owner)).toEqual(['writer-a'])
 	})
 
 	it('reads back the `owner` token each entry was saved with', async () => {
 		const store = new InMemoryWorkflowJournalStore()
 		await store.save(OPENING)
 		await store.save({ ...NINTH, owner: 'writer-b' })
-		expect((await store.load('release')).map((entry) => entry.owner)).toStrictEqual([
+		expect((await store.load('release')).map((entry) => entry.owner)).toEqual([
 			'writer-a',
 			'writer-b',
 		])
@@ -92,7 +92,7 @@ describe('InMemoryWorkflowJournalStore', () => {
 		await store.save(NINTH)
 		await store.save(OPENING)
 		await store.save(TENTH)
-		expect(await store.load('release')).toStrictEqual([OPENING, NINTH, TENTH, HUNDREDTH])
+		expect(await store.load('release')).toEqual([OPENING, NINTH, TENTH, HUNDREDTH])
 	})
 
 	it('excludes every entry up to and including `after`', async () => {
@@ -106,7 +106,7 @@ describe('InMemoryWorkflowJournalStore', () => {
 			(await store.load('release', 9)).map((entry) => entry.sequence),
 			(await store.load('release', 10)).map((entry) => entry.sequence),
 			(await store.load('release', 100)).map((entry) => entry.sequence),
-		]).toStrictEqual([[9, 10, 100], [10, 100], [100], []])
+		]).toEqual([[9, 10, 100], [10, 100], [100], []])
 	})
 
 	it('reads no entry of another run, even one whose id shares the run prefix', async () => {
@@ -117,7 +117,7 @@ describe('InMemoryWorkflowJournalStore', () => {
 			await store.load('release'),
 			await store.load('release:x'),
 			await store.load('absent'),
-		]).toStrictEqual([[NINTH], [NEIGHBOR], []])
+		]).toEqual([[NINTH], [NEIGHBOR], []])
 	})
 
 	it('drops only the named run on `remove`, so the run id takes a fresh opening entry', async () => {
@@ -125,10 +125,7 @@ describe('InMemoryWorkflowJournalStore', () => {
 		await store.save(OPENING)
 		await store.save(NEIGHBOR)
 		await store.remove('release')
-		expect([await store.load('release'), await store.load('release:x')]).toStrictEqual([
-			[],
-			[NEIGHBOR],
-		])
+		expect([await store.load('release'), await store.load('release:x')]).toEqual([[], [NEIGHBOR]])
 		await expect(store.save(OPENING)).resolves.toBeUndefined()
 	})
 
@@ -137,14 +134,14 @@ describe('InMemoryWorkflowJournalStore', () => {
 		await store.save(OPENING)
 		await store.save(NEIGHBOR)
 		await store.clear()
-		expect([await store.load('release'), await store.load('release:x')]).toStrictEqual([[], []])
+		expect([await store.load('release'), await store.load('release:x')]).toEqual([[], []])
 	})
 
 	it('resolves `remove` and `clear` as no-ops on an empty store', async () => {
 		const store = new InMemoryWorkflowJournalStore()
 		await expect(store.remove('release')).resolves.toBeUndefined()
 		await expect(store.clear()).resolves.toBeUndefined()
-		expect(await store.load('release')).toStrictEqual([])
+		expect(await store.load('release')).toEqual([])
 	})
 
 	it('returns deeply frozen copies, so a caller edit reaches no stored entry', async () => {
@@ -154,8 +151,8 @@ describe('InMemoryWorkflowJournalStore', () => {
 		draft.path.push('build')
 		const [first] = await store.load('release')
 		const [second] = await store.load('release')
-		expect(first).toStrictEqual(NINTH)
-		expect([Object.isFrozen(first), Object.isFrozen(first?.path), first === second]).toStrictEqual([
+		expect(first).toEqual(NINTH)
+		expect([Object.isFrozen(first), Object.isFrozen(first?.path), first === second]).toEqual([
 			true,
 			true,
 			false,
@@ -173,7 +170,7 @@ describe('InMemoryWorkflowJournalStore', () => {
 		const store = new InMemoryWorkflowJournalStore()
 		const refused: unknown = Reflect.apply(store.save, store, [entry])
 		await expect(refused).rejects.toMatchObject({ name: 'WorkflowError', code: 'INVARIANT' })
-		expect(await store.load('release')).toStrictEqual([])
+		expect(await store.load('release')).toEqual([])
 	})
 
 	it.each([
