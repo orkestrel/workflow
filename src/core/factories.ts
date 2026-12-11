@@ -27,7 +27,7 @@ import {
 	optionalOption,
 	resolveOptions,
 } from '@orkestrel/contract'
-import { silenceContract, workflowContract } from './contracts.js'
+import { silenceContract, workflowDefinitionContract } from './contracts.js'
 import { FlowPacer } from './FlowPacer.js'
 import { FlowRunner } from './FlowRunner.js'
 import { admitDefinition, buildWorkflowOptionError, definitionToSnapshot } from './helpers.js'
@@ -68,7 +68,7 @@ export function createLifecycle(options?: LifecycleOptions): LifecycleInterface 
  * Creates a live {@link WorkflowInterface} tree from a definition, every node `pending`.
  *
  * @remarks
- * The definition is admitted whole through `workflowContract`. `bail` sets the workflow policy
+ * The definition is admitted whole through `workflowDefinitionContract`. `bail` sets the workflow policy
  * and the policy of every phase that declares none; a phase that declares its own keeps it.
  * Default: the definition `bail`, else `DEFAULT_BAIL`. `lifecycle` defaults to one built
  * evaluator the whole tree shares, and `now` to `Date.now`; every other option reaches the tree
@@ -119,7 +119,12 @@ export function createWorkflow(
 			refuse: (fault) => buildWorkflowOptionError('SCHEDULE', 'createWorkflow', fault),
 		},
 	)
-	const admitted = admitDefinition(workflowContract, definition, 'SCHEDULE', 'Workflow definition')
+	const admitted = admitDefinition(
+		workflowDefinitionContract,
+		definition,
+		'SCHEDULE',
+		'Workflow definition',
+	)
 	if (!admitted.success) throw admitted.error
 	const { bail, ...mount } = resolved
 	return new Workflow(definitionToSnapshot(admitted.value, mount.now(), bail), mount)

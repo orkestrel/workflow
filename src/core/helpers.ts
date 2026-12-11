@@ -331,7 +331,7 @@ export function matchesContext(left: WorkflowContext, right: WorkflowContext): b
  *
  * @example
  * ```ts
- * describeWorkflowFaults('Workflow definition', workflowContract.schema, [], [['phases', '1', 'id']])
+ * describeWorkflowFaults('Workflow definition', workflowDefinitionContract.schema, [], [['phases', '1', 'id']])
  * // 'Workflow definition refused; correct each line and send it again:\nRepeated ids at …'
  * ```
  */
@@ -418,7 +418,7 @@ export function scanDuplicateIds(value: unknown): ReadonlyArray<readonly string[
  *
  * @example
  * ```ts
- * const admitted = admitDefinition(workflowContract, definition, 'SCHEDULE', 'Workflow definition')
+ * const admitted = admitDefinition(workflowDefinitionContract, definition, 'SCHEDULE', 'Workflow definition')
  * if (!admitted.success) throw admitted.error
  * ```
  */
