@@ -31,7 +31,7 @@ import {
 	taskUpdateContract,
 	workflowContract,
 } from '@src/core'
-import { wrapQueueError } from '@src/core'
+import { generateAttempts, wrapQueueError } from '@src/core'
 import { FAULT_TEXT_LIMIT } from '@orkestrel/contract'
 import { QueueError } from '@orkestrel/queue'
 import { createAtom, createCompound, createRule } from '@orkestrel/reason'
@@ -936,7 +936,17 @@ describe('scanSnapshotContext', () => {
 // === Generic substrate
 
 describe('wrapQueueError', () => {
-	it.each(['invalid', 'stopped', 'timeout'] as const)(
+	it.each([
+		'invalid',
+		'duplicate',
+		'stopped',
+		'aborted',
+		'destroyed',
+		'cleared',
+		'timeout',
+		'store',
+		'cleanup',
+	] as const)(
 		'wraps a %s queue error as a `SCHEDULE` error with the queue error as its cause',
 		(code) => {
 			const error = new QueueError(`queue ${code}`, { code })
@@ -950,4 +960,23 @@ describe('wrapQueueError', () => {
 			])
 		},
 	)
+})
+
+describe('generateAttempts', () => {
+	it('yields 1, 2, and 3 on successive reads', () => {
+		const attempts = generateAttempts()
+		expect([attempts.next(), attempts.next(), attempts.next()]).toStrictEqual([
+			{ value: 1, done: false },
+			{ value: 2, done: false },
+			{ value: 3, done: false },
+		])
+	})
+
+	it('keeps two iterators independent', () => {
+		const first = generateAttempts()
+		const second = generateAttempts()
+		first.next()
+		first.next()
+		expect([second.next().value, first.next().value, second.next().value]).toEqual([1, 3, 2])
+	})
 })

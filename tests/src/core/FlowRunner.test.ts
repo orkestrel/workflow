@@ -488,6 +488,21 @@ describe('FlowRunner error attribution', () => {
 		await expect(runner.execute([1])).rejects.toBe(thrown)
 	})
 
+	it('passes a revoked proxy a handler throws through as the same object', async () => {
+		const { proxy, revoke } = Proxy.revocable({}, {})
+		revoke()
+		const runner = createFlowRunner<number, number>({
+			handler: () => {
+				throw proxy
+			},
+		})
+		const rejection: unknown = await runner.execute([1]).then(
+			() => 'resolved',
+			(error: unknown) => error,
+		)
+		expect(rejection === proxy).toBe(true)
+	})
+
 	it.each([
 		['concurrency', { concurrency: 0 }],
 		['concurrency', { concurrency: 1.5 }],
