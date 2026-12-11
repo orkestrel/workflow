@@ -183,7 +183,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 	readonly #launches = new Map<TaskInterface, Promise<unknown>>()
 	readonly #subscriptions = new Map<
 		WorkflowInterface | PhaseInterface | TaskInterface,
-		() => void
+		ReadonlyArray<() => void>
 	>()
 	#destroying: Promise<void> | undefined
 	readonly #emitter: Emitter<WorkflowRunnerEventMap>
@@ -813,15 +813,17 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		workflow.emitter.on('add', observe)
 		workflow.emitter.on('remove', forget)
 		folded.addEventListener('abort', stop, { once: true })
-		this.#subscriptions.set(workflow, () => {
-			workflow.emitter.off('stop', stopped)
-			workflow.emitter.off('skip', skipped)
-			workflow.emitter.off('pause', pause)
-			workflow.emitter.off('resume', resume)
-			workflow.emitter.off('add', observe)
-			workflow.emitter.off('remove', forget)
-			folded.removeEventListener('abort', stop)
-		})
+		this.#subscriptions.set(workflow, [
+			() => {
+				workflow.emitter.off('stop', stopped)
+				workflow.emitter.off('skip', skipped)
+				workflow.emitter.off('pause', pause)
+				workflow.emitter.off('resume', resume)
+				workflow.emitter.off('add', observe)
+				workflow.emitter.off('remove', forget)
+				folded.removeEventListener('abort', stop)
+			},
+		])
 		for (const phase of workflow.phases.phases()) this.#observe(phase)
 	}
 
@@ -845,10 +847,12 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		const skipped = this.#force.bind(this, task, 'skip')
 		task.emitter.on('stop', stopped)
 		task.emitter.on('skip', skipped)
-		this.#subscriptions.set(task, () => {
-			task.emitter.off('stop', stopped)
-			task.emitter.off('skip', skipped)
-		})
+		this.#subscriptions.set(task, [
+			() => {
+				task.emitter.off('stop', stopped)
+				task.emitter.off('skip', skipped)
+			},
+		])
 	}
 
 	// Detaches a removed phase or task, and each task a removed phase holds.
@@ -861,20 +865,11 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 
 	// Adds a release beside any the entity already holds, so one detach runs both.
 	#subscribe(entity: PhaseInterface, release: () => void): void {
-		const prior = this.#subscriptions.get(entity)
-		this.#subscriptions.set(
-			entity,
-			prior === undefined
-				? release
-				: () => {
-						prior()
-						release()
-					},
-		)
+		this.#subscriptions.set(entity, [...(this.#subscriptions.get(entity) ?? []), release])
 	}
 
 	#detach(entity: WorkflowInterface | PhaseInterface | TaskInterface): void {
-		this.#subscriptions.get(entity)?.()
+		for (const release of this.#subscriptions.get(entity) ?? []) release()
 		this.#subscriptions.delete(entity)
 	}
 

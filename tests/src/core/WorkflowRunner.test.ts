@@ -3208,7 +3208,7 @@ describe('WorkflowRunner', () => {
 			string,
 			string,
 			'skipped' | 'stopped',
-			readonly (readonly [string, string | undefined, string])[],
+			ReadonlyArray<readonly [string, string | undefined, string]>,
 			readonly string[],
 			(tree: WorkflowInterface) => void,
 		]
