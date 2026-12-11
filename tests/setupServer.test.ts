@@ -1,5 +1,21 @@
-import { describe, expect, it } from 'vitest'
-import { scanHostGlobals, scanImports } from './setupServer.js'
+import { integerShape, stringShape } from '@orkestrel/contract'
+import { createDatabase, StorageRecorder, tallyCalls } from '@orkestrel/database'
+import { createScratch } from '@orkestrel/test/server'
+import { join } from 'node:path'
+import { afterAll, describe, expect, it, onTestFinished } from 'vitest'
+import {
+	PERSISTENT_DRIVERS,
+	scanHostGlobals,
+	scanImports,
+	SCAN_DRIVERS,
+	STORE_DRIVERS,
+	UNTYPED_DRIVERS,
+} from './setupServer.js'
+
+const ITEM_TABLES = {
+	items: { id: stringShape({ min: 1 }), count: integerShape({ min: 0, max: 1_000 }) },
+}
+const ITEM_ROWS = Array.from({ length: 8 }, (_, count) => ({ id: `item:${count}`, count }))
 
 describe('scanImports', () => {
 	it('reports a value import with both flags false', () => {
@@ -132,4 +148,103 @@ describe('scanHostGlobals', () => {
 			'fetch',
 		])
 	})
+})
+
+describe('STORE_DRIVERS', () => {
+	const scratch = createScratch({ prefix: 'setup-drivers-' })
+	afterAll(() => scratch.destroy())
+
+	it('lists the in-memory, JSON, and SQLite drivers in a frozen table, and names each subset from it', () => {
+		expect(
+			[STORE_DRIVERS, PERSISTENT_DRIVERS, SCAN_DRIVERS, UNTYPED_DRIVERS].map((table) =>
+				table.map((driver) => driver.name),
+			),
+		).toStrictEqual([
+			['memory', 'json', 'sqlite'],
+			['json', 'sqlite'],
+			['memory', 'json'],
+			['memory', 'json'],
+		])
+		expect(
+			[STORE_DRIVERS, PERSISTENT_DRIVERS, SCAN_DRIVERS, UNTYPED_DRIVERS].every((table) =>
+				Object.isFrozen(table),
+			),
+		).toBe(true)
+	})
+
+	it.each(STORE_DRIVERS)(
+		'opens a driver that stores and reads back a row on the $name driver',
+		async ({ name, open }) => {
+			const database = createDatabase({
+				driver: open(join(scratch.path, `rows-${name}`)),
+				tables: ITEM_TABLES,
+			})
+			onTestFinished(() => database.close())
+			await database.table('items').add(ITEM_ROWS)
+			expect(await database.table('items').get('item:3')).toStrictEqual({ id: 'item:3', count: 3 })
+		},
+	)
+})
+
+describe('PERSISTENT_DRIVERS', () => {
+	const scratch = createScratch({ prefix: 'setup-persistent-' })
+	afterAll(() => scratch.destroy())
+
+	it.each(STORE_DRIVERS)(
+		'keeps the rows across a close and a reopen on the $name driver exactly when the table lists it',
+		async (driver) => {
+			const path = join(scratch.path, `reopen-${driver.name}`)
+			const database = createDatabase({ driver: driver.open(path), tables: ITEM_TABLES })
+			await database.table('items').add(ITEM_ROWS)
+			await database.close()
+			const reopened = createDatabase({ driver: driver.open(path), tables: ITEM_TABLES })
+			onTestFinished(() => reopened.close())
+			const kept = (await reopened.table('items').keys()).length === ITEM_ROWS.length
+			expect(kept).toBe(PERSISTENT_DRIVERS.includes(driver))
+		},
+	)
+})
+
+describe('SCAN_DRIVERS', () => {
+	const scratch = createScratch({ prefix: 'setup-scan-' })
+	afterAll(() => scratch.destroy())
+
+	it.each(STORE_DRIVERS)(
+		'scans every row for a ranged read on the $name driver exactly when the table lists it',
+		async (driver) => {
+			const recorder = new StorageRecorder(driver.open(join(scratch.path, `scan-${driver.name}`)))
+			const database = createDatabase({ driver: recorder.driver, tables: ITEM_TABLES })
+			onTestFinished(() => database.close())
+			await database.table('items').add(ITEM_ROWS)
+			const { value, calls } = await recorder.measure(() =>
+				database.table('items').records({
+					conditions: [{ column: 'id', operator: 'from', values: ['item:6'], connector: 'and' }],
+				}),
+			)
+			expect(value.map((row) => row.id)).toStrictEqual(['item:6', 'item:7'])
+			expect(tallyCalls(calls, 'scan').rows === ITEM_ROWS.length).toBe(
+				SCAN_DRIVERS.includes(driver),
+			)
+		},
+	)
+})
+
+describe('UNTYPED_DRIVERS', () => {
+	const scratch = createScratch({ prefix: 'setup-untyped-' })
+	afterAll(() => scratch.destroy())
+
+	it.each(STORE_DRIVERS)(
+		'stores a raw write whose column value fails its type on the $name driver exactly when the table lists it',
+		async (driver) => {
+			const storage = driver.open(join(scratch.path, `untyped-${driver.name}`))
+			const database = createDatabase({ driver: storage, tables: ITEM_TABLES })
+			onTestFinished(() => database.close())
+			await database.open()
+			const stored = await storage.write('items', 'item:9', { id: 'item:9', count: 'nine' }).then(
+				() => true,
+				() => false,
+			)
+			expect(stored).toBe(UNTYPED_DRIVERS.includes(driver))
+		},
+	)
 })

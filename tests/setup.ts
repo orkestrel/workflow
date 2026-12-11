@@ -9,6 +9,7 @@ import type {
 	TaskDefinition,
 	TaskUpdate,
 	WorkflowDefinition,
+	WorkflowEntry,
 } from '@src/core'
 import { createLogicalReasoner, createReason } from '@orkestrel/reason'
 import { createRecorder } from '@orkestrel/test'
@@ -185,3 +186,22 @@ export function recordSignalListeners(
 	}
 	return listens
 }
+
+/**
+ * Holds one frozen journal entry: the workflow `pause` entry at sequence 9 of the `release` run,
+ * written by the `writer-a` owner, which carries every required member and no optional one.
+ *
+ * @example
+ * ```ts
+ * isWorkflowEntry({ ...ENTRY_FIXTURE, owner: '' }) // false
+ * ```
+ */
+export const ENTRY_FIXTURE: WorkflowEntry = Object.freeze({
+	id: 'release:0000000000000009',
+	run: 'release',
+	sequence: 9,
+	event: 'pause',
+	owner: 'writer-a',
+	timestamp: 1_009,
+	path: Object.freeze([]),
+})

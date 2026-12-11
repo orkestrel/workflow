@@ -1,3 +1,7 @@
+import type { DriverInterface } from '@orkestrel/database'
+import { createInMemoryDriver } from '@orkestrel/database'
+import { createJSONDriver, createSQLiteDriver } from '@orkestrel/database/server'
+
 /** Describes one module specifier a module imports or re-exports. */
 export interface ImportFinding {
 	readonly specifier: string
@@ -68,3 +72,61 @@ export function scanHostGlobals(source: string): readonly string[] {
 	)
 	return [...code.matchAll(HOST_GLOBAL_PATTERN)].map((match) => match[0])
 }
+
+/** Describes one database driver a store case runs on: its name and its factory. */
+export interface StoreDriver {
+	readonly name: string
+	/** Opens the driver over a scratch path stem; a file driver appends its own extension. */
+	readonly open: (path: string) => DriverInterface
+}
+
+const MEMORY_DRIVER: StoreDriver = Object.freeze({
+	name: 'memory',
+	open: () => createInMemoryDriver(),
+})
+
+const JSON_DRIVER: StoreDriver = Object.freeze({
+	name: 'json',
+	open: (path: string) => createJSONDriver(`${path}.json`),
+})
+
+const SQLITE_DRIVER: StoreDriver = Object.freeze({
+	name: 'sqlite',
+	open: (path: string) => createSQLiteDriver({ path: `${path}.sqlite` }),
+})
+
+/**
+ * Lists every database driver a store case runs on: the in-memory driver, the JSON file driver,
+ * and the SQLite driver.
+ *
+ * @example
+ * ```ts
+ * it.each(STORE_DRIVERS)('stores a row on the $name driver', ({ open }) => {
+ * 	const database = createDatabase({ driver: open(join(scratch.path, 'rows')), tables })
+ * })
+ * ```
+ */
+export const STORE_DRIVERS: readonly StoreDriver[] = Object.freeze([
+	MEMORY_DRIVER,
+	JSON_DRIVER,
+	SQLITE_DRIVER,
+])
+
+/** Lists the drivers whose rows outlive a close and a reopen over the same path: JSON and SQLite. */
+export const PERSISTENT_DRIVERS: readonly StoreDriver[] = Object.freeze([
+	JSON_DRIVER,
+	SQLITE_DRIVER,
+])
+
+/**
+ * Lists the drivers that answer a ranged read by scanning every row of the table: the in-memory
+ * driver and the JSON file driver. The SQLite driver answers it through its primary-key index.
+ */
+export const SCAN_DRIVERS: readonly StoreDriver[] = Object.freeze([MEMORY_DRIVER, JSON_DRIVER])
+
+/**
+ * Lists the drivers that store a raw driver write whose column value fails the declared column
+ * type: the in-memory driver and the JSON file driver. The SQLite driver refuses that write, so a
+ * case planting a column fault runs on these drivers only.
+ */
+export const UNTYPED_DRIVERS: readonly StoreDriver[] = Object.freeze([MEMORY_DRIVER, JSON_DRIVER])

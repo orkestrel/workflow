@@ -1653,7 +1653,10 @@ export interface TaskControllerInterface<TResource = undefined> {
 	readonly task: TaskContext
 	/** Reports the one-based launch this handle represents. */
 	readonly attempt: number
-	/** Reports whether the workflow, phase, or task gate is paused. */
+	/**
+	 * Reports whether the workflow, phase, or task gate is paused; a gate whose node is terminal
+	 * reads open.
+	 */
 	readonly paused: boolean
 	/** Holds the resource leased for this attempt; `undefined` without a pool. */
 	readonly resource: TResource
@@ -1671,7 +1674,8 @@ export interface TaskControllerInterface<TResource = undefined> {
 	 */
 	pulse(): boolean
 	/**
-	 * Parks while any workflow, phase, or task gate is paused, or until the signal aborts.
+	 * Parks while any workflow, phase, or task gate is paused, or until the signal aborts; a gate
+	 * whose node is terminal reads open.
 	 *
 	 * @returns A promise that resolves when every gate is open or the signal aborts
 	 */
@@ -1685,9 +1689,9 @@ export interface TaskControllerInterface<TResource = undefined> {
  * for each attempt.
  *
  * @remarks
- * `results`, `report`, and `pulse` are runner-owned closures that refuse after `signal` aborts or
- * a later attempt supersedes this one. The handle reads its context, input, and gates from
- * `task`. Construction resolves the bag through `resolveOptionFields`. The `TaskController`
+ * `report` and `pulse` are runner-owned closures that refuse after `signal` aborts or a later
+ * attempt supersedes this one; `results` reads the settled results of the finished phases. The
+ * handle reads its context, input, and gates from `task`. Construction resolves the bag through `resolveOptionFields`. The `TaskController`
  * constructor rejects an invalid bag or field with a `SCHEDULE` {@link WorkflowError}.
  *
  * @typeParam TResource - The pooled resource each attempt leases; `undefined` without a pool
@@ -1807,7 +1811,9 @@ export interface WorkflowPersistenceOptions {
  * - `signal`: an external abort.
  * - `timeout`: a whole-run deadline in milliseconds (`1..MAX_TIMEOUT_MS`).
  * - `budget`: a whole-run cost ceiling over {@link TokenUsage}; the runner folds its `signal` and
- *   starts it.
+ *   starts it. One in-flight run holds a budget at a time, because `start` replaces the signal a
+ *   second run would read; an `execute` that passes a budget another in-flight run holds rejects
+ *   `SCHEDULE`.
  *
  * A recovered run carries none of these bounds, because none is persisted.
  */
@@ -1877,8 +1883,10 @@ export interface WorkflowRunnerOptions {
  *
  * @remarks
  * The runner builds exactly one `Pool` from `pool` and owns it for its lifetime. Each attempt
- * acquires a lease inside its per-phase queue attempt over the attempt signal and releases it on
- * settle, so `pool.max` bounds the leased resources across every phase of every run in flight.
+ * acquires a lease inside its per-phase queue attempt over the attempt signal and releases it
+ * when its handler settles, so `pool.max` bounds the leased resources across every phase of every
+ * run in flight. An attempt that aborts settles at the abort; a handler that ignores its signal
+ * keeps its lease, and runs outside the phase `concurrency` count, until it settles.
  * `functions` handlers read the lease as `controller.resource`.
  *
  * @typeParam TResource - The pooled resource each attempt leases

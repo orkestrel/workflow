@@ -2,6 +2,7 @@ import {
 	buildCollectionEntry,
 	createSubstitutedReason,
 	DEFINITION_FIXTURE,
+	ENTRY_FIXTURE,
 	LIFECYCLE_FIXTURE,
 	PACER_PRIORITIES,
 	recordSignalListeners,
@@ -16,8 +17,10 @@ import {
 	createRule,
 } from '@orkestrel/reason'
 import {
+	buildEntryId,
 	createWorkflow,
 	isLifecycle,
+	isWorkflowEntry,
 	Lifecycle,
 	phaseDefinitionContract,
 	taskDefinitionContract,
@@ -118,6 +121,30 @@ describe('DEFINITION_FIXTURE', () => {
 			false,
 			false,
 			false,
+		])
+	})
+})
+
+describe('ENTRY_FIXTURE', () => {
+	it('holds a frozen workflow `pause` entry that the entry guard admits, whose id the run and the sequence build', () => {
+		expect([
+			isWorkflowEntry(ENTRY_FIXTURE),
+			ENTRY_FIXTURE.id === buildEntryId(ENTRY_FIXTURE.run, ENTRY_FIXTURE.sequence),
+			Object.isFrozen(ENTRY_FIXTURE),
+			Object.isFrozen(ENTRY_FIXTURE.path),
+		]).toStrictEqual([true, true, true, true])
+		expect([ENTRY_FIXTURE.event, ENTRY_FIXTURE.path]).toStrictEqual(['pause', []])
+	})
+
+	it('carries no optional member, so a case adds exactly the members it tests', () => {
+		expect(Object.keys(ENTRY_FIXTURE).toSorted()).toStrictEqual([
+			'event',
+			'id',
+			'owner',
+			'path',
+			'run',
+			'sequence',
+			'timestamp',
 		])
 	})
 })

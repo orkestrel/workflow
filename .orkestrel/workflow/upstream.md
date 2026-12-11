@@ -43,6 +43,10 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 | UP24 | `@orkestrel/brief` | `Task` renamed to `Directive` in 0.0.32 | closed |
 | UP25 | consumers | `toolbox`, `supervisor`, and `taverna` follow the packages | info |
 | UP26 | `@orkestrel/pool`, `@orkestrel/queue`, `@orkestrel/timeout` | the readings `wf-runner-core` owes | open (pending) |
+| UP29 | `@orkestrel/queue` | a handler's promise resolves a few microtask hops before the queue releases the live entry id, so a caller that awaits the handler then re-adds the id is refused as a duplicate | open |
+| UP30 | `@orkestrel/timeout` | a `Timeout` aborts its signal with no reason, so a consumer cannot tell a deadline abort from another abort | open |
+| UP31 | `@orkestrel/budget` | `start()` replaces the signal, so one budget cannot serve two in-flight requests | info |
+| UP32 | `@orkestrel/pool` | `destroy` disposes a leased record along with idle ones, so a destroy count cannot show a lease leak | info |
 
 ## `@orkestrel/contract`
 
@@ -107,6 +111,37 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 - **Finding.** A queue attempt carries no number, so `FlowRunner` derives `controller.attempt` itself (ruling D2) from a per-unit iterator.
 - **Trace back here.** `src/core/FlowRunner.ts` (`#attempts`), `src/core/helpers.ts` `generateAttempts`.
 - **Status.** `info`. If `queue` adds an attempt number, delete `generateAttempts` and read the number from the queue.
+
+### UP29: the live entry id outlives the handler's promise
+
+- **Finding.** In `@orkestrel/queue` 0.0.31 the queue holds an entry's id as live until about three microtask hops after the handler's promise resolves (`dist/src/core/index.js` lines 794-797, 873-884, 953-958), and it refuses a duplicate live id (lines 447-450). A caller that resumes when the handler resolves and adds the same id gets a duplicate refusal. The `wf-runner-core` run queue hit it as `await runner.execute(DEFINITION)` twice on one runner (the Opus objective review of the runner, claim 8).
+- **Trace back here.** `src/core/WorkflowRunner.ts` (the run-queue entry id is the workflow id); the fix round `wf-fix-runner-src` settles the run from the entry promise to avoid the window.
+- **Close by.** The queue releases the live id before it settles the entry promise, or documents the window.
+- **Then change here.** None, if the runner keeps settling from the entry promise.
+- **Status.** `open`.
+
+## `@orkestrel/timeout`, `@orkestrel/budget`, and `@orkestrel/pool`
+
+### UP30: a deadline abort carries no reason
+
+- **Finding.** In `@orkestrel/timeout` 0.0.x the expiry aborts the signal with no `reason` (`dist/src/core/index.js` line 186), so every attempt deadline reads as the host's generic "This operation was aborted" and a consumer cannot tell a deadline from another abort.
+- **Trace back here.** `src/core/WorkflowRunner.ts` (the `TaskFailure` message for an expired attempt; the fix round reads `settlement.origin` instead).
+- **Close by.** The timeout aborts with a typed reason that carries the deadline, as `@orkestrel/budget` does with `BudgetError`.
+- **Then change here.** Read the reason in place of the origin projection.
+- **Status.** `open`.
+
+### UP31: a budget serves one in-flight request
+
+- **Finding.** `BudgetInterface.start()` re-arms a fresh per-request `signal` (`dist/src/core/index.d.ts` lines 139-148), so two in-flight requests that share one budget leave the earlier one holding a signal the budget never aborts. The runner refuses an `execute` whose budget another in-flight run holds (ruling E3, `types.ts` `WorkflowRunOptions`).
+- **Trace back here.** `src/core/WorkflowRunner.ts` (the budget registry and the `valid` axis).
+- **Close by.** Document the single-request contract, or expose a per-request handle that aborts every armed signal.
+- **Status.** `info`.
+
+### UP32: `Pool.destroy` disposes leased records
+
+- **Finding.** `@orkestrel/pool` `destroy` disposes every record, leased or idle (`dist/src/core/index.js` line 339), so a test that compares the destroyed count with the created count cannot see a leaked lease. The runner tests read the pool's `acquire` and `release` hooks instead.
+- **Trace back here.** `tests/src/core/WorkflowRunner.test.ts` (the lease cases).
+- **Status.** `info`.
 
 ## `@orkestrel/database` and the drivers
 
