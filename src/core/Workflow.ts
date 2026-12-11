@@ -38,7 +38,7 @@ import {
 	buildWorkflowContext,
 	buildWorkflowOptionError,
 	computeBoundary,
-	computeWorkflowPresence,
+	computeWorkflowStatus,
 	findFailure,
 	matchesFrontier,
 	matchesTerminal,
@@ -350,7 +350,7 @@ export class Workflow implements WorkflowInterface {
 		const phases = this.#phases
 			.phases()
 			.map((phase) => ({ status: phase.status, bail: phase.bail }))
-		return this.#lifecycle.derive(computeWorkflowPresence(phases)).status
+		return computeWorkflowStatus(phases, this.#lifecycle)
 	}
 
 	#count(): number {

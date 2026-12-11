@@ -50,7 +50,7 @@ describe('WorkflowPersistence', () => {
 		]
 		expect({ before, stored, after: persistence.sequence, fault: persistence.fault }).toStrictEqual(
 			{
-				before: -1,
+				before: undefined,
 				stored: [true, true],
 				after: 1,
 				fault: undefined,

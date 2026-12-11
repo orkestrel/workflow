@@ -11,16 +11,23 @@ import type {
 	WorkflowSnapshot,
 } from '@src/core'
 import {
+	buildFault,
 	buildReplayError,
+	buildReplayFailure,
+	buildSequenceFailure,
+	buildWorkflowResult,
+	computeNodePath,
+	computeReplayBase,
 	foldEntry,
+	foldTaskEntry,
 	inferCheckpoint,
-	LIFECYCLE_EVENTS,
-	matchesLifecycleEvent,
-	matchesTransient,
+	matchesRetryableRefusal,
+	matchesStructural,
 	normalizeSnapshot,
 	phaseSnapshotToDefinition,
-	replacePhase,
+	replaceEntry,
 	taskSnapshotToDefinition,
+	WORKFLOW_ENTRY_EVENTS,
 } from '@src/core'
 import {
 	admitDefinition,
@@ -57,7 +64,9 @@ import {
 	buildTaskResult,
 	computeBoundary,
 	computePhasePresence,
+	computePhaseStatus,
 	computeWorkflowPresence,
+	computeWorkflowStatus,
 	isTaskResult,
 	matchesFrontier,
 	matchesTerminal,
@@ -1204,6 +1213,38 @@ describe('computePhasePresence', () => {
 	})
 })
 
+describe('computePhaseStatus', () => {
+	it.for<[readonly LifecycleStatus[], LifecycleStatus]>([
+		[[], 'pending'],
+		[['pending', 'pending'], 'pending'],
+		[['completed', 'pending'], 'running'],
+		[['completed', 'completed'], 'completed'],
+		[['completed', 'failed'], 'failed'],
+		[['skipped', 'skipped'], 'skipped'],
+		[['completed', 'stopped'], 'stopped'],
+	])('derives the phase status of the task statuses %j as %s', ([statuses, status]) => {
+		expect(computePhaseStatus(statuses, LIFECYCLE_FIXTURE)).toBe(status)
+	})
+})
+
+describe('computeWorkflowStatus', () => {
+	it.for<[ReadonlyArray<{ status: LifecycleStatus; bail: boolean }>, LifecycleStatus]>([
+		[[{ status: 'pending', bail: false }], 'pending'],
+		[[{ status: 'failed', bail: true }], 'failed'],
+		[[{ status: 'failed', bail: false }], 'completed'],
+		[
+			[
+				{ status: 'completed', bail: false },
+				{ status: 'running', bail: false },
+			],
+			'running',
+		],
+		[[{ status: 'stopped', bail: false }], 'stopped'],
+	])('derives the workflow status of the phases %j as %s', ([phases, status]) => {
+		expect(computeWorkflowStatus(phases, LIFECYCLE_FIXTURE)).toBe(status)
+	})
+})
+
 describe('computeWorkflowPresence', () => {
 	it('reads a failed phase as halted under a `bail` policy of `true` and as completed under a `bail` policy of `false`', () => {
 		const records = [
@@ -1423,23 +1464,23 @@ describe('wrapSnapshotError', () => {
 
 describe('wrapQueueError', () => {
 	it.each([
-		'invalid',
-		'duplicate',
-		'stopped',
-		'aborted',
-		'destroyed',
-		'cleared',
-		'timeout',
-		'store',
-		'cleanup',
+		['invalid', 'SCHEDULE'],
+		['duplicate', 'SCHEDULE'],
+		['stopped', 'SCHEDULE'],
+		['aborted', 'SCHEDULE'],
+		['destroyed', 'SCHEDULE'],
+		['cleared', 'SCHEDULE'],
+		['timeout', 'SCHEDULE'],
+		['store', 'STORAGE'],
+		['cleanup', 'STORAGE'],
 	] as const)(
-		'wraps a %s queue error as a `SCHEDULE` error with the queue error as its cause',
-		(code) => {
+		'wraps a %s queue error as a %s error with the queue error as its cause',
+		(code, expected) => {
 			const error = new QueueError(`queue ${code}`, { code })
 			const wrapped = wrapQueueError(error)
 			expect(isWorkflowError(wrapped)).toBe(true)
 			expect([wrapped.code, wrapped.message, wrapped.cause, wrapped.context]).toStrictEqual([
-				'SCHEDULE',
+				expected,
 				`queue ${code}`,
 				error,
 				{ queue: code },
@@ -1915,7 +1956,7 @@ describe('computeRunReadiness', () => {
 	})
 })
 
-describe('matchesTransient', () => {
+describe('matchesRetryableRefusal', () => {
 	it.for<[boolean, string, unknown]>([
 		[
 			true,
@@ -1955,7 +1996,14 @@ describe('matchesTransient', () => {
 			}),
 		],
 	])('answers %s for %s', ([expected, , error]) => {
-		expect(matchesTransient(error)).toBe(expected)
+		expect(matchesRetryableRefusal(error)).toBe(expected)
+	})
+
+	it('answers false for a storage refusal whose cause context is a revoked proxy', () => {
+		const { proxy, revoke } = Proxy.revocable({}, {})
+		revoke()
+		const error = new WorkflowError('busy', { code: 'STORAGE', cause: { context: proxy } })
+		expect(matchesRetryableRefusal(error)).toBe(false)
 	})
 })
 
@@ -1975,23 +2023,6 @@ describe('inferCheckpoint', () => {
 			expect(inferCheckpoint(entry)).toBe(checkpoint)
 		},
 	)
-})
-
-describe('matchesLifecycleEvent', () => {
-	it('accepts each lifecycle event and refuses each other journal event', () => {
-		const others: readonly WorkflowEntryEvent[] = [
-			'execute',
-			'add',
-			'remove',
-			'move',
-			'update',
-			'pause',
-			'resume',
-			'restore',
-		]
-		expect(LIFECYCLE_EVENTS.every((event) => matchesLifecycleEvent(event))).toBe(true)
-		expect(others.some((event) => matchesLifecycleEvent(event))).toBe(false)
-	})
 })
 
 describe('buildReplayError', () => {
@@ -2073,10 +2104,13 @@ const FOLD_RESULT: TaskResult = Object.freeze({
 	result: success('linted'),
 	timestamp: 42,
 })
-const FOLD_SHIPPED = replacePhase(FOLD_OPENING, {
-	...requireValue(FOLD_OPENING.phases[1]),
-	override: 'skipped',
-	status: 'skipped',
+const FOLD_SHIPPED: WorkflowSnapshot = Object.freeze({
+	...FOLD_OPENING,
+	phases: replaceEntry(FOLD_OPENING.phases, {
+		...requireValue(FOLD_OPENING.phases[1]),
+		override: 'skipped',
+		status: 'skipped',
+	}),
 })
 
 describe('foldEntry', () => {
@@ -2174,25 +2208,25 @@ describe('foldEntry', () => {
 			'a start on the workflow',
 			FOLD_OPENING,
 			{ ...FOLD_START, path: [] },
-			'the workflow is pending',
+			'the workflow is "pending"',
 		],
 		[
 			'a stop on a stopped workflow',
 			{ ...FOLD_OPENING, override: 'stopped', status: 'stopped' },
 			{ ...FOLD_START, event: 'stop', path: [] },
-			'the workflow is stopped',
+			'the workflow is "stopped"',
 		],
 		[
 			'a start on a phase',
 			FOLD_OPENING,
 			{ ...FOLD_START, path: ['build'] },
-			'the phase is pending',
+			'the phase is "pending"',
 		],
 		[
 			'a skip on a skipped phase',
 			FOLD_SHIPPED,
 			{ ...FOLD_START, event: 'skip', path: ['ship'] },
-			'the phase is skipped',
+			'the phase is "skipped"',
 		],
 	])('refuses %s with a `RESTORE` error that names its reason', ([, snapshot, refused, reason]) => {
 		const folded = foldEntry(snapshot, refused, LIFECYCLE_FIXTURE)
@@ -2203,14 +2237,179 @@ describe('foldEntry', () => {
 	})
 })
 
-describe('replacePhase', () => {
-	it('replaces the phase whose id matches and keeps every other phase', () => {
-		const snapshot = createWorkflow(RUNNER_DEFINITION).snapshot()
-		const build = requireValue(snapshot.phases[0])
-		const replaced = replacePhase(snapshot, { ...build, override: 'skipped', status: 'skipped' })
-		expect([replaced.phases[0]?.override, replaced.phases.slice(1)]).toStrictEqual([
-			'skipped',
-			snapshot.phases.slice(1),
+describe('foldTaskEntry', () => {
+	it('consumes an attempt and opens an activity frame stamped at the entry on a start', () => {
+		const lint = requireValue(FOLD_OPENING.phases[0]?.tasks[0])
+		const folded = foldTaskEntry(lint, FOLD_START, LIFECYCLE_FIXTURE)
+		expect(folded.success ? folded.value : undefined).toStrictEqual({
+			...lint,
+			status: 'running',
+			attempts: 1,
+			activity: { operations: [], constraints: [], updated: 41 },
+		})
+	})
+
+	it.for<[string, WorkflowEntry, string]>([
+		['a structural edit', { ...FOLD_START, event: 'add' }, 'only its owning entity replays it'],
+		[
+			'a refused transition',
+			{ ...FOLD_START, event: 'complete', result: FOLD_RESULT },
+			'TASK_TRANSITIONS rule',
+		],
+	])('refuses %s with a `RESTORE` error', ([, entry, reason]) => {
+		const folded = foldTaskEntry(
+			requireValue(FOLD_OPENING.phases[0]?.tasks[0]),
+			entry,
+			LIFECYCLE_FIXTURE,
+		)
+		expect(folded.success ? undefined : [folded.error.code, folded.error.message]).toStrictEqual([
+			'RESTORE',
+			expect.stringContaining(reason),
+		])
+	})
+})
+
+describe('buildReplayFailure', () => {
+	it('carries the `RESTORE` error that `buildReplayError` builds for the same entry and reason', () => {
+		const refused = buildReplayFailure(FOLD_START, 'it names no task')
+		expect([refused.success, refused.error]).toStrictEqual([
+			false,
+			buildReplayError(FOLD_START, 'it names no task'),
+		])
+	})
+})
+
+describe('buildSequenceFailure', () => {
+	it('returns undefined for the entry after the snapshot and a failure for a gap or a repeat', () => {
+		const gap = buildSequenceFailure(FOLD_OPENING, { ...FOLD_START, sequence: 2 })
+		const repeat = buildSequenceFailure(FOLD_OPENING, { ...FOLD_START, sequence: 0 })
+		expect([
+			buildSequenceFailure(FOLD_OPENING, FOLD_START),
+			gap?.error.message,
+			repeat?.error.code,
+		]).toStrictEqual([
+			undefined,
+			expect.stringContaining('it does not follow sequence 0'),
+			'RESTORE',
+		])
+	})
+})
+
+describe('replaceEntry', () => {
+	it('replaces the entry whose id matches and keeps every other entry in order', () => {
+		const entries = [
+			{ id: 'build', bail: false },
+			{ id: 'ship', bail: false },
+		]
+		expect(replaceEntry(entries, { id: 'build', bail: true })).toStrictEqual([
+			{ id: 'build', bail: true },
+			{ id: 'ship', bail: false },
+		])
+		expect(entries[0]).toStrictEqual({ id: 'build', bail: false })
+	})
+
+	it('returns an equal copy when no entry carries the id', () => {
+		const entries = [{ id: 'build', bail: false }]
+		const replaced = replaceEntry(entries, { id: 'deploy', bail: true })
+		expect([replaced, replaced === entries]).toStrictEqual([entries, false])
+	})
+})
+
+describe('computeReplayBase', () => {
+	const opening: WorkflowEntry = Object.freeze({
+		...FOLD_START,
+		id: 'release:0',
+		sequence: 0,
+		event: 'execute',
+		path: [],
+		snapshot: FOLD_OPENING,
+	})
+
+	it('replays every entry over a snapshot cache', () => {
+		const cached = { ...FOLD_RUNNING, sequence: 1 }
+		expect(computeReplayBase(cached, [FOLD_START])).toStrictEqual([cached, [FOLD_START]])
+	})
+
+	it('replays the entries after an opening entry at sequence 0 without a cache', () => {
+		expect(computeReplayBase(undefined, [opening, FOLD_START])).toStrictEqual([
+			{ ...FOLD_OPENING, sequence: 0 },
+			[FOLD_START],
+		])
+	})
+
+	it.for<[string, readonly WorkflowEntry[]]>([
+		['an empty journal', []],
+		['a journal that opens with another event', [FOLD_START]],
+		['an opening entry past sequence 0', [{ ...opening, sequence: 1 }]],
+		['an opening entry without a snapshot', [{ ...FOLD_START, sequence: 0, event: 'execute' }]],
+	])('returns undefined for %s without a cache', ([, entries]) => {
+		expect(computeReplayBase(undefined, entries)).toBeUndefined()
+	})
+})
+
+describe('matchesStructural', () => {
+	it('accepts the four structural edits and refuses every other journal event', () => {
+		const structural: readonly WorkflowEntryEvent[] = ['add', 'remove', 'move', 'update']
+		expect([
+			structural.every(matchesStructural),
+			WORKFLOW_ENTRY_EVENTS.filter((event) => !structural.includes(event)).some(matchesStructural),
+		]).toStrictEqual([true, false])
+	})
+})
+
+describe('computeNodePath', () => {
+	it('computes one id for a phase and the phase id then the task id for a task', () => {
+		const build = requireValue(createWorkflow(RUNNER_DEFINITION).phase('build'))
+		const compile = requireValue(build.task('compile'))
+		expect([computeNodePath(build), computeNodePath(compile)]).toStrictEqual([
+			['build'],
+			['build', 'compile'],
+		])
+	})
+})
+
+describe('buildFault', () => {
+	it('builds a frozen fault from the checkpoint and the error message', () => {
+		const fault = buildFault('final', new Error('disk full'))
+		expect([fault, Object.isFrozen(fault)]).toStrictEqual([
+			{ checkpoint: 'final', message: 'disk full' },
+			true,
+		])
+	})
+
+	it.for<[string, WorkflowEntryInput, Record<string, unknown>]>([
+		[
+			'a task entry',
+			{ event: 'start', path: ['build', 'compile'], attempt: 2 },
+			{ task: 'compile', attempt: 2 },
+		],
+		['a phase entry', { event: 'skip', path: ['build'] }, {}],
+		['a workflow entry', { event: 'execute', path: [] }, {}],
+	])('carries the task and attempt of %s only when the entry names them', ([, entry, named]) => {
+		expect(buildFault(inferCheckpoint(entry), 'refused', entry)).toStrictEqual({
+			checkpoint: inferCheckpoint(entry),
+			message: 'refused',
+			...named,
+		})
+	})
+})
+
+describe('buildWorkflowResult', () => {
+	it('omits `durable` and `fault` without storage and carries both with it', () => {
+		const tree = createWorkflow(RUNNER_DEFINITION)
+		const fault = buildFault('final', new Error('disk full'))
+		const plain = buildWorkflowResult(tree)
+		const faulted = buildWorkflowResult(tree, false, fault)
+		const durable = buildWorkflowResult(tree, true)
+		expect([plain, Object.isFrozen(plain)]).toStrictEqual([
+			{ workflow: tree, status: 'pending', results: [] },
+			true,
+		])
+		expect([faulted.durable, faulted.fault, durable.durable, 'fault' in durable]).toStrictEqual([
+			false,
+			fault,
+			true,
+			false,
 		])
 	})
 })

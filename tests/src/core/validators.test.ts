@@ -1,5 +1,8 @@
 import {
+	isLifecycleEvent,
 	isLifecycleStatus,
+	LIFECYCLE_EVENTS,
+	WORKFLOW_ENTRY_EVENTS,
 	isPhaseContext,
 	isPhaseSnapshot,
 	isReasonHolder,
@@ -188,6 +191,20 @@ describe('isLifecycleStatus', () => {
 			false,
 			false,
 		])
+	})
+})
+
+describe('isLifecycleEvent', () => {
+	it('accepts each event of the catalog and rejects every other journal event and value', () => {
+		const others = WORKFLOW_ENTRY_EVENTS.filter(
+			(event) => !LIFECYCLE_EVENTS.some((candidate) => candidate === event),
+		)
+		expect([
+			LIFECYCLE_EVENTS.every(isLifecycleEvent),
+			others.some(isLifecycleEvent),
+			others.length,
+		]).toStrictEqual([true, false, 8])
+		expect([isLifecycleEvent('running'), isLifecycleEvent(undefined)]).toStrictEqual([false, false])
 	})
 })
 

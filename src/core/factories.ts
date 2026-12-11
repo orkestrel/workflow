@@ -439,7 +439,7 @@ export function createInMemoryWorkflowStorage(): WorkflowStorage {
  * 	owner: 'runner-a',
  * 	now: () => 1_700_000_000_000,
  * })
- * persistence.sequence // -1
+ * persistence.sequence // undefined
  * ```
  */
 export function createWorkflowPersistence(

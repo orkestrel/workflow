@@ -44,7 +44,7 @@ import {
 	buildPhaseContext,
 	buildWorkflowOptionError,
 	computeBoundary,
-	computePhasePresence,
+	computePhaseStatus,
 	findFailure,
 	matchesTerminal,
 	taskDefinitionToSnapshot,
@@ -216,8 +216,10 @@ export class Phase implements PhaseInterface {
 	get status(): LifecycleStatus {
 		return (
 			this.#override ??
-			this.#lifecycle.derive(computePhasePresence(this.#tasks.tasks().map((task) => task.status)))
-				.status
+			computePhaseStatus(
+				this.#tasks.tasks().map((task) => task.status),
+				this.#lifecycle,
+			)
 		)
 	}
 

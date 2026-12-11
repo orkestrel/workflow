@@ -5,7 +5,9 @@ import type {
 	WorkflowEntry,
 	WorkflowInterface,
 	WorkflowRegistry,
+	WorkflowSnapshot,
 } from '@src/core'
+import type { Result } from '@orkestrel/contract'
 import { createAbort } from '@orkestrel/abort'
 import { createTokenBudget } from '@orkestrel/budget'
 import { pickDefined, success } from '@orkestrel/contract'
@@ -28,6 +30,7 @@ import {
 	createWorkflow,
 	createWorkflowRunner,
 	definitionToSnapshot,
+	foldEntry,
 	isWorkflowError,
 	WorkflowError,
 	WorkflowRunner,
@@ -134,6 +137,64 @@ const PLANTED_COMPLETE: WorkflowEntry = Object.freeze({
 	path: ['one', 'a'],
 	result: PLANTED_RESULT,
 })
+
+const PLANTED_START: WorkflowEntry = Object.freeze({
+	id: buildEntryId('planted', 1),
+	run: 'planted',
+	sequence: 1,
+	event: 'start',
+	owner: 'runner-a',
+	timestamp: 2,
+	path: ['one', 'a'],
+	attempt: 1,
+})
+const PLANTED_FINAL: WorkflowEntry = Object.freeze({
+	...PLANTED_COMPLETE,
+	id: buildEntryId('planted', 2),
+	sequence: 2,
+})
+
+const BAILING: WorkflowDefinition = Object.freeze({
+	id: 'bailing',
+	name: 'Bailing',
+	bail: true,
+	phases: [
+		{
+			id: 'one',
+			name: 'One',
+			concurrency: 1,
+			tasks: [
+				{ id: 'a', name: 'A', behavior: 'fail' },
+				{ id: 'b', name: 'B', behavior: 'pass' },
+			],
+		},
+	],
+})
+
+const FORCED_STATUSES: ReadonlyArray<
+	readonly [string, (tree: WorkflowInterface) => void, ReadonlyArray<string | readonly string[]>]
+> = Object.freeze([
+	[
+		'workflow skip',
+		(tree) => tree.skip(),
+		['execute', ['start', 'one/a'], ['skip', ''], ['stop', 'one/a']],
+	],
+	[
+		'workflow stop',
+		(tree) => tree.stop(),
+		['execute', ['start', 'one/a'], ['stop', ''], ['stop', 'one/a']],
+	],
+	[
+		'phase skip',
+		(tree) => tree.phase('one')?.skip(),
+		['execute', ['start', 'one/a'], ['skip', 'one'], ['stop', 'one/a']],
+	],
+	[
+		'phase stop',
+		(tree) => tree.phase('one')?.stop(),
+		['execute', ['start', 'one/a'], ['stop', 'one'], ['stop', 'one/a']],
+	],
+])
 
 const REFUSED_RECOVERIES: ReadonlyArray<
 	readonly [string, readonly WorkflowEntry[], string, WorkflowRegistry]
@@ -2382,7 +2443,7 @@ describe('WorkflowRunner', () => {
 		await restorer.destroy()
 	})
 
-	it('rejects the second of two runners that restore one run with a `CLAIM` code', async () => {
+	it('settles the second of two runners that restore one run with an `initial` fault and `durable: false`', async () => {
 		const storage = createInMemoryWorkflowStorage()
 		await storage.journal.save({ ...PLANTED_OPENING })
 		await storage.jobs.save({ id: 'planted', input: 'planted', attempts: 0 })
@@ -2399,20 +2460,20 @@ describe('WorkflowRunner', () => {
 				},
 			}),
 		)
-		const outcomes = Promise.allSettled(runners.map((runner) => runner.restore()))
+		const outcomes = Promise.all(runners.map((runner) => runner.restore()))
 		await waitForCondition(
 			'both restores read the journal',
 			async () => (await storage.journal.load('planted')).length >= 3,
 		)
 		gate.abort()
-		const settled = await outcomes
-		expect(settled.map((outcome) => outcome.status).toSorted()).toStrictEqual([
-			'fulfilled',
-			'rejected',
-		])
+		const results = (await outcomes).flat()
 		expect(
-			settled.flatMap((outcome) => (outcome.status === 'rejected' ? [outcome.reason] : [])),
-		).toStrictEqual([expect.objectContaining({ code: 'CLAIM' })])
+			results.map((result) => [result.durable, result.fault?.checkpoint]).toSorted(),
+		).toStrictEqual([
+			[false, 'initial'],
+			[true, undefined],
+		])
+		expect(results.map((result) => result.workflow.id)).toStrictEqual(['planted', 'planted'])
 		expect(
 			(await storage.journal.load('planted')).filter((entry) => entry.event === 'restore'),
 		).toHaveLength(1)
@@ -2603,5 +2664,378 @@ describe('WorkflowRunner', () => {
 			'every attempt returned its lease',
 			() => releases.count === acquires.count,
 		)
+	})
+
+	it('leases no resource for an attempt whose `start` write fails', async () => {
+		const inner = createInMemoryWorkflowStorage()
+		const acquires = createRecorder<readonly []>()
+		const releases = createRecorder<readonly []>()
+		const runner = createWorkflowRunner<string>({
+			storage: {
+				...inner,
+				journal: new ScriptedJournalStore(inner.journal, { refusal: BROKEN, event: 'start' }),
+			},
+			pool: {
+				create: () => 'connection',
+				on: { acquire: acquires.handler, release: releases.handler },
+			},
+			functions: { pass: () => 'passed' },
+		})
+		const result = await runner.execute(DURABLE)
+		await runner.destroy()
+		expect([result.status, acquires.count, releases.count]).toStrictEqual(['stopped', 0, 0])
+	})
+
+	it('returns the lease of an attempt whose settlement write fails', async () => {
+		const inner = createInMemoryWorkflowStorage()
+		const acquires = createRecorder<readonly []>()
+		const releases = createRecorder<readonly []>()
+		const runner = createWorkflowRunner<string>({
+			storage: {
+				...inner,
+				journal: new ScriptedJournalStore(inner.journal, { refusal: BROKEN, event: 'complete' }),
+			},
+			pool: {
+				create: () => 'connection',
+				on: { acquire: acquires.handler, release: releases.handler },
+			},
+			functions: { pass: () => 'passed' },
+		})
+		const result = await runner.execute(DURABLE)
+		await runner.destroy()
+		expect([result.status, result.fault?.checkpoint, acquires.count, releases.count]).toStrictEqual(
+			['stopped', 'settlement', 1, 1],
+		)
+	})
+
+	it('skips the pending sibling of a failed task in a recovered bailing phase without calling its handler', async () => {
+		const storage = createInMemoryWorkflowStorage()
+		const hold = createAbort()
+		const crashed = createWorkflowRunner({
+			storage: {
+				...storage,
+				// The sweep's `skip` write waits until the case ends, so the run reads as crashed before it.
+				journal: new ScriptedJournalStore(storage.journal, {
+					refusal: BROKEN,
+					event: 'skip',
+					gate: hold.signal,
+				}),
+			},
+			owner: 'runner-a',
+			functions: {
+				fail: () => {
+					throw new Error('broken')
+				},
+				pass: () => 'passed',
+			},
+		})
+		const stale = crashed.execute(BAILING)
+		await waitForCondition(
+			'the crashed run journaled the failure',
+			async () => (await storage.journal.load('bailing')).length === 3,
+		)
+		const calls = createRecorder<readonly [string]>()
+		const restorer = createWorkflowRunner({
+			storage,
+			owner: 'runner-b',
+			functions: {
+				fail: () => {
+					throw new Error('broken')
+				},
+				pass: (controller) => {
+					calls.handler(controller.task.id)
+					return 'passed'
+				},
+			},
+		})
+		const [result] = await restorer.restore()
+		const recovered = requireValue(result)
+		expect([
+			recovered.status,
+			recovered.durable,
+			calls.count,
+			requireValue(recovered.workflow.phase('one'))
+				.tasks.tasks()
+				.map((task) => task.status),
+		]).toStrictEqual(['failed', true, 0, ['failed', 'skipped']])
+		expect(
+			(await storage.journal.load('bailing'))
+				.slice(3)
+				.map((entry) => [entry.event, entry.owner, entry.path.join('/')]),
+		).toStrictEqual([
+			['restore', 'runner-b', ''],
+			['skip', 'runner-b', 'one/b'],
+		])
+		hold.abort()
+		await stale
+		await Promise.all([crashed.destroy(), restorer.destroy()])
+	})
+
+	it('claims a recovered tree that already reads terminal, caches its snapshot, removes its job, and resolves durable', async () => {
+		const storage = createInMemoryWorkflowStorage()
+		await Promise.all(
+			[PLANTED_OPENING, PLANTED_START, PLANTED_FINAL].map((entry) =>
+				storage.journal.save({ ...entry }),
+			),
+		)
+		await storage.jobs.save({ id: 'planted', input: 'planted', attempts: 0 })
+		const calls = createRecorder<readonly [string]>()
+		const runner = createWorkflowRunner({
+			storage,
+			owner: 'runner-b',
+			functions: {
+				pass: (controller) => {
+					calls.handler(controller.task.id)
+					return 'passed'
+				},
+			},
+		})
+		const [result, ...others] = await runner.restore()
+		expect([others, result?.status, result?.durable, result?.fault, calls.count]).toStrictEqual([
+			[],
+			'completed',
+			true,
+			undefined,
+			0,
+		])
+		expect([
+			(await storage.journal.load('planted')).map((entry) => [entry.sequence, entry.event]),
+			(await storage.snapshots.get('planted'))?.sequence,
+			await storage.jobs.load(),
+		]).toStrictEqual([
+			[
+				[0, 'execute'],
+				[1, 'start'],
+				[2, 'complete'],
+				[3, 'restore'],
+			],
+			3,
+			[],
+		])
+		expect(await runner.restore()).toStrictEqual([])
+		await runner.destroy()
+	})
+
+	it('settles a recovered terminal tree whose job removal fails with a `final` fault and `durable: false`', async () => {
+		const inner = createInMemoryWorkflowStorage()
+		await Promise.all(
+			[PLANTED_OPENING, PLANTED_START, PLANTED_FINAL].map((entry) =>
+				inner.journal.save({ ...entry }),
+			),
+		)
+		await inner.jobs.save({ id: 'planted', input: 'planted', attempts: 0 })
+		const runner = createWorkflowRunner({
+			storage: {
+				...inner,
+				jobs: {
+					save: (job) => inner.jobs.save(job),
+					load: () => inner.jobs.load(),
+					remove: () => Promise.reject(BROKEN),
+					clear: () => inner.jobs.clear(),
+				},
+			},
+			functions: { pass: () => 'passed' },
+		})
+		const [result] = await runner.restore()
+		expect([
+			result?.status,
+			result?.durable,
+			result?.fault,
+			(await inner.snapshots.get('planted'))?.sequence,
+			(await inner.jobs.load()).length,
+		]).toStrictEqual(['completed', false, { checkpoint: 'final', message: BROKEN.message }, 3, 1])
+		await runner.destroy()
+	})
+
+	it('emits no `start` event and saves no job for a run aborted while its opening claim is pending', async () => {
+		const inner = createInMemoryWorkflowStorage()
+		const gate = createAbort()
+		const caller = createAbort()
+		const saves = createRecorder<readonly [string]>()
+		const started = createRecorder<readonly [WorkflowInterface]>()
+		// The opening save stores at the gate and then refuses, so the writer reads its own claim.
+		const journal = new ScriptedJournalStore(inner.journal, {
+			refusal: BROKEN,
+			event: 'execute',
+			stored: true,
+			gate: gate.signal,
+		})
+		const runner = createWorkflowRunner({
+			on: { start: started.handler },
+			storage: {
+				...inner,
+				journal,
+				jobs: {
+					save: (job) => {
+						saves.handler(job.id)
+						return inner.jobs.save(job)
+					},
+					load: () => inner.jobs.load(),
+					remove: (id) => inner.jobs.remove(id),
+					clear: () => inner.jobs.clear(),
+				},
+			},
+			functions: { pass: () => 'passed' },
+		})
+		const run = runner.execute(DURABLE, { signal: caller.signal })
+		await waitForCondition('the opening save arrived', () => journal.saves.count === 1)
+		caller.abort('caller stop')
+		gate.abort()
+		const result = await run
+		await runner.destroy()
+		expect([result.status, result.durable, started.count, saves.calls]).toStrictEqual([
+			'stopped',
+			true,
+			0,
+			[],
+		])
+	})
+
+	it.for(FORCED_STATUSES)(
+		'journals a caller-forced %s, so the fold of its journal reads the status the run settles with',
+		async ([, force, events]) => {
+			const storage = createInMemoryWorkflowStorage()
+			const runner = createWorkflowRunner({
+				storage,
+				functions: {
+					hang: async (controller) => {
+						await waitForAbort(controller.signal)
+						throw controller.signal.reason
+					},
+				},
+			})
+			const tree = createWorkflow({
+				...SINGLE,
+				id: 'forced',
+				phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'hang' }] }],
+			})
+			const run = runner.execute(tree)
+			await waitForCondition(
+				'the attempt start stored',
+				async () => (await storage.journal.load('forced')).length === 2,
+			)
+			force(tree)
+			const result = await run
+			const [opening, ...rest] = await storage.journal.load('forced')
+			const folded = rest.reduce<Result<WorkflowSnapshot, WorkflowError>>(
+				(state, entry) =>
+					state.success ? foldEntry(state.value, entry, LIFECYCLE_FIXTURE) : state,
+				success({ ...requireValue(opening?.snapshot), sequence: 0 }),
+			)
+			expect([
+				opening?.event,
+				...rest.map((entry) => [entry.event, entry.path.join('/')]),
+			]).toStrictEqual(events)
+			expect(folded).toMatchObject({
+				success: true,
+				value: { status: result.status, phases: [{ status: tree.phase('one')?.status }] },
+			})
+			expect((await storage.snapshots.get('forced'))?.status).toBe(result.status)
+			await runner.destroy()
+		},
+	)
+
+	it('rejects `restore` with the first unreadable run in job order before any run starts', async () => {
+		const storage = createInMemoryWorkflowStorage()
+		await storage.journal.save({ ...PLANTED_OPENING })
+		await storage.jobs.save({ id: 'orphan', input: 'orphan', attempts: 0 })
+		await storage.jobs.save({ id: 'planted', input: 'planted', attempts: 0 })
+		const calls = createRecorder<readonly [string]>()
+		const runner = createWorkflowRunner({
+			storage,
+			functions: {
+				pass: (controller) => {
+					calls.handler(controller.task.id)
+					return 'passed'
+				},
+			},
+		})
+		await expect(runner.restore()).rejects.toMatchObject({
+			code: 'RESTORE',
+			context: { workflow: 'orphan' },
+		})
+		expect([
+			calls.count,
+			(await storage.journal.load('planted')).map((entry) => entry.event),
+			(await storage.jobs.load()).length,
+		]).toStrictEqual([0, ['execute'], 2])
+		await runner.destroy()
+	})
+
+	it('stores the final snapshot of an in-flight run before `destroy` removes its job', async () => {
+		const inner = createInMemoryWorkflowStorage()
+		const order = createRecorder<readonly [string]>()
+		const runner = createWorkflowRunner({
+			storage: {
+				...inner,
+				snapshots: {
+					get: (id) => inner.snapshots.get(id),
+					set: (snapshot) => {
+						order.handler('set')
+						return inner.snapshots.set(snapshot)
+					},
+					delete: (id) => inner.snapshots.delete(id),
+				},
+				jobs: {
+					save: (job) => inner.jobs.save(job),
+					load: () => inner.jobs.load(),
+					remove: (id) => {
+						order.handler('remove')
+						return inner.jobs.remove(id)
+					},
+					clear: () => {
+						order.handler('clear')
+						return inner.jobs.clear()
+					},
+				},
+			},
+			functions: {
+				hang: async (controller) => {
+					await waitForAbort(controller.signal)
+					throw controller.signal.reason
+				},
+			},
+		})
+		const run = runner.execute({
+			...SINGLE,
+			id: 'destroyed',
+			phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'hang' }] }],
+		})
+		await waitForCondition(
+			'the attempt start stored',
+			async () => (await inner.journal.load('destroyed')).length === 2,
+		)
+		await runner.destroy()
+		const result = await run
+		expect([result.status, result.durable, order.calls.flat()]).toStrictEqual([
+			'stopped',
+			true,
+			['set', 'remove'],
+		])
+	})
+
+	it('settles a run whose job removal fails with a `final` fault and `durable: false`', async () => {
+		const inner = createInMemoryWorkflowStorage()
+		const runner = createWorkflowRunner({
+			storage: {
+				...inner,
+				jobs: {
+					save: (job) => inner.jobs.save(job),
+					load: () => inner.jobs.load(),
+					remove: () => Promise.reject(BROKEN),
+					clear: () => inner.jobs.clear(),
+				},
+			},
+			functions: { pass: () => 'passed' },
+		})
+		const result = await runner.execute(DURABLE)
+		const jobs = await inner.jobs.load()
+		expect([result.status, result.durable, result.fault?.checkpoint, jobs.length]).toStrictEqual([
+			'completed',
+			false,
+			'final',
+			1,
+		])
+		await expect(runner.destroy()).rejects.toMatchObject({ code: 'STORAGE' })
 	})
 })

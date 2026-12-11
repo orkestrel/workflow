@@ -1,5 +1,6 @@
 import type {
 	FlowPacerInterface,
+	LifecycleEvent,
 	LifecycleInterface,
 	LifecycleStatus,
 	PhaseContext,
@@ -50,7 +51,12 @@ import {
 	whereOf,
 } from '@orkestrel/contract'
 import { isLogicalDefinition } from '@orkestrel/reason'
-import { LIFECYCLE_STATUSES, TASK_FAILURE_ORIGINS, WORKFLOW_ENTRY_EVENTS } from './constants.js'
+import {
+	LIFECYCLE_EVENTS,
+	LIFECYCLE_STATUSES,
+	TASK_FAILURE_ORIGINS,
+	WORKFLOW_ENTRY_EVENTS,
+} from './constants.js'
 import { buildEntryId, matchesContext, matchesKeys } from './helpers.js'
 
 /**
@@ -91,6 +97,22 @@ export function isReasonHolder(value: unknown): value is ReasonInterface {
  */
 export function isLifecycleStatus(value: unknown): value is LifecycleStatus {
 	return LIFECYCLE_STATUSES.some((status) => status === value)
+}
+
+/**
+ * Checks whether a value is a {@link LifecycleEvent} of the `LIFECYCLE_EVENTS` catalog.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a lifecycle event; false otherwise
+ *
+ * @example
+ * ```ts
+ * isLifecycleEvent('fail') // true
+ * isLifecycleEvent('restore') // false
+ * ```
+ */
+export function isLifecycleEvent(value: unknown): value is LifecycleEvent {
+	return LIFECYCLE_EVENTS.some((event) => event === value)
 }
 
 /**
@@ -1071,16 +1093,18 @@ export function isWorkflowRegistry(value: unknown): value is WorkflowRegistry {
 }
 
 /**
- * Checks whether a value is a {@link WorkflowStorage}: an object whose `journal` holds `save`,
- * `load`, `remove`, and `clear` methods, whose `snapshots` holds `get`, `set`, and `delete`
- * methods, and whose `jobs` holds `save`, `load`, `remove`, and `clear` methods.
+ * Checks whether a value carries the three stores of a {@link WorkflowStorage}: a `journal` member
+ * whose `save`, `load`, `remove`, and `clear` members are functions, a `snapshots` member the
+ * {@link isSnapshotStore} guard admits, and a `jobs` member whose `save`, `load`, `remove`, and
+ * `clear` members are functions.
  *
  * @remarks
- * Checks callability only, because each store is foreign to this check and admits its own
- * arguments. A revoked proxy or a throwing accessor yields `false` rather than a throw.
+ * Reads each member through the `Reflect.get` function, so a prototype method satisfies the
+ * check. A revoked proxy or a throwing accessor yields `false` rather than a throw.
  *
  * @param value - The value to check
- * @returns True if `value` carries the three stores; false otherwise
+ * @returns True if `value` is a non-array object or function carrying the three stores; false
+ * otherwise
  *
  * @example
  * ```ts
@@ -1089,18 +1113,16 @@ export function isWorkflowRegistry(value: unknown): value is WorkflowRegistry {
  * ```
  */
 export function isWorkflowStorage(value: unknown): value is WorkflowStorage {
-	return holds(() =>
-		objectOf({
-			journal: objectOf({
-				save: isFunction,
-				load: isFunction,
-				remove: isFunction,
-				clear: isFunction,
-			}),
-			snapshots: objectOf({ get: isFunction, set: isFunction, delete: isFunction }),
-			jobs: objectOf({ save: isFunction, load: isFunction, remove: isFunction, clear: isFunction }),
-		})(value),
-	)
+	return objectOf({
+		journal: objectOf({
+			save: isFunction,
+			load: isFunction,
+			remove: isFunction,
+			clear: isFunction,
+		}),
+		snapshots: isSnapshotStore,
+		jobs: objectOf({ save: isFunction, load: isFunction, remove: isFunction, clear: isFunction }),
+	})(value)
 }
 
 /**
