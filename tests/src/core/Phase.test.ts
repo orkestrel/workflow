@@ -1,6 +1,11 @@
-import type { LifecycleStatus, PhaseSnapshot, TaskInterface, WorkflowDefinition } from '@src/core'
+import type {
+	LifecycleStatus,
+	PhaseSnapshot,
+	TaskInterface,
+	TaskResult,
+	WorkflowDefinition,
+} from '@src/core'
 import {
-	createLifecycle,
 	createWorkflow,
 	isPhaseSnapshot,
 	isWorkflowError,
@@ -9,9 +14,9 @@ import {
 	Workflow,
 } from '@src/core'
 import { captureError, createRecorder, requireValue } from '@orkestrel/test'
+import { MAX_TIMEOUT_MS } from '@orkestrel/timeout'
 import { describe, expect, it } from 'vitest'
-
-const LIFECYCLE = createLifecycle()
+import { LIFECYCLE_FIXTURE } from '../../setup.js'
 
 const RELEASE: WorkflowDefinition = {
 	id: 'release',
@@ -25,6 +30,14 @@ const RELEASE: WorkflowDefinition = {
 				{ id: 'lint', name: 'Lint' },
 			],
 		},
+	],
+}
+
+const SHIPPED: WorkflowDefinition = {
+	...RELEASE,
+	phases: [
+		...RELEASE.phases,
+		{ id: 'ship', name: 'Ship', tasks: [{ id: 'publish', name: 'Publish' }] },
 	],
 }
 
@@ -60,6 +73,129 @@ describe('Phase', () => {
 		)
 	})
 
+	it.for([
+		['a recorded status its tasks do not derive', { status: 'running' }],
+		['an override outside skipped and stopped', { override: 'completed', status: 'completed' }],
+		['a concurrency of zero', { concurrency: 0 }],
+		['tasks that are not a list', { tasks: {} }],
+	] as const)('throws a `RESTORE` error for a snapshot with %s', ([, change]) => {
+		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE_FIXTURE })
+		const snapshot: PhaseSnapshot = phaseDefinitionToSnapshot(
+			{ id: 'test', name: 'Test', tasks: [{ id: 'unit', name: 'Unit' }] },
+			true,
+		)
+		const changed: unknown = { ...snapshot, ...change }
+		const error = captureError(() =>
+			Reflect.construct(Phase, [
+				changed,
+				{ workflow, escalate: () => undefined, lifecycle: LIFECYCLE_FIXTURE, now: () => 0 },
+			]),
+		)
+		expect(isWorkflowError(error) && error.code).toBe('RESTORE')
+	})
+
+	it('throws a `MUTATION` error naming the id for a snapshot whose two tasks share one id', () => {
+		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE_FIXTURE })
+		const snapshot = phaseDefinitionToSnapshot(
+			{
+				id: 'docs',
+				name: 'Docs',
+				tasks: [
+					{ id: 'write', name: 'Write' },
+					{ id: 'write', name: 'Write again' },
+				],
+			},
+			false,
+		)
+		const error = captureError(
+			() =>
+				new Phase(snapshot, {
+					workflow,
+					escalate: () => undefined,
+					lifecycle: LIFECYCLE_FIXTURE,
+					now: () => 0,
+				}),
+		)
+		expect(error).toMatchObject({ code: 'MUTATION', context: { id: 'write' } })
+	})
+
+	it.for([
+		['an unknown key', { stray: true }],
+		['a missing clock', { now: undefined }],
+		['a silence above the timeout bound', { silence: MAX_TIMEOUT_MS + 1 }],
+		['task options that are not a record', { options: { tasks: [] } }],
+	] as const)('throws a `SCHEDULE` error for a mount with %s', ([, change]) => {
+		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE_FIXTURE })
+		const error = captureError(() =>
+			Reflect.construct(Phase, [
+				phaseDefinitionToSnapshot({ id: 'test', name: 'Test', tasks: [] }, true),
+				{
+					workflow,
+					escalate: () => undefined,
+					lifecycle: LIFECYCLE_FIXTURE,
+					now: () => 0,
+					...change,
+				},
+			]),
+		)
+		expect(isWorkflowError(error) && error.code).toBe('SCHEDULE')
+	})
+
+	it('reads the `description` field of its definition through the getter, the context, and the snapshot', () => {
+		const workflow = createWorkflow(
+			{
+				id: 'release',
+				name: 'Release',
+				phases: [
+					{ id: 'build', name: 'Build', description: 'Compile the sources', tasks: [] },
+					{ id: 'ship', name: 'Ship', tasks: [] },
+				],
+			},
+			{ lifecycle: LIFECYCLE_FIXTURE },
+		)
+		const build = requireValue(workflow.phase('build'))
+		const ship = requireValue(workflow.phase('ship'))
+		expect([
+			build.description,
+			build.context.description,
+			build.snapshot().description,
+		]).toStrictEqual(['Compile the sources', 'Compile the sources', 'Compile the sources'])
+		expect([ship.description, 'description' in ship.snapshot()]).toStrictEqual([undefined, false])
+	})
+
+	it('hands each task its own options by id', () => {
+		const workflow = createWorkflow(RELEASE, {
+			lifecycle: LIFECYCLE_FIXTURE,
+			phases: { build: { tasks: { lint: { silence: 900 } } } },
+		})
+		const phase = requireValue(workflow.phase('build'))
+		expect(phase.task('lint')?.silence).toBe(900)
+		expect(phase.task('compile')?.silence).toBeUndefined()
+	})
+
+	it('routes a throw of its own listener to the `error` option and still derives the status', () => {
+		const fault = new Error('listener failed')
+		const errors = createRecorder<readonly [error: unknown, event: string]>()
+		const workflow = createWorkflow(RELEASE, {
+			lifecycle: LIFECYCLE_FIXTURE,
+			phases: {
+				build: {
+					on: {
+						start: () => {
+							throw fault
+						},
+					},
+					error: errors.handler,
+				},
+			},
+		})
+		workflow.phase('build')?.task('compile')?.start()
+		expect(errors.calls.map(([error, event]) => [error === fault, event])).toStrictEqual([
+			[true, 'start'],
+		])
+		expect([workflow.phase('build')?.status, workflow.status]).toStrictEqual(['running', 'running'])
+	})
+
 	it.for<readonly [string, (task: TaskInterface) => void, LifecycleStatus]>([
 		['pending', () => undefined, 'pending'],
 		['running', (task) => task.start(), 'running'],
@@ -82,33 +218,34 @@ describe('Phase', () => {
 		['stopped', (task) => task.stop(), 'stopped'],
 		['skipped', (task) => task.skip(), 'skipped'],
 	])('derives %s from its tasks', ([, settle, expected]) => {
-		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE })
+		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE_FIXTURE })
 		const phase = requireValue(workflow.phase('build'))
 		phase.tasks.tasks().forEach(settle)
 		expect(phase.status).toBe(expected)
 	})
 
 	it('emits each phase event only on a status change', () => {
-		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE })
+		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE_FIXTURE })
 		const phase = requireValue(workflow.phase('build'))
 		const starts = createRecorder<readonly [id: string]>()
 		const completes = createRecorder<readonly []>()
 		phase.emitter.on('start', starts.handler)
 		phase.emitter.on('complete', completes.handler)
-		const [compile, lint] = phase.tasks.tasks()
-		requireValue(compile).start()
-		requireValue(lint).start()
-		requireValue(compile).complete(null)
+		const compile = requireValue(phase.task('compile'))
+		const lint = requireValue(phase.task('lint'))
+		compile.start()
+		lint.start()
+		compile.complete(null)
 		expect(starts.calls).toStrictEqual([['build']])
 		expect(completes.count).toBe(0)
-		requireValue(lint).complete(null)
+		lint.complete(null)
 		expect(completes.count).toBe(1)
 	})
 
-	it('emits `fail` with the failed result after its tasks settle under `bail: false`', () => {
-		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE, bail: false })
+	it('emits the `fail` event with the failed result after its tasks settle under a `bail` policy of `false`', () => {
+		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE_FIXTURE, bail: false })
 		const phase = requireValue(workflow.phase('build'))
-		const fails = createRecorder<readonly [result: unknown]>()
+		const fails = createRecorder<readonly [result: TaskResult]>()
 		phase.emitter.on('fail', fails.handler)
 		const compile = requireValue(phase.task('compile'))
 		const lint = requireValue(phase.task('lint'))
@@ -123,72 +260,95 @@ describe('Phase', () => {
 		expect(workflow.status).toBe('completed')
 	})
 
-	it('forces `skipped` or `stopped` while not terminal and keeps a terminal status', () => {
-		const workflow = createWorkflow(
-			{
-				...RELEASE,
-				phases: [
-					...RELEASE.phases,
-					{ id: 'ship', name: 'Ship', tasks: [{ id: 'publish', name: 'Publish' }] },
-				],
-			},
-			{ lifecycle: LIFECYCLE },
-		)
-		const build = requireValue(workflow.phase('build'))
-		const ship = requireValue(workflow.phase('ship'))
-		const stops = createRecorder<readonly []>()
-		build.emitter.on('stop', stops.handler)
-		build.task('compile')?.start()
-		build.stop()
-		expect(build.status).toBe('stopped')
-		expect(build.task('compile')?.status).toBe('running')
-		build.skip()
-		expect(build.status).toBe('stopped')
-		expect(stops.count).toBe(1)
-		ship.task('publish')?.start()
-		ship.task('publish')?.complete(null)
-		ship.skip()
-		ship.stop()
-		expect(ship.status).toBe('completed')
+	it.for([
+		['skip', 'skipped'],
+		['stop', 'stopped'],
+	] as const)(
+		'forces the `%s` override while not terminal, emits it once, and keeps a terminal status',
+		([event, status]) => {
+			const workflow = createWorkflow(SHIPPED, { lifecycle: LIFECYCLE_FIXTURE })
+			const build = requireValue(workflow.phase('build'))
+			const ship = requireValue(workflow.phase('ship'))
+			const forced = createRecorder<readonly []>()
+			const kept = createRecorder<readonly []>()
+			build.emitter.on(event, forced.handler)
+			ship.emitter.on(event, kept.handler)
+			build.task('compile')?.start()
+			build[event]()
+			expect(build.status).toBe(status)
+			expect(build.task('compile')?.status).toBe('running')
+			build.skip()
+			build.stop()
+			expect(build.status).toBe(status)
+			expect(forced.calls).toStrictEqual([[]])
+			ship.task('publish')?.start()
+			ship.task('publish')?.complete(null)
+			ship[event]()
+			expect(ship.status).toBe('completed')
+			expect(kept.count).toBe(0)
+		},
+	)
+
+	it('gates the `pause` and `resume` methods as plain booleans and emits each event only on a change', () => {
+		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE_FIXTURE })
+		const phase = requireValue(workflow.phase('build'))
+		const pauses = createRecorder<readonly []>()
+		const resumes = createRecorder<readonly []>()
+		phase.emitter.on('pause', pauses.handler)
+		phase.emitter.on('resume', resumes.handler)
+		phase.resume()
+		expect([phase.paused, resumes.count]).toStrictEqual([false, 0])
+		phase.pause()
+		phase.pause()
+		expect([phase.paused, pauses.count]).toStrictEqual([true, 1])
+		phase.resume()
+		phase.resume()
+		expect([phase.paused, resumes.count]).toStrictEqual([false, 1])
+		phase.pause()
+		phase.stop()
+		expect(phase.paused).toBe(false)
+		phase.pause()
+		expect([phase.paused, pauses.count]).toStrictEqual([false, 2])
 	})
 
-	it('keeps its override through a snapshot', () => {
-		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE })
+	it('edits any position while pending and emits each edit with the task and its final index', () => {
+		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE_FIXTURE })
 		const phase = requireValue(workflow.phase('build'))
-		phase.skip()
-		const snapshot = phase.snapshot()
-		expect(snapshot).toMatchObject({ status: 'skipped', override: 'skipped' })
-		expect(isPhaseSnapshot(snapshot)).toBe(true)
-		const restored = new Phase(snapshot, {
-			workflow,
-			escalate: () => undefined,
-			lifecycle: LIFECYCLE,
-			now: () => 0,
-		})
-		expect(restored.status).toBe('skipped')
-		expect(restored.snapshot()).toEqual(snapshot)
-	})
-
-	it('edits any position while pending and emits each edit', () => {
-		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE })
-		const phase = requireValue(workflow.phase('build'))
-		const adds = createRecorder<readonly [task: unknown, index: number]>()
+		const compile = requireValue(phase.task('compile'))
+		const adds = createRecorder<readonly [task: TaskInterface, index: number]>()
+		const moves = createRecorder<readonly [task: TaskInterface, index: number]>()
+		const updates = createRecorder<readonly [task: TaskInterface]>()
+		const removes = createRecorder<readonly [task: TaskInterface]>()
 		phase.emitter.on('add', adds.handler)
-		const added = phase.add({ id: 'format', name: 'Format' }, 0)
-		expect(added.success).toBe(true)
-		expect(adds.calls).toStrictEqual([[phase.task('format'), 0]])
+		phase.emitter.on('move', moves.handler)
+		phase.emitter.on('update', updates.handler)
+		phase.emitter.on('remove', removes.handler)
+		expect(phase.add({ id: 'format', name: 'Format' }, 0).success).toBe(true)
+		expect(phase.tasks.tasks().map((task) => task.id)).toStrictEqual(['format', 'compile', 'lint'])
+		const format = requireValue(phase.task('format'))
 		expect(phase.move('format', 2).success).toBe(true)
+		expect(phase.tasks.tasks().map((task) => task.id)).toStrictEqual(['compile', 'lint', 'format'])
 		expect(phase.update('format', { name: 'Format sources' }).success).toBe(true)
 		expect(phase.remove('compile').success).toBe(true)
 		expect(phase.tasks.tasks().map((task) => [task.id, task.name])).toStrictEqual([
 			['lint', 'Lint'],
 			['format', 'Format sources'],
 		])
+		expect(adds.calls.map(([task, index]) => [task === format, index])).toStrictEqual([[true, 0]])
+		expect(moves.calls.map(([task, index]) => [task === format, index])).toStrictEqual([[true, 2]])
+		expect(updates.calls.map(([task]) => task === format)).toStrictEqual([true])
+		expect(removes.calls.map(([task]) => task === compile)).toStrictEqual([true])
 	})
 
-	it('accepts only an appending `add` while running', () => {
-		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE })
+	it('accepts only an appending `add` call while running and emits only the accepted edits', () => {
+		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE_FIXTURE })
 		const phase = requireValue(workflow.phase('build'))
+		const adds = createRecorder<readonly [task: TaskInterface, index: number]>()
+		const refusals = createRecorder<readonly [event: string]>()
+		phase.emitter.on('add', adds.handler)
+		phase.emitter.on('remove', () => refusals.handler('remove'))
+		phase.emitter.on('move', () => refusals.handler('move'))
+		phase.emitter.on('update', () => refusals.handler('update'))
 		phase.task('compile')?.start()
 		const inserted = phase.add({ id: 'format', name: 'Format' }, 0)
 		expect(inserted).toMatchObject({
@@ -210,16 +370,21 @@ describe('Phase', () => {
 			'format',
 			'pack',
 		])
+		expect(adds.calls.map(([task, index]) => [task.id, index])).toStrictEqual([
+			['format', 2],
+			['pack', 3],
+		])
+		expect(refusals.count).toBe(0)
 		const snapshot = workflow.snapshot()
-		expect(new Workflow(snapshot, { lifecycle: LIFECYCLE, now: () => 0 }).snapshot()).toEqual(
-			snapshot,
-		)
+		expect(
+			new Workflow(snapshot, { lifecycle: LIFECYCLE_FIXTURE, now: () => 0 }).snapshot(),
+		).toEqual(snapshot)
 	})
 
-	it('refuses `add` to a pending phase before the pending suffix and keeps the tree restorable', () => {
+	it('refuses an `add` call to a pending phase before the pending suffix and keeps the tree restorable', () => {
 		const workflow = createWorkflow(
 			{ ...RELEASE, phases: [{ id: 'docs', name: 'Docs', tasks: [] }, ...RELEASE.phases] },
-			{ lifecycle: LIFECYCLE },
+			{ lifecycle: LIFECYCLE_FIXTURE },
 		)
 		const docs = requireValue(workflow.phase('docs'))
 		workflow.phase('build')?.task('compile')?.start()
@@ -232,24 +397,15 @@ describe('Phase', () => {
 				context: { workflow: 'release', phase: 'docs', boundary: 2, positions: [0] },
 			},
 		})
-		expect(docs.tasks.count).toBe(0)
+		expect(docs.tasks.tasks().map((task) => task.id)).toStrictEqual([])
 		const snapshot = workflow.snapshot()
-		expect(new Workflow(snapshot, { lifecycle: LIFECYCLE, now: () => 0 }).snapshot()).toEqual(
-			snapshot,
-		)
+		expect(
+			new Workflow(snapshot, { lifecycle: LIFECYCLE_FIXTURE, now: () => 0 }).snapshot(),
+		).toEqual(snapshot)
 	})
 
-	it('refuses every task edit and `patch` on a pending phase that a forced later phase fixed in place', () => {
-		const workflow = createWorkflow(
-			{
-				...RELEASE,
-				phases: [
-					...RELEASE.phases,
-					{ id: 'ship', name: 'Ship', tasks: [{ id: 'publish', name: 'Publish' }] },
-				],
-			},
-			{ lifecycle: LIFECYCLE },
-		)
+	it('refuses every task edit and `patch` call on a pending phase that a forced later phase fixed in place', () => {
+		const workflow = createWorkflow(SHIPPED, { lifecycle: LIFECYCLE_FIXTURE })
 		const build = requireValue(workflow.phase('build'))
 		workflow.phase('ship')?.skip()
 		expect(workflow.status).toBe('running')
@@ -271,12 +427,12 @@ describe('Phase', () => {
 		])
 		expect(build.name).toBe('Build')
 		const snapshot = workflow.snapshot()
-		expect(new Workflow(snapshot, { lifecycle: LIFECYCLE, now: () => 0 }).snapshot()).toEqual(
-			snapshot,
-		)
+		expect(
+			new Workflow(snapshot, { lifecycle: LIFECYCLE_FIXTURE, now: () => 0 }).snapshot(),
+		).toEqual(snapshot)
 	})
 
-	it('accepts every task edit and `patch` on a pending phase inside the pending suffix and keeps the tree restorable', () => {
+	it('accepts every task edit and `patch` call on a pending phase inside the pending suffix and keeps the tree restorable', () => {
 		const workflow = createWorkflow(
 			{
 				...RELEASE,
@@ -292,7 +448,7 @@ describe('Phase', () => {
 					},
 				],
 			},
-			{ lifecycle: LIFECYCLE },
+			{ lifecycle: LIFECYCLE_FIXTURE },
 		)
 		const ship = requireValue(workflow.phase('ship'))
 		workflow.phase('build')?.task('compile')?.start()
@@ -307,22 +463,13 @@ describe('Phase', () => {
 		])
 		expect(ship.name).toBe('Ship it')
 		const snapshot = workflow.snapshot()
-		expect(new Workflow(snapshot, { lifecycle: LIFECYCLE, now: () => 0 }).snapshot()).toEqual(
-			snapshot,
-		)
+		expect(
+			new Workflow(snapshot, { lifecycle: LIFECYCLE_FIXTURE, now: () => 0 }).snapshot(),
+		).toEqual(snapshot)
 	})
 
 	it('accepts every task edit on a pending phase that its workflow no longer holds', () => {
-		const workflow = createWorkflow(
-			{
-				...RELEASE,
-				phases: [
-					...RELEASE.phases,
-					{ id: 'ship', name: 'Ship', tasks: [{ id: 'publish', name: 'Publish' }] },
-				],
-			},
-			{ lifecycle: LIFECYCLE },
-		)
+		const workflow = createWorkflow(SHIPPED, { lifecycle: LIFECYCLE_FIXTURE })
 		const ship = requireValue(workflow.phase('ship'))
 		workflow.phase('build')?.task('compile')?.start()
 		expect(workflow.remove('ship').success).toBe(true)
@@ -334,7 +481,7 @@ describe('Phase', () => {
 		['stopped', 'stop'],
 		['skipped', 'skip'],
 	] as const)('refuses every task edit on a pending phase of a %s workflow', ([status, settle]) => {
-		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE })
+		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE_FIXTURE })
 		const build = requireValue(workflow.phase('build'))
 		workflow[settle]()
 		const expected = {
@@ -346,13 +493,13 @@ describe('Phase', () => {
 		expect(build.remove('lint')).toMatchObject(expected)
 		expect(build.move('lint', 0)).toMatchObject(expected)
 		expect(build.update('lint', { name: 'Lint again' })).toMatchObject(expected)
-		expect(build.tasks.count).toBe(2)
+		expect(build.tasks.tasks().map((task) => task.id)).toStrictEqual(['compile', 'lint'])
 	})
 
-	it('refuses `add` to a pending phase of a vacuously completed workflow and keeps the tree restorable', () => {
+	it('refuses an `add` call to a pending phase of a vacuously completed workflow and keeps the tree restorable', () => {
 		const workflow = createWorkflow(
 			{ id: 'draft', name: 'Draft', phases: [{ id: 'build', name: 'Build', tasks: [] }] },
-			{ lifecycle: LIFECYCLE },
+			{ lifecycle: LIFECYCLE_FIXTURE },
 		)
 		const build = requireValue(workflow.phase('build'))
 		workflow.complete()
@@ -365,13 +512,13 @@ describe('Phase', () => {
 			},
 		})
 		const snapshot = workflow.snapshot()
-		expect(new Workflow(snapshot, { lifecycle: LIFECYCLE, now: () => 0 }).snapshot()).toEqual(
-			snapshot,
-		)
+		expect(
+			new Workflow(snapshot, { lifecycle: LIFECYCLE_FIXTURE, now: () => 0 }).snapshot(),
+		).toEqual(snapshot)
 	})
 
 	it('refuses every edit while terminal', () => {
-		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE })
+		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE_FIXTURE })
 		const phase = requireValue(workflow.phase('build'))
 		phase.stop()
 		expect(phase.add({ id: 'format', name: 'Format' })).toMatchObject({
@@ -380,11 +527,11 @@ describe('Phase', () => {
 		})
 		const patched = captureError(() => phase.patch({ name: 'Late' }))
 		expect(isWorkflowError(patched) && patched.code).toBe('MUTATION')
-		expect(phase.tasks.count).toBe(2)
+		expect(phase.tasks.tasks().map((task) => task.id)).toStrictEqual(['compile', 'lint'])
 	})
 
-	it('lists every fault of a refused task definition under `context.faults`', () => {
-		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE })
+	it('lists the path of each fault in a refused task definition under the `context.faults` field', () => {
+		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE_FIXTURE })
 		const phase = requireValue(workflow.phase('build'))
 		const malformed: unknown = { id: '', name: 'Format', retries: -1 }
 		const refused: unknown = Reflect.apply(phase.add, phase, [malformed])
@@ -392,87 +539,100 @@ describe('Phase', () => {
 			success: false,
 			error: {
 				code: 'MUTATION',
-				context: { faults: [expect.anything(), expect.anything()], duplicates: [] },
+				context: {
+					faults: [
+						{ reason: 'constraint', path: ['id'] },
+						{ reason: 'constraint', path: ['retries'] },
+					],
+					duplicates: [],
+				},
 			},
 		})
 		expect(phase.add({ id: 'lint', name: 'Lint again' })).toMatchObject({
 			success: false,
 			error: { code: 'MUTATION', context: { id: 'lint' } },
 		})
-		expect(phase.tasks.count).toBe(2)
+		expect(phase.tasks.tasks().map((task) => task.id)).toStrictEqual(['compile', 'lint'])
 	})
 
-	it('applies a `patch` while pending', () => {
-		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE })
+	it('applies each field of a `patch` call while pending and keeps the fields a patch omits', () => {
+		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE_FIXTURE })
 		const phase = requireValue(workflow.phase('build'))
-		phase.patch({ name: 'Build all', concurrency: 2, bail: false })
-		expect([phase.name, phase.concurrency, phase.bail]).toStrictEqual(['Build all', 2, false])
+		expect(phase.bail).toBe(false)
+		phase.patch({ name: 'Build all', concurrency: 2, bail: true })
+		expect([phase.name, phase.concurrency, phase.bail]).toStrictEqual(['Build all', 2, true])
 		expect(phase.context.name).toBe('Build all')
-	})
-
-	it('gates `pause` and `resume` as plain booleans', () => {
-		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE })
-		const phase = requireValue(workflow.phase('build'))
-		const pauses = createRecorder<readonly []>()
-		phase.emitter.on('pause', pauses.handler)
-		phase.pause()
-		phase.pause()
-		expect(phase.paused).toBe(true)
-		expect(pauses.count).toBe(1)
-		phase.resume()
-		expect(phase.paused).toBe(false)
-		phase.pause()
-		phase.stop()
-		expect(phase.paused).toBe(false)
-		phase.pause()
-		expect(phase.paused).toBe(false)
-	})
-
-	it('hands each task its own options by id', () => {
-		const errors = createRecorder<readonly [error: unknown]>()
-		const workflow = createWorkflow(RELEASE, {
-			lifecycle: LIFECYCLE,
-			phases: { build: { tasks: { lint: { silence: 900 } }, error: errors.handler } },
-		})
-		const phase = requireValue(workflow.phase('build'))
-		expect(phase.task('lint')?.silence).toBe(900)
-		expect(phase.task('compile')?.silence).toBeUndefined()
-	})
-
-	it.for([
-		['a recorded status its tasks do not derive', { status: 'running' }],
-		['an override outside skipped and stopped', { override: 'completed', status: 'completed' }],
-		['a concurrency of zero', { concurrency: 0 }],
-		['tasks that are not a list', { tasks: {} }],
-	] as const)('throws a `RESTORE` error for a snapshot with %s', ([, change]) => {
-		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE })
-		const snapshot: PhaseSnapshot = phaseDefinitionToSnapshot(
-			{ id: 'test', name: 'Test', tasks: [{ id: 'unit', name: 'Unit' }] },
+		phase.patch({ description: 'Compile the sources' })
+		expect([phase.name, phase.description, phase.concurrency, phase.bail]).toStrictEqual([
+			'Build all',
+			'Compile the sources',
+			2,
 			true,
-		)
-		const changed: unknown = { ...snapshot, ...change }
-		const error = captureError(() =>
-			Reflect.construct(Phase, [
-				changed,
-				{ workflow, escalate: () => undefined, lifecycle: LIFECYCLE, now: () => 0 },
-			]),
-		)
-		expect(isWorkflowError(error) && error.code).toBe('RESTORE')
+		])
 	})
 
-	it.for([
-		['an unknown key', { stray: true }],
-		['a missing clock', { now: undefined }],
-		['a silence above the timeout bound', { silence: 2 ** 31 }],
-		['task options that are not a record', { options: { tasks: [] } }],
-	] as const)('throws a `SCHEDULE` error for a mount with %s', ([, change]) => {
-		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE })
-		const error = captureError(() =>
-			Reflect.construct(Phase, [
-				phaseDefinitionToSnapshot({ id: 'test', name: 'Test', tasks: [] }, true),
-				{ workflow, escalate: () => undefined, lifecycle: LIFECYCLE, now: () => 0, ...change },
-			]),
+	it('keeps its override through a snapshot', () => {
+		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE_FIXTURE })
+		const phase = requireValue(workflow.phase('build'))
+		phase.skip()
+		const snapshot = phase.snapshot()
+		expect(snapshot).toMatchObject({ status: 'skipped', override: 'skipped' })
+		expect(isPhaseSnapshot(snapshot)).toBe(true)
+		const restored = new Phase(snapshot, {
+			workflow,
+			escalate: () => undefined,
+			lifecycle: LIFECYCLE_FIXTURE,
+			now: () => 0,
+		})
+		expect(restored.status).toBe('skipped')
+		expect(restored.snapshot()).toEqual(snapshot)
+	})
+
+	it('restores a stopped phase that carries the `concurrency` and `description` fields and a started task into an equal snapshot', () => {
+		const workflow = createWorkflow(
+			{
+				id: 'release',
+				name: 'Release',
+				phases: [
+					{
+						id: 'build',
+						name: 'Build',
+						description: 'Compile the sources',
+						concurrency: 2,
+						tasks: [
+							{ id: 'compile', name: 'Compile' },
+							{ id: 'lint', name: 'Lint' },
+						],
+					},
+				],
+			},
+			{ lifecycle: LIFECYCLE_FIXTURE, now: () => 300 },
 		)
-		expect(isWorkflowError(error) && error.code).toBe('SCHEDULE')
+		const phase = requireValue(workflow.phase('build'))
+		phase.task('compile')?.start()
+		phase.stop()
+		const snapshot = phase.snapshot()
+		expect(snapshot).toMatchObject({
+			status: 'stopped',
+			override: 'stopped',
+			description: 'Compile the sources',
+			concurrency: 2,
+		})
+		expect(snapshot.tasks.map((task) => [task.id, task.status])).toStrictEqual([
+			['compile', 'running'],
+			['lint', 'pending'],
+		])
+		const restored = new Phase(snapshot, {
+			workflow,
+			escalate: () => undefined,
+			lifecycle: LIFECYCLE_FIXTURE,
+			now: () => 0,
+		})
+		expect([restored.status, restored.concurrency, restored.description]).toStrictEqual([
+			'stopped',
+			2,
+			'Compile the sources',
+		])
+		expect(restored.snapshot()).toEqual(snapshot)
 	})
 })
