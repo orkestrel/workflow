@@ -1854,9 +1854,8 @@ export type WorkflowRunnerEventMap = {
  * - `storage` makes every run durable and enables `restore`. Default: runs are not durable.
  * - `lifecycle` is the shared evaluator. Default: the runner builds its own.
  * - `concurrency` caps the runs in flight on the run queue. Default: unbounded.
- * - `owner` is the writer token stamped on every journal entry. Required by `new WorkflowRunner`
- *   when `storage` is set; `createWorkflowRunner` draws a random universally unique identifier
- *   (UUID) when this field is absent.
+ * - `owner` is the writer token stamped on every journal entry. Default: a random universally
+ *   unique identifier (UUID), drawn by `createWorkflowRunner`.
  * - `pool` is never present on this form; {@link PooledWorkflowRunnerOptions} carries one.
  *
  * `createWorkflowRunner` overloads on the two forms:
@@ -1910,21 +1909,23 @@ export interface PooledWorkflowRunnerOptions<TResource> extends Omit<
  * resolves from either options form, with every default applied.
  *
  * @remarks
- * `pacer`, `functions`, `lifecycle`, and `now` are required here, because
+ * `pacer`, `functions`, `lifecycle`, `now`, and `owner` are required here, because
  * `createWorkflowRunner` applies their defaults (`createFlowPacer()`, an empty registry, a built
- * `Lifecycle`, and `Date.now`). `pool` is always present: the no-pool form passes a pool whose
- * `create` returns `undefined`, so one run engine serves both forms.
+ * `Lifecycle`, `Date.now`, and a random universally unique identifier). `pool` is always present:
+ * the no-pool form passes a pool whose `create` returns `undefined`, so one run engine serves
+ * both forms.
  *
  * @typeParam TResource - The pooled resource each attempt leases
  */
 export interface WorkflowRunnerMountOptions<TResource> extends Omit<
 	PooledWorkflowRunnerOptions<TResource>,
-	'pacer' | 'functions' | 'lifecycle' | 'now'
+	'pacer' | 'functions' | 'lifecycle' | 'now' | 'owner'
 > {
 	readonly pacer: FlowPacerInterface
 	readonly functions: WorkflowRegistry<TResource>
 	readonly lifecycle: LifecycleInterface
 	readonly now: () => number
+	readonly owner: string
 }
 
 /**
