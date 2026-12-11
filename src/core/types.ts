@@ -1639,7 +1639,8 @@ export type WorkflowRegistry<TResource = undefined> = Readonly<
  * - `input` is the task's `metadata` bag; `{}` when none.
  * - `resource` is the value this attempt leased from the runner's one pool; `undefined` for a
  *   runner built without a pool.
- * - `wait()` parks on the workflow, phase, and task gates through their `resume` events.
+ * - `wait()` parks on the workflow, phase, and task gates until each opens by its `resume` event,
+ *   its node settles by a `skip` or `stop` event, or the attempt `signal` aborts.
  * - `results()` lists every settled task's result across finished phases.
  *
  * @typeParam TResource - The pooled resource each attempt leases; `undefined` without a pool

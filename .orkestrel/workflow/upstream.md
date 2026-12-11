@@ -117,6 +117,7 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 ### UP29: the live entry id outlives the handler's promise
 
 - **Finding.** In `@orkestrel/queue` 0.0.31 the queue holds an entry's id as live until about three microtask hops after the handler's promise resolves (`dist/src/core/index.js` lines 794-797, 873-884, 953-958), and it refuses a duplicate live id (lines 447-450). A caller that resumes when the handler resolves and adds the same id gets a duplicate refusal. The `wf-runner-core` run queue hit it as `await runner.execute(DEFINITION)` twice on one runner (the Opus objective review of the runner, claim 8).
+- **Consequence kept here.** A run that settles early while it waits on a capped run queue (a bound fired before the queue reached its entry) keeps its workflow id held until the queue reaches and releases the entry, so an `execute` of that id in the meantime rejects `CLAIM` with `runAdmission-7` and a message that names an in-flight run. The `execute` TSDoc states the limit (reading of the runner closure reviewer, 2026-12-11, from source and not run).
 - **Trace back here.** `src/core/WorkflowRunner.ts` (the run-queue entry id is the workflow id); the fix round `wf-fix-runner-src` settles the run from the entry promise to avoid the window.
 - **Close by.** The queue releases the live id before it settles the entry promise, or documents the window.
 - **Then change here.** None, if the runner keeps settling from the entry promise.
