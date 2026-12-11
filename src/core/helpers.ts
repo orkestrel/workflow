@@ -1376,8 +1376,8 @@ export function buildRowMismatchError(
  * because a live runner never destroys its own pool before its runs settle.
  *
  * @param error - The pool error a pool raised for an option, a lease, or a teardown
- * @returns The error, carrying the pool error's message, the pool error as `cause`, and the pool
- * `code` under the `context.pool` field
+ * @returns The error, carrying the pool error's message, the pool error as the `cause` property,
+ * and the pool `code` under the `context.pool` field
  *
  * @example
  * ```ts
@@ -1393,7 +1393,7 @@ export function wrapPoolError(error: PoolError): WorkflowError {
 }
 
 /**
- * Computes the `tree` axis `RUN_ADMISSIONS` reads for one workflow snapshot.
+ * Computes the `tree` axis the `RUN_ADMISSIONS` table reads for one workflow snapshot.
  *
  * @remarks
  * Reads in the order destroyed, running, terminal, empty, unresolved, then ready. A task is
@@ -1402,7 +1402,7 @@ export function wrapPoolError(error: PoolError): WorkflowError {
  *
  * @param snapshot - The snapshot of the tree the run would enter
  * @param destroyed - If `true`, the tree can no longer run, because the workflow entity or the
- * runner is destroyed, and the readiness is `destroyed`; if `false`, the readiness is read from
+ * runner is destroyed, and the readiness is the `destroyed` value; if `false`, the readiness is read from
  * the snapshot
  * @param behaviors - The registry keys the runner resolves behaviors from
  * @returns The readiness of the tree
@@ -1434,7 +1434,7 @@ export function computeRunReadiness(
 
 /**
  * Checks whether the run `timeout` and every bound of a node that can still run are in range, the
- * `valid` axis `RUN_ADMISSIONS` reads.
+ * `valid` axis the `RUN_ADMISSIONS` table reads.
  *
  * @remarks
  * A millisecond bound is an integer from 1 through the `limit` value; a task `retries` field is a
@@ -1442,7 +1442,7 @@ export function computeRunReadiness(
  * bound is in range. Terminal phases and tasks are not read.
  *
  * @param snapshot - The snapshot of the tree the run would enter
- * @param timeout - The run deadline in milliseconds, or `undefined` for none
+ * @param timeout - The run deadline in milliseconds, or the `undefined` value for none
  * @param limit - The largest millisecond bound the timer substrate admits, the `MAX_TIMEOUT_MS`
  * constant
  * @returns True if every read bound is in range; false otherwise
@@ -1481,10 +1481,10 @@ export function matchesRunBounds(
 
 /**
  * Checks whether a task that consumed `attempts` launches can launch again, the `retryable` flag
- * `ATTEMPT_SETTLEMENTS` reads.
+ * the `ATTEMPT_SETTLEMENTS` table reads.
  *
  * @param attempts - The launches the task already consumed
- * @param retries - The extra attempts after the first, or `undefined` for none
+ * @param retries - The extra attempts after the first, or the `undefined` value for none
  * @returns True if the `attempts` count is below the `retries` count plus 1; false otherwise
  *
  * @example
@@ -1540,21 +1540,27 @@ export function computeTaskPath(task: {
  * Admits the value a task handler returned as the task's plain JSON result.
  *
  * @param value - The value the handler returned or resolved
- * @returns The value, or a `MUTATION` {@link WorkflowError} failure when the value is not plain
- * JSON data
+ * @param task - The id of the task whose handler returned the value
+ * @param ordinal - The one-based attempt whose handler returned the value
+ * @returns The value, or a `MUTATION` {@link WorkflowError} failure naming the task and the
+ * attempt when the value is not plain JSON data
  *
  * @example
  * ```ts
- * admitHandlerValue({ artifact: 'build.tar' }).success // true
- * admitHandlerValue(() => 'build.tar').success // false
+ * admitHandlerValue({ artifact: 'build.tar' }, 'compile', 1).success // true
+ * admitHandlerValue(() => 'build.tar', 'compile', 1).success // false
  * ```
  */
-export function admitHandlerValue(value: unknown): Result<JSONValue, WorkflowError> {
+export function admitHandlerValue(
+	value: unknown,
+	task: string,
+	ordinal: number,
+): Result<JSONValue, WorkflowError> {
 	if (isJSONValue(value)) return success(value)
 	return failure(
 		new WorkflowError(
-			`Task handler returned ${preview(value)}, which is not plain JSON data; return a JSON value (null, a boolean, a finite number, a string, an array, or a plain record)`,
-			{ code: 'MUTATION' },
+			`Handler of task ${preview(task)} returned ${preview(value)} on attempt ${ordinal}, which is not plain JSON data; return a JSON value (null, a boolean, a finite number, a string, an array, or a plain record)`,
+			{ code: 'MUTATION', context: { task, attempt: ordinal } },
 		),
 	)
 }

@@ -26,7 +26,7 @@ import type { BudgetInterface, TokenUsage } from '@orkestrel/budget'
 import type { JSONValue, Result } from '@orkestrel/contract'
 import type { EmitterInterface } from '@orkestrel/emitter'
 import type { PoolInterface, PoolOptions } from '@orkestrel/pool'
-import type { QueueContext, QueueInterface } from '@orkestrel/queue'
+import type { QueueInterface } from '@orkestrel/queue'
 import type { TimeoutInterface } from '@orkestrel/timeout'
 import { createAbort, isAbortSignal, linkSignal } from '@orkestrel/abort'
 import { isBudget } from '@orkestrel/budget'
@@ -43,6 +43,7 @@ import {
 	requiredOption,
 	resolveOptionFields,
 	resolveOptions,
+	settle,
 	success,
 } from '@orkestrel/contract'
 import { Emitter } from '@orkestrel/emitter'
@@ -87,23 +88,24 @@ import { Workflow } from './Workflow.js'
  * `@orkestrel/pool` pool, and every decision taken from the runner's {@link LifecycleInterface}.
  *
  * @remarks
- * A run passes through four stages, and each stage keeps one rule:
+ * A run passes through four parts, and each part keeps one rule:
  * - **Admission.** The `execute` method builds or takes the tree, reads the `RUN_ADMISSIONS`
  *   subject from its snapshot, the bounds, and the runner's held runs and budgets, and rejects with
  *   the code the table names. An admitted run arms its `timeout` deadline, starts its `budget`
  *   handle, folds both with the caller `signal` into one run signal, and waits on the run queue; a
- *   bound that fires while the run waits settles the run `stopped` at once.
+ *   bound that fires while the run waits settles the run with the `stopped` status at once.
  * - **Attempts.** Each phase queue runs with `retries: 0` and `timeout: 0` options; the runner
- *   launches each attempt through `TASK_TRANSITIONS`, arms its deadline and its silence window,
- *   parks on the gates, leases inside the queue attempt over the attempt signal, and settles
- *   through `ATTEMPT_SETTLEMENTS`. An attempt applies its settlement only while the task's
+ *   launches each attempt through the `TASK_TRANSITIONS` table, arms its deadline and its silence
+ *   window, parks on the gates, leases inside the queue attempt over the attempt signal, and
+ *   settles through the `ATTEMPT_SETTLEMENTS` table. An attempt applies its settlement only while the task's
  *   `attempts` count still equals its own, and a handler that settles first keeps its outcome.
  * - **Abort handles.** The run handle parents each phase handle, which parents each task handle,
  *   which parents each attempt handle: a bail aborts the phase, and a task `stop` or `skip` event
  *   aborts that task alone.
  * - **Errors.** A queue or pool failure crossing the boundary rejects the run as a
- *   {@link WorkflowError} carrying it as `cause`; a handler error is recorded verbatim as the
- *   task failure; an abort settles the run `stopped` and `execute` resolves.
+ *   {@link WorkflowError} carrying it as the `cause` property; a handler error is recorded
+ *   verbatim as the task failure; an abort settles the run with the `stopped` status and the
+ *   `execute` call resolves.
  *
  * @typeParam TResource - The pooled resource each attempt leases
  * @param options - The {@link WorkflowRunnerMountOptions} bag, with every default applied
@@ -216,6 +218,10 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 	 * An aborted attempt settles at the abort, but its lease returns only when its handler settles,
 	 * so a handler that ignores its signal keeps its lease, and runs outside the phase
 	 * `concurrency` count, until it settles.
+	 *
+	 * A run that settles early while it waits on a capped run queue keeps its workflow id held
+	 * until the queue reaches its entry, so an `execute` call for that id in the meantime rejects
+	 * with the `CLAIM` code by the `runAdmission-7` rule.
 	 */
 	execute(definition: WorkflowDefinition, options?: WorkflowRunOptions): Promise<WorkflowResult>
 	execute(
@@ -242,28 +248,33 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		return barrier.promise
 	}
 
-	// Aborts runs before the run queue's cleanup, so each in-flight run drains and settles `stopped`.
+	// Aborts runs before the run queue's cleanup, so each in-flight run drains and settles with the `stopped` status.
 	async #teardown(): Promise<void> {
 		for (const abort of this.#aborts.values()) abort.abort()
-		const queued = await this.#queue.destroy().then(success, (error: unknown) => failure(error))
+		const queueOutcome = await settle(() => this.#queue.destroy())
 		await Promise.allSettled(Array.from(this.#deferreds.values(), (deferred) => deferred.promise))
-		const pooled = await this.#pool.destroy().then(success, (error: unknown) => failure(error))
+		const poolOutcome = await settle(() => this.#pool.destroy())
 		this.#emitter.destroy()
-		if (!queued.success && !pooled.success) {
+		if (!queueOutcome.success && !poolOutcome.success) {
 			throw new WorkflowError('WorkflowRunner.destroy failed in the run queue and in the pool', {
 				code: 'SCHEDULE',
-				cause: new AggregateError([queued.error, pooled.error], 'Run queue and pool teardown'),
+				cause: new AggregateError(
+					[queueOutcome.error, poolOutcome.error],
+					'Run queue and pool teardown',
+				),
 				context: pickDefined({
-					queue: isQueueError(queued.error) ? queued.error.code : undefined,
-					pool: isPoolError(pooled.error) ? pooled.error.code : undefined,
+					queue: isQueueError(queueOutcome.error) ? queueOutcome.error.code : undefined,
+					pool: isPoolError(poolOutcome.error) ? poolOutcome.error.code : undefined,
 				}),
 			})
 		}
-		if (!queued.success) {
-			throw isQueueError(queued.error) ? wrapQueueError(queued.error) : queued.error
+		if (!queueOutcome.success) {
+			throw isQueueError(queueOutcome.error)
+				? wrapQueueError(queueOutcome.error)
+				: queueOutcome.error
 		}
-		if (!pooled.success) {
-			throw isPoolError(pooled.error) ? wrapPoolError(pooled.error) : pooled.error
+		if (!poolOutcome.success) {
+			throw isPoolError(poolOutcome.error) ? wrapPoolError(poolOutcome.error) : poolOutcome.error
 		}
 	}
 
@@ -338,10 +349,10 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 			this.#runs.delete(workflow.id)
 			return deferred.promise
 		}
-		const entry = rejectFailure(
+		const enqueued = rejectFailure(
 			attempt(() => this.#queue.enqueue(workflow.id, { id: workflow.id })),
 		)
-		void entry.then(this.#leave.bind(this, workflow), this.#evict.bind(this, workflow))
+		void enqueued.then(this.#leave.bind(this, workflow), this.#evict.bind(this, workflow))
 		return deferred.promise
 	}
 
@@ -377,18 +388,18 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 
 	// Builds the tree as `createWorkflow` does, over the runner's evaluator and clock.
 	#build(
-		definition: WorkflowDefinition,
+		input: WorkflowDefinition,
 		options: Omit<WorkflowRunOptions, 'signal' | 'timeout' | 'budget'>,
 	): WorkflowInterface {
-		const admitted = admitDefinition(
+		const definition = admitDefinition(
 			workflowDefinitionContract,
-			definition,
+			input,
 			'SCHEDULE',
 			'Workflow definition',
 		)
-		if (!admitted.success) throw admitted.error
+		if (!definition.success) throw definition.error
 		const { on, error, phases, silence } = options
-		return new Workflow(definitionToSnapshot(admitted.value, this.#now(), options.bail), {
+		return new Workflow(definitionToSnapshot(definition.value, this.#now(), options.bail), {
 			...pickDefined({ on, error, phases, silence }),
 			lifecycle: this.#lifecycle,
 			now: this.#now,
@@ -402,14 +413,12 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		const stop = this.#stop.bind(this, workflow)
 		workflow.emitter.on('stop', abort)
 		workflow.emitter.on('skip', abort)
-		workflow.emitter.on('destroy', abort)
 		workflow.emitter.on('pause', pause)
 		workflow.emitter.on('resume', resume)
 		folded.addEventListener('abort', stop, { once: true })
 		this.#detaches.set(workflow, () => {
 			workflow.emitter.off('stop', abort)
 			workflow.emitter.off('skip', abort)
-			workflow.emitter.off('destroy', abort)
 			workflow.emitter.off('pause', pause)
 			workflow.emitter.off('resume', resume)
 			folded.removeEventListener('abort', stop)
@@ -434,18 +443,18 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 	#pace(workflow: WorkflowInterface, event: 'pause' | 'resume'): void {
 		this.#record(workflow, { event, path: [] })
 		for (const phase of this.#queues.keys()) {
-			if (phase.workflow === workflow) this.#gate(phase)
+			if (phase.workflow === workflow) this.#hold(phase)
 		}
 	}
 
-	#gate(phase: PhaseInterface): void {
+	#hold(phase: PhaseInterface): void {
 		const queue = this.#queues.get(phase)
 		if (queue === undefined) return
 		if (phase.workflow.paused || phase.paused) queue.pause()
 		else queue.resume()
 	}
 
-	// Forces the workflow `stopped` and aborts its phase queues; a run the run queue still holds settles here.
+	// Forces the workflow to the `stopped` status and aborts its phase queues; a run the run queue still holds settles here.
 	#stop(workflow: WorkflowInterface): void {
 		if (!this.#signals.has(workflow)) return
 		if (!matchesTerminal(workflow.status)) {
@@ -471,7 +480,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		const workflow = this.#runs.get(id)
 		// A run a bound settled while it waited holds no deferred, so its entry does nothing.
 		if (workflow === undefined || !this.#deferreds.has(workflow)) return Promise.resolve()
-		const dispatch = this.#phase(workflow, 0).then(
+		const dispatch = this.#advance(workflow, 0).then(
 			this.#finish.bind(this, workflow),
 			this.#crash.bind(this, workflow),
 		)
@@ -537,7 +546,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 	}
 
 	// Re-reads the live phase list at each boundary, so an accepted append runs in the same run.
-	#phase(workflow: WorkflowInterface, index: number): Promise<void> {
+	#advance(workflow: WorkflowInterface, index: number): Promise<void> {
 		const signal = this.#signals.get(workflow)
 		const phase = workflow.phases.phases()[index]
 		if (
@@ -553,8 +562,8 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 				? Promise.resolve()
 				: this.#pacer.yield({ signal }).catch(this.#absorb.bind(this, signal))
 		return boundary
-			.then(this.#open.bind(this, workflow, phase, signal))
-			.then(this.#phase.bind(this, workflow, index + 1))
+			.then(this.#start.bind(this, workflow, phase, signal))
+			.then(this.#advance.bind(this, workflow, index + 1))
 	}
 
 	// Drops a pacer rejection the run abort caused; any other rejection faults the run.
@@ -562,10 +571,10 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		if (!signal.aborted) throw error
 	}
 
-	#open(workflow: WorkflowInterface, phase: PhaseInterface, signal: AbortSignal): Promise<void> {
+	#start(workflow: WorkflowInterface, phase: PhaseInterface, signal: AbortSignal): Promise<void> {
 		if (signal.aborted || matchesTerminal(phase.status)) return Promise.resolve()
 		const tasks = phase.tasks.tasks()
-		// A phase with no task derives `pending` forever, so the runner moves it through the `skip` row.
+		// A phase with no task derives the `pending` status forever, so the runner moves it through the `skip` row.
 		if (tasks.length === 0) {
 			const transition = this.#lifecycle.transition({
 				from: phase.status,
@@ -580,7 +589,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		}
 		const construction = attempt(() =>
 			createQueue<TaskInterface, LifecycleEvent | undefined>({
-				handler: this.#attempt.bind(this),
+				handler: this.#conduct.bind(this),
 				concurrency: phase.concurrency ?? UNBOUNDED_CONCURRENCY,
 				retries: 0,
 				timeout: 0,
@@ -591,17 +600,17 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		if (workflow.paused || phase.paused) queue.pause()
 		this.#queues.set(phase, queue)
 		this.#aborts.set(phase, createAbort({ id: `${workflow.id}/${phase.id}`, signal }))
-		const gate = this.#gate.bind(this, phase)
+		const hold = this.#hold.bind(this, phase)
 		const abort = this.#abort.bind(this, phase)
 		const append = this.#append.bind(this, phase)
-		phase.emitter.on('pause', gate)
-		phase.emitter.on('resume', gate)
+		phase.emitter.on('pause', hold)
+		phase.emitter.on('resume', hold)
 		phase.emitter.on('stop', abort)
 		phase.emitter.on('skip', abort)
 		phase.emitter.on('add', append)
 		this.#detaches.set(phase, () => {
-			phase.emitter.off('pause', gate)
-			phase.emitter.off('resume', gate)
+			phase.emitter.off('pause', hold)
+			phase.emitter.off('resume', hold)
 			phase.emitter.off('stop', abort)
 			phase.emitter.off('skip', abort)
 			phase.emitter.off('add', append)
@@ -685,7 +694,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		this.#launches.delete(task)
 	}
 
-	async #attempt(task: TaskInterface, context: QueueContext): Promise<LifecycleEvent | undefined> {
+	async #conduct(task: TaskInterface): Promise<LifecycleEvent | undefined> {
 		const abort = this.#aborts.get(task)
 		if (abort === undefined || abort.aborted || matchesTerminal(task.status)) return undefined
 		const transition = this.#lifecycle.transition({
@@ -707,10 +716,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 			attempt: ordinal,
 			rule: transition.rule,
 		})
-		const handle = createAbort({
-			id: `${abort.id}:${ordinal}`,
-			signal: linkSignal(abort.signal, context.signal),
-		})
+		const handle = createAbort({ id: `${abort.id}:${ordinal}`, signal: abort.signal })
 		const deadline =
 			task.timeout === undefined
 				? undefined
@@ -720,8 +726,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 			task.silence === undefined
 				? undefined
 				: createTimeout({ id: `${abort.id}:${ordinal}:silence`, ms: task.silence, signal })
-		const lapse = this.#lapse.bind(this, task, ordinal, silence)
-		const arm = this.#arm.bind(this, silence, lapse)
+		const arm = this.#arm.bind(this, silence, task.lapse.bind(task))
 		task.emitter.on('report', arm)
 		task.emitter.on('pulse', arm)
 		deadline?.start()
@@ -763,7 +768,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		}
 		await new TaskController({ ...options, resource: undefined }).wait()
 		if (signal.aborted) return undefined
-		const lease = await this.#pool.acquire(signal).then(success, (error: unknown) => failure(error))
+		const lease = await settle(() => this.#pool.acquire(signal))
 		if (!lease.success) {
 			if (signal.aborted) return undefined
 			throw lease.error
@@ -771,23 +776,23 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		const release = lease.value.release.bind(lease.value)
 		const controller = new TaskController<TResource>({ ...options, resource: lease.value.value })
 		const invoked = this.#invoke(task.behavior, controller)
-		void invoked.then(release, release)
+		void invoked.then(release)
 		return this.#race(invoked, signal)
 	}
 
-	// Resolves `undefined` when the signal aborts before the handler settles.
+	// Resolves the `undefined` value when the signal aborts before the handler settles.
 	#race(
 		invoked: Promise<Result<JSONValue, unknown>>,
 		signal: AbortSignal,
 	): Promise<Result<JSONValue, unknown> | undefined> {
-		const abandoned = Promise.withResolvers<undefined>()
-		if (signal.aborted) abandoned.resolve(undefined)
-		else signal.addEventListener('abort', this.#abandon.bind(this, abandoned), { once: true })
-		return Promise.race([invoked, abandoned.promise])
+		const abandon = Promise.withResolvers<undefined>()
+		if (signal.aborted) abandon.resolve(undefined)
+		else signal.addEventListener('abort', this.#abandon.bind(this, abandon), { once: true })
+		return Promise.race([invoked, abandon.promise])
 	}
 
-	#abandon(abandoned: PromiseWithResolvers<undefined>): void {
-		abandoned.resolve(undefined)
+	#abandon(abandon: PromiseWithResolvers<undefined>): void {
+		abandon.resolve(undefined)
 	}
 
 	#invoke(
@@ -807,7 +812,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 			)
 		}
 		return rejectFailure(attempt(() => Promise.resolve(handler(controller)))).then(
-			admitHandlerValue,
+			(value) => admitHandlerValue(value, controller.task.id, controller.attempt),
 			failure,
 		)
 	}
@@ -839,10 +844,6 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		if (silence === undefined) return
 		silence.start()
 		silence.signal.addEventListener('abort', lapse, { once: true })
-	}
-
-	#lapse(task: TaskInterface, ordinal: number, silence: TimeoutInterface | undefined): void {
-		if (silence?.expired === true && task.attempts === ordinal) task.lapse()
 	}
 
 	#apply(
@@ -894,7 +895,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		}
 	}
 
-	// Moves a task by a `stop` or `skip` event and records the accepted move with its result.
+	// Moves a task by `stop` or `skip` and records any accepted event with its result.
 	#enact(task: TaskInterface, event: LifecycleEvent, rule: string): void {
 		if (event === 'stop') task.stop()
 		else if (event === 'skip') task.skip()

@@ -31,7 +31,7 @@ import { isAttempt, isTask } from './validators.js'
  * - **One per attempt.** A `WorkflowRunner` instance builds one `TaskController` instance for each
  *   attempt it launches; the `attempt` field counts from 1.
  * - **Ownership.** The `report` and `pulse` methods call runner-owned closures, which refuse after
- *   the attempt signal aborts or a later attempt supersedes this one; the `results` method calls
+ *   the attempt signal aborts or a later attempt supersedes this attempt; the `results` method calls
  *   the runner's read of the settled results.
  * - **Gates.** The `paused` field reads the workflow, phase, and task gates of a node that can
  *   still run; the `wait` method parks until every gate opens, waking on each `resume`, `skip`, and
@@ -39,7 +39,8 @@ import { isAttempt, isTask } from './validators.js'
  * - **One read.** The constructor copies the bag's own enumerable members one time, resolves the
  *   copy, and takes the `input` field from the task snapshot's `metadata` bag.
  *
- * @typeParam TResource - The pooled resource the attempt leases; `undefined` without a pool
+ * @typeParam TResource - The pooled resource the attempt leases; the `undefined` type without a
+ * pool
  * @param options - The {@link TaskControllerOptions} bag
  * @throws Thrown when a field is missing or malformed, as a `SCHEDULE` {@link WorkflowError}
  *
@@ -81,7 +82,7 @@ export class TaskController<TResource = undefined> implements TaskControllerInte
 				signal: requiredOption(isAbortSignal),
 				task: requiredOption(isTask),
 				attempt: requiredOption(isAttempt),
-				// A leased resource is opaque pool data; an absent one reads as `undefined`.
+				// A leased resource is opaque pool data; an absent resource reads as the `undefined` value.
 				resource: optionalOption((value): value is TResource => value !== undefined),
 				// A callback has no checkable signature beyond callability.
 				results: requiredOption((value): value is TaskControllerOptions['results'] =>
@@ -162,7 +163,7 @@ export class TaskController<TResource = undefined> implements TaskControllerInte
 		return this.#results()
 	}
 
-	// Resolves on the next event that can open a gate; `wait` re-reads every gate after it.
+	// Resolves on the next event that can open a gate; the `wait` method re-reads every gate after it.
 	#park(): Promise<void> {
 		const deferred = Promise.withResolvers<void>()
 		const wake = this.#wake.bind(this, deferred)

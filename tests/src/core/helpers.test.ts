@@ -1989,20 +1989,26 @@ describe('admitHandlerValue', () => {
 		['a record', { artifact: 'build.tar' }],
 		['a list', [1, 'two', false]],
 	])('admits %s as the task result', ([, value]) => {
-		expect(admitHandlerValue(value)).toStrictEqual({ success: true, value })
+		expect(admitHandlerValue(value, 'compile', 1)).toStrictEqual({ success: true, value })
 	})
 
 	it.for<[string, unknown]>([
 		['undefined', undefined],
 		['a function', () => 'build.tar'],
 		['a non-finite number', Number.NaN],
-	])('refuses %s with a `MUTATION` code', ([, value]) => {
-		const admitted = admitHandlerValue(value)
-		expect(admitted).toMatchObject({ success: false, error: { code: 'MUTATION' } })
-		expect(Reflect.get(Object(Reflect.get(admitted, 'error')), 'message')).toMatch(
-			/not plain JSON data; return a JSON value/u,
-		)
-	})
+	])(
+		'refuses %s with a `MUTATION` code whose message and context name the task and the attempt',
+		([, value]) => {
+			const admitted = admitHandlerValue(value, 'compile', 2)
+			expect(admitted).toMatchObject({
+				success: false,
+				error: { code: 'MUTATION', context: { task: 'compile', attempt: 2 } },
+			})
+			expect(Reflect.get(Object(Reflect.get(admitted, 'error')), 'message')).toMatch(
+				/^Handler of task "compile" returned .+ on attempt 2, which is not plain JSON data; return a JSON value/u,
+			)
+		},
+	)
 })
 
 describe('rejectFailure', () => {
