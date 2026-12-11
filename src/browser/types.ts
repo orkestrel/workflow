@@ -14,3 +14,16 @@ export interface IdleInterface {
 	readonly requestIdleCallback: (callback: () => void) => number
 	readonly cancelIdleCallback: (handle: number) => void
 }
+
+/**
+ * Declares the narrowed `requestAnimationFrame` and `cancelAnimationFrame` pair feature-detected
+ * off `globalThis`, with the host member names mirrored verbatim.
+ *
+ * @remarks
+ * {@link FramePacer} feature-detects the pair through a guard (`isFunction`, never an `as`) and
+ * resolves to `undefined` when the API is absent, so `yield` falls back to a macrotask.
+ */
+export interface FrameInterface {
+	readonly requestAnimationFrame: (callback: () => void) => number
+	readonly cancelAnimationFrame: (handle: number) => void
+}

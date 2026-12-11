@@ -1,3 +1,4 @@
+import type { WorkflowSnapshot } from '@src/core'
 import { createLifecycle, Lifecycle, TASK_TRANSITIONS } from '@src/core'
 import { createWorkflow, createWorkflowManager, Workflow, WorkflowManager } from '@src/core'
 import {
@@ -10,7 +11,10 @@ import {
 	HostOperation,
 } from '@src/core'
 import { createLogicalReasoner, createReason, isReasonError } from '@orkestrel/reason'
+import { createRecorder, requireValue } from '@orkestrel/test'
+import { MAX_TIMEOUT_MS } from '@orkestrel/timeout'
 import { describe, expect, it } from 'vitest'
+import { LIFECYCLE_FIXTURE } from '../../setup.js'
 
 describe('createLifecycle', () => {
 	it('returns a settled `Lifecycle` instance answering every decision', () => {
@@ -88,7 +92,35 @@ describe('createWorkflow', () => {
 		expect(workflow.status).toBe('running')
 	})
 
-	it('stamps `created` from `Date.now` when no clock is passed', () => {
+	it('decides every transition through the `lifecycle` option it is passed', () => {
+		const transitions = createRecorder<readonly [event: string]>()
+		const workflow = createWorkflow(
+			{
+				id: 'release',
+				name: 'Release',
+				phases: [{ id: 'build', name: 'Build', tasks: [{ id: 'compile', name: 'Compile' }] }],
+			},
+			{
+				lifecycle: {
+					definitions: LIFECYCLE_FIXTURE.definitions,
+					transition: (subject) => {
+						transitions.handler(subject.event)
+						return LIFECYCLE_FIXTURE.transition(subject)
+					},
+					derive: (presence) => LIFECYCLE_FIXTURE.derive(presence),
+					admit: (subject) => LIFECYCLE_FIXTURE.admit(subject),
+					settle: (subject) => LIFECYCLE_FIXTURE.settle(subject),
+				},
+			},
+		)
+		const compile = requireValue(workflow.phase('build')?.task('compile'))
+		compile.start()
+		compile.complete(null)
+		expect(transitions.calls.flat()).toStrictEqual(['start', 'complete'])
+		expect(workflow.status).toBe('completed')
+	})
+
+	it('stamps the `created` field from the `Date.now` function when no clock is passed', () => {
 		const before = Date.now()
 		const workflow = createWorkflow({ id: 'release', name: 'Release', phases: [] })
 		const created = workflow.snapshot().created
@@ -96,7 +128,7 @@ describe('createWorkflow', () => {
 		expect(created).toBeLessThanOrEqual(Date.now())
 	})
 
-	it('sets `bail` on the workflow and on every phase that declares none', () => {
+	it('sets the `bail` option on the workflow and on every phase that declares none', () => {
 		const workflow = createWorkflow(
 			{
 				id: 'release',
@@ -124,7 +156,10 @@ describe('createWorkflow', () => {
 		expect(() => Reflect.apply(createWorkflow, undefined, [malformed])).toThrow(
 			expect.objectContaining({
 				code: 'SCHEDULE',
-				context: { faults: [expect.anything()], duplicates: [['phases', '1', 'id']] },
+				context: {
+					faults: [expect.objectContaining({ reason: 'constraint', path: ['name'] })],
+					duplicates: [['phases', '1', 'id']],
+				},
 			}),
 		)
 	})
@@ -132,8 +167,12 @@ describe('createWorkflow', () => {
 	it.for([
 		['an unknown key', { stray: true }],
 		['a malformed lifecycle', { lifecycle: { transition: Math.abs } }],
-		['a silence above the timeout bound', { silence: 2 ** 31 }],
+		['a silence above the timeout bound', { silence: MAX_TIMEOUT_MS + 1 }],
 		['a clock that is not callable', { now: 7_000 }],
+		['a `bail` option that is no boolean', { bail: 'yes' }],
+		['an `on` option that is no object', { on: 'start' }],
+		['an `error` option that is no function', { error: 'log' }],
+		['a `phases` option that is no record', { phases: [] }],
 	] as const)('throws a `SCHEDULE` error for options with %s', ([, options]) => {
 		expect(() =>
 			Reflect.apply(createWorkflow, undefined, [
@@ -151,7 +190,8 @@ describe('createWorkflowManager', () => {
 		expect(manager.count).toBe(0)
 		const workflow = manager.add({ id: 'release', name: 'Release', phases: [] })
 		expect(workflow.snapshot().created).toBe(9_000)
-		expect(manager.workflows()).toStrictEqual([workflow])
+		expect(manager.workflows().map((each) => each.id)).toStrictEqual(['release'])
+		expect(manager.workflow('release')).toBe(workflow)
 	})
 
 	it('builds defaults when called with no options', async () => {
@@ -161,17 +201,62 @@ describe('createWorkflowManager', () => {
 		expect(await manager.save('release')).toBe(false)
 	})
 
-	it('throws a `SCHEDULE` error for an unknown option', () => {
-		expect(() => Reflect.apply(createWorkflowManager, undefined, [{ stray: true }])).toThrow(
-			expect.objectContaining({ name: 'WorkflowError', code: 'SCHEDULE' }),
+	it('saves through the `store` option and decides every tree through the one `lifecycle` option', async () => {
+		const saved = createRecorder<readonly [snapshot: WorkflowSnapshot]>()
+		const transitions = createRecorder<readonly [event: string]>()
+		const manager = createWorkflowManager({
+			store: {
+				get: () => Promise.resolve(undefined),
+				set: (snapshot) => Promise.resolve(saved.handler(snapshot)),
+				delete: () => Promise.resolve(),
+			},
+			lifecycle: {
+				definitions: LIFECYCLE_FIXTURE.definitions,
+				transition: (subject) => {
+					transitions.handler(subject.event)
+					return LIFECYCLE_FIXTURE.transition(subject)
+				},
+				derive: (presence) => LIFECYCLE_FIXTURE.derive(presence),
+				admit: (subject) => LIFECYCLE_FIXTURE.admit(subject),
+				settle: (subject) => LIFECYCLE_FIXTURE.settle(subject),
+			},
+			now: () => 9_000,
+		})
+		const [release, draft] = ['release', 'draft'].map((id) =>
+			manager.add({
+				id,
+				name: 'Release',
+				phases: [{ id: 'build', name: 'Build', tasks: [{ id: 'compile', name: 'Compile' }] }],
+			}),
 		)
+		requireValue(release).phase('build')?.task('compile')?.start()
+		requireValue(draft).phase('build')?.task('compile')?.start()
+		expect(transitions.calls.flat()).toStrictEqual(['start', 'start'])
+		await expect(manager.save('release')).resolves.toBe(true)
+		expect(saved.calls.map(([snapshot]) => [snapshot.id, snapshot.status])).toStrictEqual([
+			['release', 'running'],
+		])
+		expect(saved.calls).toStrictEqual([[requireValue(release).snapshot()]])
 	})
 
-	it('throws a `SCHEDULE` error naming `createWorkflowManager` for a store without callable members', () => {
-		expect(() => Reflect.apply(createWorkflowManager, undefined, [{ store: {} }])).toThrow(
-			expect.objectContaining({ code: 'SCHEDULE', context: { door: 'createWorkflowManager' } }),
-		)
-	})
+	it.for([
+		['an unknown key', { stray: true }],
+		['a store without callable members', { store: {} }],
+		['a store that is no object', { store: 'store' }],
+		['a malformed lifecycle', { lifecycle: { transition: Math.abs } }],
+		['a clock that is not callable', { now: 9_000 }],
+	] as const)(
+		'throws a `SCHEDULE` error naming the `createWorkflowManager` factory for options with %s',
+		([, options]) => {
+			expect(() => Reflect.apply(createWorkflowManager, undefined, [options])).toThrow(
+				expect.objectContaining({
+					name: 'WorkflowError',
+					code: 'SCHEDULE',
+					context: expect.objectContaining({ door: 'createWorkflowManager' }),
+				}),
+			)
+		},
+	)
 })
 
 // === Generic substrate

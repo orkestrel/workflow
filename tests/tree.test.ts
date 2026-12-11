@@ -927,6 +927,8 @@ describe('data layer import set', () => {
 	})
 })
 
+// === Generic substrate
+
 describe('substrate import set', () => {
 	const sourceDirectory = new URL('../src/core/', import.meta.url)
 	const SUBSTRATE_MODULES = [
@@ -995,10 +997,10 @@ describe('entity import set', () => {
 	const sourceDirectory = new URL('../src/core/', import.meta.url)
 	const ENTITY_MODULES = [
 		'Task.ts',
-		'Phase.ts',
-		'Workflow.ts',
 		'TaskManager.ts',
+		'Phase.ts',
 		'PhaseManager.ts',
+		'Workflow.ts',
 		'WorkflowManager.ts',
 	]
 	const KIND_MODULES = [

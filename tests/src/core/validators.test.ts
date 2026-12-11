@@ -83,6 +83,14 @@ const WORKFLOW_SNAPSHOT = {
 	created: 1,
 	updated: 20,
 }
+const LIFECYCLE_MEMBERS = {
+	definitions: [],
+	transition: Math.abs,
+	derive: Math.abs,
+	admit: Math.abs,
+	settle: Math.abs,
+}
+const STORE_MEMBERS = { get: Math.abs, set: Math.abs, delete: Math.abs }
 const UNREADABLE: PropertyDescriptor = {
 	enumerable: true,
 	get: () => {
@@ -637,15 +645,15 @@ describe('isLifecycle', () => {
 				settle: Math.abs,
 			}),
 		).toBe(true)
-		expect(
-			isLifecycle({
-				definitions: [],
-				transition: Math.abs,
-				derive: Math.abs,
-				admit: Math.abs,
-				settle: Math.abs,
-			}),
-		).toBe(true)
+		expect(isLifecycle(LIFECYCLE_MEMBERS)).toBe(true)
+		expect(isLifecycle(Object.assign(() => undefined, LIFECYCLE_MEMBERS))).toBe(true)
+	})
+
+	it('returns `false` rather than throwing for a revoked proxy and a throwing accessor', () => {
+		const { proxy, revoke } = Proxy.revocable({ ...LIFECYCLE_MEMBERS }, {})
+		revoke()
+		const throwing = Object.defineProperty({ ...LIFECYCLE_MEMBERS }, 'settle', UNREADABLE)
+		expect([isLifecycle(proxy), isLifecycle(throwing)]).toStrictEqual([false, false])
 	})
 
 	it.each([
@@ -681,7 +689,12 @@ describe('isLifecycle', () => {
 				settle: Math.abs,
 			},
 		],
+		[
+			'an array carrying the definitions and four decision members',
+			Object.assign([], LIFECYCLE_MEMBERS),
+		],
 		['a string', 'lifecycle'],
+		['a null value', null],
 		['an undefined value', undefined],
 	])('rejects %s', (_label, value) => {
 		expect(isLifecycle(value)).toBe(false)
@@ -697,22 +710,29 @@ describe('isPhase', () => {
 		})
 		expect(isPhase(workflow.phase('build'))).toBe(true)
 		expect(isPhase({ context: PHASE_CONTEXT, workflow })).toBe(true)
+		expect(isPhase(Object.assign(() => undefined, { context: PHASE_CONTEXT, workflow }))).toBe(true)
 	})
 
 	it.for<[string, unknown]>([
 		['a missing `workflow` member', { context: PHASE_CONTEXT }],
 		['a `workflow` member that is no object', { context: PHASE_CONTEXT, workflow: 'release' }],
 		['a `context` member that is no phase context', { context: WORKFLOW_CONTEXT, workflow: {} }],
+		[
+			'an array carrying the `context` and `workflow` members',
+			Object.assign([], { context: PHASE_CONTEXT, workflow: {} }),
+		],
 		['a string', 'build'],
+		['a null value', null],
 		['an undefined value', undefined],
 	])('rejects %s', ([, value]) => {
 		expect(isPhase(value)).toBe(false)
 	})
 
-	it('rejects a revoked proxy', () => {
-		const { proxy, revoke } = Proxy.revocable({}, {})
+	it('rejects a revoked proxy and a throwing `workflow` accessor', () => {
+		const { proxy, revoke } = Proxy.revocable({ context: PHASE_CONTEXT, workflow: {} }, {})
 		revoke()
-		expect(isPhase(proxy)).toBe(false)
+		const throwing = Object.defineProperty({ context: PHASE_CONTEXT }, 'workflow', UNREADABLE)
+		expect([isPhase(proxy), isPhase(throwing)]).toStrictEqual([false, false])
 	})
 
 	it('returns false when reading a member throws', () => {
@@ -735,6 +755,15 @@ describe('isWorkflow', () => {
 		expect(
 			isWorkflow({ context: WORKFLOW_CONTEXT, status: 'running', phases: { phases: Math.abs } }),
 		).toBe(true)
+		expect(
+			isWorkflow(
+				Object.assign(() => undefined, {
+					context: WORKFLOW_CONTEXT,
+					status: 'running',
+					phases: { phases: Math.abs },
+				}),
+			),
+		).toBe(true)
 	})
 
 	it.for<[string, unknown]>([
@@ -751,16 +780,33 @@ describe('isWorkflow', () => {
 			'a `context` member that is no workflow context',
 			{ context: PHASE_CONTEXT, status: 'pending', phases: { phases: Math.abs } },
 		],
+		[
+			'an array carrying the `context`, `status`, and `phases` members',
+			Object.assign([], {
+				context: WORKFLOW_CONTEXT,
+				status: 'running',
+				phases: { phases: Math.abs },
+			}),
+		],
 		['a string', 'release'],
+		['a null value', null],
 		['an undefined value', undefined],
 	])('rejects %s', ([, value]) => {
 		expect(isWorkflow(value)).toBe(false)
 	})
 
-	it('rejects a revoked proxy', () => {
-		const { proxy, revoke } = Proxy.revocable({}, {})
+	it('rejects a revoked proxy and a throwing `phases` accessor', () => {
+		const { proxy, revoke } = Proxy.revocable(
+			{ context: WORKFLOW_CONTEXT, status: 'running', phases: { phases: Math.abs } },
+			{},
+		)
 		revoke()
-		expect(isWorkflow(proxy)).toBe(false)
+		const throwing = Object.defineProperty(
+			{ context: WORKFLOW_CONTEXT, status: 'running' },
+			'phases',
+			UNREADABLE,
+		)
+		expect([isWorkflow(proxy), isWorkflow(throwing)]).toStrictEqual([false, false])
 	})
 
 	it('returns false when reading a member throws', () => {
@@ -778,26 +824,28 @@ describe('isWorkflow', () => {
 
 describe('isSnapshotStore', () => {
 	it('accepts an object and a prototype carrying the three callable store members', () => {
-		expect(isSnapshotStore({ get: Math.abs, set: Math.abs, delete: Math.abs })).toBe(true)
-		expect(isSnapshotStore(Object.create({ get: Math.abs, set: Math.abs, delete: Math.abs }))).toBe(
-			true,
-		)
+		expect(isSnapshotStore(STORE_MEMBERS)).toBe(true)
+		expect(isSnapshotStore(Object.create(STORE_MEMBERS))).toBe(true)
+		expect(isSnapshotStore(Object.assign(() => undefined, STORE_MEMBERS))).toBe(true)
 	})
 
 	it.for<[string, unknown]>([
 		['an empty object', {}],
 		['a missing `delete` member', { get: Math.abs, set: Math.abs }],
 		['a `set` member that is no function', { get: Math.abs, set: 'set', delete: Math.abs }],
+		['an array carrying the three store members', Object.assign([], STORE_MEMBERS)],
 		['a string', 'store'],
+		['a null value', null],
 		['an undefined value', undefined],
 	])('rejects %s', ([, value]) => {
 		expect(isSnapshotStore(value)).toBe(false)
 	})
 
-	it('rejects a revoked proxy', () => {
-		const { proxy, revoke } = Proxy.revocable({}, {})
+	it('rejects a revoked proxy and a throwing `delete` accessor', () => {
+		const { proxy, revoke } = Proxy.revocable({ ...STORE_MEMBERS }, {})
 		revoke()
-		expect(isSnapshotStore(proxy)).toBe(false)
+		const throwing = Object.defineProperty({ get: Math.abs, set: Math.abs }, 'delete', UNREADABLE)
+		expect([isSnapshotStore(proxy), isSnapshotStore(throwing)]).toStrictEqual([false, false])
 	})
 
 	it('returns false when reading a member throws', () => {

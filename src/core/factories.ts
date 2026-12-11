@@ -14,9 +14,17 @@ import type {
 	WorkflowManagerInterface,
 	WorkflowManagerOptions,
 	WorkflowOptions,
+	WorkflowEntryRow,
+	WorkflowJournalStoreInterface,
+	WorkflowSnapshotRow,
+	WorkflowSnapshotStoreInterface,
+	WorkflowStorage,
+	WorkflowStorageOptions,
 } from './types.js'
+import type { TableInterface } from '@orkestrel/database'
 import type { EmitterErrorHandler, EmitterHooks } from '@orkestrel/emitter'
 import {
+	attempt,
 	defaultOption,
 	isBoolean,
 	isFunction,
@@ -24,15 +32,23 @@ import {
 	isRecord,
 	lazyOption,
 	optionalOption,
+	requiredOption,
 	resolveOptions,
+	stringShape,
 } from '@orkestrel/contract'
+import { createInMemoryQueueStore, DatabaseQueueStore } from '@orkestrel/queue'
 import { silenceContract, workflowDefinitionContract } from './contracts.js'
+import { WorkflowError } from './errors.js'
 import { FlowPacer } from './FlowPacer.js'
 import { FlowRunner } from './FlowRunner.js'
 import { admitDefinition, buildWorkflowOptionError, definitionToSnapshot } from './helpers.js'
 import { HostOperation } from './HostOperation.js'
 import { Lifecycle } from './Lifecycle.js'
-import { isClock, isLifecycle, isSnapshotStore } from './validators.js'
+import { DatabaseWorkflowJournalStore } from './stores/DatabaseWorkflowJournalStore.js'
+import { DatabaseWorkflowSnapshotStore } from './stores/DatabaseWorkflowSnapshotStore.js'
+import { InMemoryWorkflowJournalStore } from './stores/InMemoryWorkflowJournalStore.js'
+import { InMemoryWorkflowSnapshotStore } from './stores/InMemoryWorkflowSnapshotStore.js'
+import { isClock, isLifecycle, isSnapshotStore, isWorkflowDatabase } from './validators.js'
 import { Workflow } from './Workflow.js'
 import { WorkflowManager } from './WorkflowManager.js'
 
@@ -249,4 +265,141 @@ export function createHostDelay(ms: number, options?: HostOperationOptions): Pro
 		const handle = setTimeout(complete, ms)
 		return () => clearTimeout(handle)
 	}, options).promise
+}
+
+// === Stores
+
+/**
+ * Creates an empty {@link InMemoryWorkflowJournalStore} journal.
+ *
+ * @returns The journal, which holds its entries for the life of the instance
+ *
+ * @example
+ * ```ts
+ * const journal = createInMemoryWorkflowJournalStore()
+ * await journal.load('release') // []
+ * ```
+ */
+export function createInMemoryWorkflowJournalStore(): WorkflowJournalStoreInterface {
+	return new InMemoryWorkflowJournalStore()
+}
+
+/**
+ * Creates a {@link DatabaseWorkflowJournalStore} journal over one `entries` table.
+ *
+ * @param table - The `entries` table of a database created on the `WORKFLOW_TABLES` constant
+ * @returns The journal
+ *
+ * @example
+ * ```ts
+ * const database = createDatabase({ driver: createInMemoryDriver(), tables: WORKFLOW_TABLES })
+ * const journal = createDatabaseWorkflowJournalStore(database.table('entries'))
+ * ```
+ */
+export function createDatabaseWorkflowJournalStore(
+	table: TableInterface<WorkflowEntryRow>,
+): WorkflowJournalStoreInterface {
+	return new DatabaseWorkflowJournalStore(table)
+}
+
+/**
+ * Creates an empty {@link InMemoryWorkflowSnapshotStore} snapshot cache.
+ *
+ * @returns The cache, which holds its snapshots for the life of the instance
+ *
+ * @example
+ * ```ts
+ * const snapshots = createInMemoryWorkflowSnapshotStore()
+ * await snapshots.get('release') // undefined
+ * ```
+ */
+export function createInMemoryWorkflowSnapshotStore(): WorkflowSnapshotStoreInterface {
+	return new InMemoryWorkflowSnapshotStore()
+}
+
+/**
+ * Creates a {@link DatabaseWorkflowSnapshotStore} snapshot cache over one `snapshots` table.
+ *
+ * @param table - The `snapshots` table of a database created on the `WORKFLOW_TABLES` constant
+ * @returns The cache
+ *
+ * @example
+ * ```ts
+ * const database = createDatabase({ driver: createInMemoryDriver(), tables: WORKFLOW_TABLES })
+ * const snapshots = createDatabaseWorkflowSnapshotStore(database.table('snapshots'))
+ * ```
+ */
+export function createDatabaseWorkflowSnapshotStore(
+	table: TableInterface<WorkflowSnapshotRow>,
+): WorkflowSnapshotStoreInterface {
+	return new DatabaseWorkflowSnapshotStore(table)
+}
+
+/**
+ * Creates the {@link WorkflowStorage} stores a durable runner composes, bound to the three tables
+ * of one database.
+ *
+ * @remarks
+ * The `database` option is the injected database, created on the `WORKFLOW_TABLES` constant over
+ * any driver; the stores own no driver and never close it. The `jobs` store is the queue
+ * package's database store over the `jobs` table.
+ *
+ * @param options - The {@link WorkflowStorageOptions} bag
+ * @returns The frozen stores
+ * @throws Thrown when an option is missing, malformed, or unknown, as an `INVARIANT`
+ * `WorkflowError` instance whose `context.door` field names the `createWorkflowStorage` factory,
+ * or when the database refuses a table handle, as a `STORAGE` `WorkflowError` instance whose
+ * `cause` is the refusal
+ *
+ * @example
+ * ```ts
+ * const database = createDatabase({ driver: createInMemoryDriver(), tables: WORKFLOW_TABLES })
+ * const { journal, snapshots, jobs } = createWorkflowStorage({ database })
+ * ```
+ */
+export function createWorkflowStorage(options: WorkflowStorageOptions): WorkflowStorage {
+	const { database } = resolveOptions(
+		options,
+		{ database: requiredOption(isWorkflowDatabase) },
+		{
+			door: 'createWorkflowStorage',
+			refuse: (fault) => buildWorkflowOptionError('INVARIANT', 'createWorkflowStorage', fault),
+		},
+	)
+	const tables = attempt(() => ({
+		entries: database.table('entries'),
+		snapshots: database.table('snapshots'),
+		jobs: database.table('jobs'),
+	}))
+	if (!tables.success) {
+		throw new WorkflowError('createWorkflowStorage could not open the workflow tables', {
+			code: 'STORAGE',
+			cause: tables.error,
+		})
+	}
+	return Object.freeze({
+		journal: new DatabaseWorkflowJournalStore(tables.value.entries),
+		snapshots: new DatabaseWorkflowSnapshotStore(tables.value.snapshots),
+		jobs: new DatabaseQueueStore(tables.value.jobs),
+	})
+}
+
+/**
+ * Creates the {@link WorkflowStorage} stores held in memory, for a runner that needs no
+ * durability.
+ *
+ * @returns The frozen stores, each empty
+ *
+ * @example
+ * ```ts
+ * const { journal, snapshots, jobs } = createInMemoryWorkflowStorage()
+ * await journal.load('release') // []
+ * ```
+ */
+export function createInMemoryWorkflowStorage(): WorkflowStorage {
+	return Object.freeze({
+		journal: new InMemoryWorkflowJournalStore(),
+		snapshots: new InMemoryWorkflowSnapshotStore(),
+		jobs: createInMemoryQueueStore(stringShape()),
+	})
 }

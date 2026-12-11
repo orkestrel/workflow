@@ -1,5 +1,5 @@
 import type { Expression } from '@orkestrel/reason'
-import type { PhaseSnapshot, TaskResult } from '@src/core'
+import type { PhaseSnapshot, TaskFailure, TaskResult } from '@src/core'
 import {
 	admitDefinition,
 	admitPatch,
@@ -1084,81 +1084,134 @@ describe('matchesTerminal', () => {
 })
 
 describe('computePhasePresence', () => {
-	it('sets each flag a task holds and none for an empty phase', () => {
-		expect(computePhasePresence([])).toStrictEqual({
-			level: 'phase',
-			started: false,
-			open: false,
-			failed: false,
-			stopped: false,
-			completed: false,
-		})
-		expect(computePhasePresence(['completed', 'pending', 'failed'])).toStrictEqual({
+	it('sets each flag a task holds and none for an empty phase, in a frozen record', () => {
+		const records = [
+			computePhasePresence([]),
+			computePhasePresence(['completed', 'pending', 'failed']),
+			computePhasePresence(['stopped', 'skipped']),
+		]
+		expect(records).toStrictEqual([
+			{
+				level: 'phase',
+				started: false,
+				open: false,
+				failed: false,
+				stopped: false,
+				completed: false,
+			},
+			{
+				level: 'phase',
+				started: true,
+				open: true,
+				failed: true,
+				stopped: false,
+				completed: true,
+			},
+			{
+				level: 'phase',
+				started: true,
+				open: false,
+				failed: false,
+				stopped: true,
+				completed: false,
+			},
+		])
+		expect(records.map((record) => Object.isFrozen(record))).toStrictEqual([true, true, true])
+	})
+
+	it('reads presence and never a count across a list that holds each status twice', () => {
+		expect(
+			computePhasePresence([
+				'failed',
+				'failed',
+				'stopped',
+				'stopped',
+				'completed',
+				'completed',
+				'running',
+				'running',
+			]),
+		).toStrictEqual({
 			level: 'phase',
 			started: true,
 			open: true,
 			failed: true,
-			stopped: false,
+			stopped: true,
 			completed: true,
 		})
-		expect(computePhasePresence(['stopped', 'skipped'])).toStrictEqual({
-			level: 'phase',
-			started: true,
-			open: false,
-			failed: false,
-			stopped: true,
-			completed: false,
-		})
-	})
-
-	it('reads presence and never a count', () => {
-		expect(computePhasePresence(['running', 'running', 'completed'])).toStrictEqual(
-			computePhasePresence(['completed', 'running']),
-		)
 	})
 })
 
 describe('computeWorkflowPresence', () => {
-	it('reads a failed phase as halted under `bail` true and as completed under `bail` false', () => {
-		expect(computeWorkflowPresence([{ status: 'failed', bail: true }])).toStrictEqual({
-			level: 'workflow',
-			halted: true,
-			started: true,
-			open: false,
-			stopped: false,
-			completed: false,
-		})
-		expect(
+	it('reads a failed phase as halted under a `bail` policy of `true` and as completed under a `bail` policy of `false`', () => {
+		const records = [
+			computeWorkflowPresence([{ status: 'failed', bail: true }]),
 			computeWorkflowPresence([
 				{ status: 'failed', bail: false },
 				{ status: 'pending', bail: true },
 			]),
-		).toStrictEqual({
-			level: 'workflow',
-			halted: false,
-			started: true,
-			open: true,
-			stopped: false,
-			completed: true,
-		})
+			computeWorkflowPresence([
+				{ status: 'failed', bail: true },
+				{ status: 'completed', bail: true },
+			]),
+		]
+		expect(records).toStrictEqual([
+			{
+				level: 'workflow',
+				halted: true,
+				started: true,
+				open: false,
+				stopped: false,
+				completed: false,
+			},
+			{
+				level: 'workflow',
+				halted: false,
+				started: true,
+				open: true,
+				stopped: false,
+				completed: true,
+			},
+			{
+				level: 'workflow',
+				halted: true,
+				started: true,
+				open: false,
+				stopped: false,
+				completed: true,
+			},
+		])
+		expect(records.map((record) => Object.isFrozen(record))).toStrictEqual([true, true, true])
 	})
 
-	it('sets the `stopped`, `running`, and `completed` flags from the status alone', () => {
-		expect(
+	it('sets the `stopped`, `open`, and `completed` flags from the status alone and none for an empty workflow', () => {
+		const records = [
 			computeWorkflowPresence([
 				{ status: 'stopped', bail: false },
 				{ status: 'running', bail: true },
 				{ status: 'completed', bail: true },
 			]),
-		).toStrictEqual({
-			level: 'workflow',
-			halted: false,
-			started: true,
-			open: true,
-			stopped: true,
-			completed: true,
-		})
-		expect(computeWorkflowPresence([]).started).toBe(false)
+			computeWorkflowPresence([]),
+		]
+		expect(records).toStrictEqual([
+			{
+				level: 'workflow',
+				halted: false,
+				started: true,
+				open: true,
+				stopped: true,
+				completed: true,
+			},
+			{
+				level: 'workflow',
+				halted: false,
+				started: false,
+				open: false,
+				stopped: false,
+				completed: false,
+			},
+		])
+		expect(records.map((record) => Object.isFrozen(record))).toStrictEqual([true, true])
 	})
 })
 
@@ -1206,7 +1259,7 @@ describe('matchesFrontier', () => {
 		).toBe(true)
 	})
 
-	it('blocks after a failed phase only under `bail` true', () => {
+	it('blocks after a failed phase only under a `bail` policy of `true`', () => {
 		const failed: PhaseSnapshot = { ...PENDING, status: 'failed' }
 		expect(matchesFrontier([failed, RUNNING])).toBe(true)
 		expect(matchesFrontier([{ ...failed, bail: true }, RUNNING])).toBe(false)
@@ -1219,18 +1272,20 @@ describe('matchesFrontier', () => {
 })
 
 describe('normalizeTaskFailure', () => {
-	it('keeps a catalog origin and a non-empty message', () => {
-		expect(normalizeTaskFailure({ origin: 'timeout', message: 'Deadline passed' })).toStrictEqual({
-			origin: 'timeout',
-			message: 'Deadline passed',
-		})
+	it('keeps a catalog origin and a non-empty message in a frozen copy', () => {
+		const input: TaskFailure = { origin: 'timeout', message: 'Deadline passed' }
+		const normalized = normalizeTaskFailure(input)
+		expect(normalized).toStrictEqual({ origin: 'timeout', message: 'Deadline passed' })
+		expect(normalized).not.toBe(input)
+		expect(Object.isFrozen(normalized)).toBe(true)
 	})
 
-	it('replaces an unknown origin and an empty message', () => {
+	it('replaces an unknown origin and an empty message in a frozen copy', () => {
 		const normalized: unknown = Reflect.apply(normalizeTaskFailure, undefined, [
 			{ origin: 'crash', message: '' },
 		])
 		expect(normalized).toStrictEqual({ origin: 'handler', message: 'unknown failure' })
+		expect(Object.isFrozen(normalized)).toBe(true)
 		expect(normalizeTaskFailure({ origin: 'recovery', message: '' }).origin).toBe('recovery')
 	})
 })
@@ -1264,7 +1319,7 @@ describe('buildTaskResult', () => {
 		['completed', { success: true, value: { files: ['index.js'] } }],
 		['completed', { success: true, value: null }],
 		['failed', { success: false, error: { origin: 'timeout', message: 'deadline passed' } }],
-	] as const)('builds a %s result that `isTaskResult` accepts', ([status, outcome]) => {
+	] as const)('builds a %s result that the `isTaskResult` guard accepts', ([status, outcome]) => {
 		const context = buildTaskContext(
 			buildPhaseContext(
 				{ id: 'release', name: 'Release', description: 'Ship it' },
@@ -1289,7 +1344,7 @@ describe('wrapStoreError', () => {
 		expect(wrapped.cause).toBe(fault)
 	})
 
-	it('returns a `WorkflowError` unchanged', () => {
+	it('returns a `WorkflowError` instance unchanged', () => {
 		const corrupt = new WorkflowError('row is corrupt', { code: 'RESTORE' })
 		expect(wrapStoreError(corrupt, 'release', 'get')).toBe(corrupt)
 	})

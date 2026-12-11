@@ -16,7 +16,10 @@ import type {
 	TransitionResult,
 	WorkflowContext,
 	WorkflowDefinition,
+	WorkflowEntry,
+	WorkflowEntryRow,
 	WorkflowErrorCode,
+	WorkflowJournalStoreInterface,
 	WorkflowPresence,
 	WorkflowSnapshot,
 	WorkflowSnapshotStoreInterface,
@@ -24,16 +27,19 @@ import type {
 import type {
 	AuditFault,
 	ContractInterface,
+	Guard,
 	JSONSchema,
 	JSONValue,
 	OptionFault,
 	Result,
 } from '@orkestrel/contract'
+import type { QueryInput } from '@orkestrel/database'
 import type { QueueError } from '@orkestrel/queue'
 import type { Rule } from '@orkestrel/reason'
 import {
 	admitValue,
 	attempt,
+	cloneJSONValue,
 	describeFaults,
 	failure,
 	FAULT_TEXT_LIMIT,
@@ -52,6 +58,7 @@ import {
 import { extractConclusions } from '@orkestrel/reason'
 import {
 	DEFAULT_BAIL,
+	ENTRY_SEQUENCE_WIDTH,
 	LIFECYCLE_EVENTS,
 	LIFECYCLE_STATUSES,
 	TASK_FAILURE_ORIGINS,
@@ -997,4 +1004,243 @@ export function wrapQueueError(error: QueueError): WorkflowError {
  */
 export function* generateAttempts(): Generator<number, never, undefined> {
 	for (let count = 1; ; count += 1) yield count
+}
+
+// === Stores
+
+/**
+ * Builds the id of a journal entry: the run id, a colon, and the sequence zero-padded to the
+ * `ENTRY_SEQUENCE_WIDTH` constant, so the ids of one run sort as text in sequence order.
+ *
+ * @param run - The run id, which is the workflow id
+ * @param sequence - The entry's non-negative safe-integer sequence
+ * @returns The entry id
+ *
+ * @example
+ * ```ts
+ * buildEntryId('release', 10) // 'release:0000000000000010'
+ * ```
+ */
+export function buildEntryId(run: string, sequence: number): string {
+	return `${run}:${String(sequence).padStart(ENTRY_SEQUENCE_WIDTH, '0')}`
+}
+
+/**
+ * Builds the read of one run's journal rows past a sequence, in ascending id order.
+ *
+ * @remarks
+ * The two `id` bounds span the run's own ids, so a driver that answers a read natively serves it
+ * from its primary-key index; the `run` condition drops a row of another run whose id shares the
+ * prefix, such as a row of run `release:x` inside the range of run `release`.
+ *
+ * @param run - The run id to read
+ * @param after - The last sequence already folded. Default: every entry of the run
+ * @returns The read, as the `QueryInput` type of `@orkestrel/database` declares it
+ *
+ * @example
+ * ```ts
+ * buildEntryQuery('release', 4).conditions?.[0]
+ * // { column: 'id', operator: 'above', values: ['release:0000000000000004'], connector: 'and' }
+ * ```
+ */
+export function buildEntryQuery(run: string, after?: number): QueryInput {
+	return {
+		conditions: [
+			{
+				column: 'id',
+				operator: after === undefined ? 'from' : 'above',
+				values: [buildEntryId(run, after ?? 0)],
+				connector: 'and',
+			},
+			{
+				column: 'id',
+				operator: 'to',
+				values: [buildEntryId(run, Number.MAX_SAFE_INTEGER)],
+				connector: 'and',
+			},
+			{ column: 'run', operator: 'equals', values: [run], connector: 'and' },
+		],
+		order: [{ column: 'id', direction: 'ascending' }],
+	}
+}
+
+/**
+ * Admits a value through a guard after reading it one time into an owned, deeply frozen JSON
+ * copy, or refuses it with one code.
+ *
+ * @remarks
+ * The guard judges the copy, so the result shares no object with the value and a value whose reads
+ * change admits one reading only.
+ *
+ * @typeParam T - The type the guard narrows to
+ * @param value - The value to admit, unchecked
+ * @param guard - The guard the copy must pass
+ * @param code - The code a refusal carries
+ * @param subject - The name a refusal gives the value, such as the `Journal entry` subject
+ * @returns The owned copy, or a failure carrying the clone failure as `cause` when the value is not
+ * plain JSON data
+ *
+ * @example
+ * ```ts
+ * admitJSONValue({ id: 'release' }, isWorkflowSnapshot, 'INVARIANT', 'Workflow snapshot').success
+ * // false
+ * ```
+ */
+export function admitJSONValue<T>(
+	value: unknown,
+	guard: Guard<T>,
+	code: WorkflowErrorCode,
+	subject: string,
+): Result<T, WorkflowError> {
+	const owned = attempt(() => cloneJSONValue(value))
+	if (!owned.success) {
+		return failure(
+			new WorkflowError(`${subject} is not plain JSON data`, { code, cause: owned.error }),
+		)
+	}
+	const copy = owned.value
+	if (!guard(copy)) return failure(new WorkflowError(`${subject} is malformed`, { code }))
+	return success(copy)
+}
+
+/**
+ * Checks whether the key columns of a journal row agree with the entry its opaque column holds.
+ *
+ * @param row - The stored row
+ * @param entry - The admitted entry of that row
+ * @returns True if the row's `id`, `run`, and `sequence` columns equal the entry's fields; false
+ * otherwise
+ *
+ * @example
+ * ```ts
+ * matchesEntryRow({ id: 'release:9', run: 'release', sequence: 9, entry }, entry) // false
+ * ```
+ */
+export function matchesEntryRow(row: WorkflowEntryRow, entry: WorkflowEntry): boolean {
+	return row.id === entry.id && row.run === entry.run && row.sequence === entry.sequence
+}
+
+/**
+ * Builds the `CLAIM` {@link WorkflowError} a journal store rejects with when an entry id is
+ * already stored.
+ *
+ * @param id - The entry id another write stored first
+ * @param cause - The storage refusal that reported the stored id, when one did
+ * @returns The error, carrying `id` under `context`
+ *
+ * @example
+ * ```ts
+ * buildClaimError('release:0000000000000000').code // 'CLAIM'
+ * ```
+ */
+export function buildClaimError(id: string, cause?: unknown): WorkflowError {
+	return new WorkflowError(`Journal entry ${preview(id)} is already stored`, {
+		code: 'CLAIM',
+		cause,
+		context: { id },
+	})
+}
+
+/**
+ * Wraps one rejection of a journal store's storage in a `STORAGE` {@link WorkflowError}, so no
+ * foreign storage error crosses the package boundary unwrapped.
+ *
+ * @remarks
+ * Returns a {@link WorkflowError} unchanged. Reads nothing from a foreign rejection, so the cause,
+ * and its `context.retryable` field, reach the caller whole.
+ *
+ * @param error - The value the storage rejected with
+ * @param operation - The store method that rejected
+ * @param id - The entry id a `save` call names, or the run id a `load` or `remove` call names;
+ * omitted for `clear`
+ * @returns The error, carrying the rejection as the `cause` property and the `operation` and `id`
+ * values under the `context` field
+ *
+ * @example
+ * ```ts
+ * wrapJournalError(new Error('disk full'), 'load', 'release').context // { operation: 'load', id: 'release' }
+ * ```
+ */
+export function wrapJournalError(
+	error: unknown,
+	operation: keyof WorkflowJournalStoreInterface,
+	id?: string,
+): WorkflowError {
+	if (isWorkflowError(error)) return error
+	return new WorkflowError(
+		id === undefined
+			? `Journal store ${operation} failed`
+			: `Journal store ${operation} failed for ${preview(id)}`,
+		{ code: 'STORAGE', cause: error, context: id === undefined ? { operation } : { operation, id } },
+	)
+}
+
+/**
+ * Builds the `INVARIANT` {@link WorkflowError} a store rejects a malformed argument with.
+ *
+ * @param door - The method the refusal names, such as the `Journal store load` method
+ * @param argument - The name of the refused parameter
+ * @param value - The refused value, previewed in the message
+ * @param expected - What the parameter takes, such as `a non-empty string`
+ * @returns The error, carrying `door` and `argument` under `context`
+ *
+ * @example
+ * ```ts
+ * buildArgumentError('Journal store load', 'after', -1, 'a non-negative safe integer').message
+ * // 'Journal store load refused the after argument -1; send a non-negative safe integer'
+ * ```
+ */
+export function buildArgumentError(
+	door: string,
+	argument: string,
+	value: unknown,
+	expected: string,
+): WorkflowError {
+	return new WorkflowError(
+		`${door} refused the ${argument} argument ${preview(value)}; send ${expected}`,
+		{ code: 'INVARIANT', context: { door, argument } },
+	)
+}
+
+/**
+ * Builds the `RESTORE` {@link WorkflowError} a database store rejects with when the database
+ * refuses a stored row against the table contract.
+ *
+ * @param subject - The name of the store, such as the `Journal` subject
+ * @param id - The run id or workflow id the read named
+ * @param cause - The database refusal, which lists the row's faults
+ * @returns The error, carrying the refusal as the `cause` property and `id` under `context`
+ *
+ * @example
+ * ```ts
+ * buildRowFaultError('Journal', 'release', refusal).code // 'RESTORE'
+ * ```
+ */
+export function buildRowFaultError(subject: string, id: string, cause: unknown): WorkflowError {
+	return new WorkflowError(`${subject} row read for ${preview(id)} fails the table contract`, {
+		code: 'RESTORE',
+		cause,
+		context: { id },
+	})
+}
+
+/**
+ * Builds the `RESTORE` {@link WorkflowError} a database store rejects with when a row's key
+ * disagrees with the value its opaque column holds.
+ *
+ * @param subject - The name of the store, such as the `Journal` subject
+ * @param key - The row's primary key
+ * @param stored - The id the admitted value carries
+ * @returns The error, carrying `key` and `stored` under `context`
+ *
+ * @example
+ * ```ts
+ * buildRowMismatchError('Snapshot', 'release', 'hotfix').context // { key: 'release', stored: 'hotfix' }
+ * ```
+ */
+export function buildRowMismatchError(subject: string, key: string, stored: string): WorkflowError {
+	return new WorkflowError(
+		`${subject} row ${preview(key)} disagrees with the value it holds, ${preview(stored)}`,
+		{ code: 'RESTORE', context: { key, stored } },
+	)
 }

@@ -13,11 +13,14 @@ import type {
 	TaskSnapshot,
 	TaskSpan,
 	WorkflowContext,
+	WorkflowEntry,
 	WorkflowInterface,
 	WorkflowSnapshot,
 	WorkflowSnapshotStoreInterface,
+	WorkflowTableMap,
 } from './types.js'
 import type { AbortInterface } from '@orkestrel/abort'
+import type { DatabaseInterface } from '@orkestrel/database'
 import type { ReasonInterface } from '@orkestrel/reason'
 import {
 	arrayOf,
@@ -36,8 +39,8 @@ import {
 	objectOf,
 } from '@orkestrel/contract'
 import { isLogicalDefinition } from '@orkestrel/reason'
-import { LIFECYCLE_STATUSES, TASK_FAILURE_ORIGINS } from './constants.js'
-import { matchesContext, matchesKeys } from './helpers.js'
+import { LIFECYCLE_STATUSES, TASK_FAILURE_ORIGINS, WORKFLOW_ENTRY_EVENTS } from './constants.js'
+import { buildEntryId, matchesContext, matchesKeys } from './helpers.js'
 
 /**
  * Checks whether a value carries a function-valued `reason` member, the one member the lifecycle
@@ -709,4 +712,136 @@ export function isAbortHandle(value: unknown): value is AbortInterface {
  */
 export function isAttempt(value: unknown): value is number {
 	return isSafeInteger(value) && value >= 1
+}
+
+// === Stores
+
+/**
+ * Checks whether a value is a journal sequence: a non-negative safe integer.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a safe integer of at least 0; false otherwise
+ *
+ * @example
+ * ```ts
+ * isSequence(0) // true
+ * isSequence(-1) // false
+ * ```
+ */
+export function isSequence(value: unknown): value is number {
+	return isSafeInteger(value) && value >= 0
+}
+
+/**
+ * Checks whether a value is a well-formed {@link WorkflowEntry} with no undeclared member.
+ *
+ * @remarks
+ * The check stops at these facts: each declared member has its declared type; `id` equals the
+ * `buildEntryId` value of `run` and `sequence`; `path` holds at most two non-empty ids; `execute`,
+ * `restore`, `pause`, and `resume` take `path: []`; `rule` is absent from a structural edit;
+ * `attempt` comes only with a task `start`, and `result`, a {@link TaskResult}, only with a task
+ * `complete` or `fail`; `snapshot` comes with `execute` alone, as a coherent
+ * {@link WorkflowSnapshot} whose `id` is the run; `definition` and `index` come with `add` alone,
+ * and `index` alone with `move`; `patch` comes with `update` alone. A definition and a patch are
+ * checked as records holding an `id` and as non-empty records, because the fold admits each
+ * through its contract when it applies the entry.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a well-formed entry; false otherwise
+ *
+ * @example
+ * ```ts
+ * isWorkflowEntry({
+ * 	id: 'release:0000000000000009',
+ * 	run: 'release',
+ * 	sequence: 9,
+ * 	event: 'pause',
+ * 	owner: 'writer-a',
+ * 	timestamp: 1_009,
+ * 	path: [],
+ * }) // true
+ * ```
+ */
+export function isWorkflowEntry(value: unknown): value is WorkflowEntry {
+	return holds(() => {
+		if (
+			!isRecord(value) ||
+			!matchesKeys(value, [
+				'id',
+				'run',
+				'sequence',
+				'event',
+				'rule',
+				'owner',
+				'timestamp',
+				'path',
+				'attempt',
+				'result',
+				'snapshot',
+				'definition',
+				'index',
+				'patch',
+			])
+		) {
+			return false
+		}
+		const { id, run, sequence, event, rule, owner, timestamp, path } = value
+		const { attempt, result, snapshot, definition, index, patch } = value
+		if (
+			!isNonEmptyString(run) ||
+			!isSequence(sequence) ||
+			id !== buildEntryId(run, sequence) ||
+			!WORKFLOW_ENTRY_EVENTS.some((literal) => literal === event) ||
+			(rule !== undefined && !isNonEmptyString(rule)) ||
+			!isNonEmptyString(owner) ||
+			!isFiniteNumber(timestamp) ||
+			timestamp < 0 ||
+			!isArray(path) ||
+			path.length > 2 ||
+			!path.every(isNonEmptyString)
+		) {
+			return false
+		}
+		const task = path.length === 2
+		const gate = event === 'execute' || event === 'restore' || event === 'pause' || event === 'resume'
+		const structural = event === 'add' || event === 'remove' || event === 'move' || event === 'update'
+		return (
+			(!gate || path.length === 0) &&
+			(!structural || rule === undefined) &&
+			(attempt === undefined || (event === 'start' && task && isAttempt(attempt))) &&
+			(result === undefined ||
+				((event === 'complete' || event === 'fail') && task && isTaskResult(result))) &&
+			(event === 'execute'
+				? isWorkflowSnapshot(snapshot) && snapshot.id === run
+				: snapshot === undefined) &&
+			(event === 'add'
+				? isRecord(definition) && isNonEmptyString(definition.id)
+				: definition === undefined) &&
+			(event === 'add' || event === 'move' ? isSequence(index) : index === undefined) &&
+			(event === 'update' ? isRecord(patch) && Object.keys(patch).length > 0 : patch === undefined)
+		)
+	})
+}
+
+/**
+ * Checks whether a value carries the one member `createWorkflowStorage` reads on a database: a
+ * function-valued `table` member.
+ *
+ * @remarks
+ * Reads the member through the `Reflect.get` function, so a prototype method satisfies the check.
+ * A revoked proxy or a throwing accessor yields `false` rather than a throw. The tables the
+ * database declares are read when the factory takes each handle.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a non-array object or function whose `table` member is a function;
+ * false otherwise
+ *
+ * @example
+ * ```ts
+ * isWorkflowDatabase(createDatabase({ driver: createInMemoryDriver(), tables: WORKFLOW_TABLES })) // true
+ * isWorkflowDatabase({ tables: WORKFLOW_TABLES }) // false
+ * ```
+ */
+export function isWorkflowDatabase(value: unknown): value is DatabaseInterface<WorkflowTableMap> {
+	return objectOf({ table: isFunction })(value)
 }

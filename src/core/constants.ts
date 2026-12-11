@@ -8,10 +8,13 @@ import type {
 	SettlementSubject,
 	TaskFailureOrigin,
 	TransitionSubject,
+	WorkflowEntryEvent,
 	WorkflowErrorCode,
 	WorkflowPresence,
+	WorkflowTableMap,
 } from './types.js'
 import type { LogicalDefinition } from '@orkestrel/reason'
+import { integerShape, rawShape, stringShape } from '@orkestrel/contract'
 
 // === Catalogs
 
@@ -1867,4 +1870,62 @@ export const ATTEMPT_SETTLEMENTS: LogicalDefinition = Object.freeze({
 			}),
 		}),
 	]),
+})
+
+// === Stores
+
+/**
+ * Holds the width the sequence of a journal entry id is zero-padded to: the digit count of the
+ * greatest safe integer, so ids sort as text in sequence order for every safe sequence.
+ */
+export const ENTRY_SEQUENCE_WIDTH: number = String(Number.MAX_SAFE_INTEGER).length
+
+/** Lists every {@link WorkflowEntryEvent} literal a journal entry records. */
+export const WORKFLOW_ENTRY_EVENTS: readonly WorkflowEntryEvent[] = Object.freeze([
+	'execute',
+	'start',
+	'complete',
+	'fail',
+	'skip',
+	'stop',
+	'add',
+	'remove',
+	'move',
+	'update',
+	'pause',
+	'resume',
+	'restore',
+])
+
+/**
+ * Holds the table schema a workflow database is created over: the journal `entries`, the snapshot
+ * cache `snapshots`, and the run queue's pending-work index `jobs`.
+ *
+ * @remarks
+ * Pass it as the `tables` option of `createDatabase` from `@orkestrel/database`. The `entry` and
+ * `snapshot` columns are opaque JSON, so a store admits each value it reads. The `jobs` columns
+ * match the `StoredEntry` rows of `@orkestrel/queue`, whose `input` is the run id.
+ *
+ * @example
+ * ```ts
+ * const database = createDatabase({ driver: createInMemoryDriver(), tables: WORKFLOW_TABLES })
+ * const storage = createWorkflowStorage({ database })
+ * ```
+ */
+export const WORKFLOW_TABLES: WorkflowTableMap = Object.freeze({
+	entries: Object.freeze({
+		id: stringShape({ min: 1 }),
+		run: stringShape({ min: 1 }),
+		sequence: integerShape({ min: 0, max: Number.MAX_SAFE_INTEGER }),
+		entry: rawShape({}),
+	}),
+	snapshots: Object.freeze({
+		id: stringShape({ min: 1 }),
+		snapshot: rawShape({}),
+	}),
+	jobs: Object.freeze({
+		id: stringShape(),
+		input: stringShape(),
+		attempts: integerShape({ min: 0, max: Number.MAX_SAFE_INTEGER }),
+	}),
 })
