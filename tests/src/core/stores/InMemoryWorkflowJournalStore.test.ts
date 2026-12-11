@@ -52,7 +52,9 @@ describe('InMemoryWorkflowJournalStore', () => {
 	it('admits exactly one of sixteen concurrent saves of one entry id and rejects the rest with `CLAIM`', async () => {
 		const store = new InMemoryWorkflowJournalStore()
 		const settled = await Promise.allSettled(
-			Array.from({ length: 16 }, (_, index) => store.save({ ...OPENING, owner: `writer-${index}` })),
+			Array.from({ length: 16 }, (_, index) =>
+				store.save({ ...OPENING, owner: `writer-${index}` }),
+			),
 		)
 		const reasons = settled.flatMap((outcome) =>
 			outcome.status === 'rejected' ? [outcome.reason] : [],
@@ -153,9 +155,11 @@ describe('InMemoryWorkflowJournalStore', () => {
 		const [first] = await store.load('release')
 		const [second] = await store.load('release')
 		expect(first).toStrictEqual(NINTH)
-		expect([Object.isFrozen(first), Object.isFrozen(first?.path), first === second]).toStrictEqual(
-			[true, true, false],
-		)
+		expect([Object.isFrozen(first), Object.isFrozen(first?.path), first === second]).toStrictEqual([
+			true,
+			true,
+			false,
+		])
 	})
 
 	it.each([

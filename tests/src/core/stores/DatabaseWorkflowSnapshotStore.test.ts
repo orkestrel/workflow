@@ -88,7 +88,10 @@ describe('DatabaseWorkflowSnapshotStore', () => {
 						),
 					},
 				},
-				{ fault: 'a snapshot whose own id differs from the key', row: { id: 'release', snapshot: HOTFIX } },
+				{
+					fault: 'a snapshot whose own id differs from the key',
+					row: { id: 'release', snapshot: HOTFIX },
+				},
 				{ fault: 'a snapshot that is no record', row: { id: 'release', snapshot: 'release' } },
 			].map((planted) => ({ ...driver, ...planted })),
 		),

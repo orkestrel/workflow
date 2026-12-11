@@ -1171,7 +1171,11 @@ export function wrapJournalError(
 		id === undefined
 			? `Journal store ${operation} failed`
 			: `Journal store ${operation} failed for ${preview(id)}`,
-		{ code: 'STORAGE', cause: error, context: id === undefined ? { operation } : { operation, id } },
+		{
+			code: 'STORAGE',
+			cause: error,
+			context: id === undefined ? { operation } : { operation, id },
+		},
 	)
 }
 

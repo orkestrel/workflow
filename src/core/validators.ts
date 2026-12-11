@@ -803,8 +803,10 @@ export function isWorkflowEntry(value: unknown): value is WorkflowEntry {
 			return false
 		}
 		const task = path.length === 2
-		const gate = event === 'execute' || event === 'restore' || event === 'pause' || event === 'resume'
-		const structural = event === 'add' || event === 'remove' || event === 'move' || event === 'update'
+		const gate =
+			event === 'execute' || event === 'restore' || event === 'pause' || event === 'resume'
+		const structural =
+			event === 'add' || event === 'remove' || event === 'move' || event === 'update'
 		return (
 			(!gate || path.length === 0) &&
 			(!structural || rule === undefined) &&

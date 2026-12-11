@@ -164,7 +164,9 @@ describe('DatabaseWorkflowJournalStore', () => {
 			onTestFinished(() => database.close())
 			const store = new DatabaseWorkflowJournalStore(database.table('entries'))
 			const settled = await Promise.allSettled(
-				Array.from({ length: 16 }, (_, index) => store.save({ ...OPENING, owner: `writer-${index}` })),
+				Array.from({ length: 16 }, (_, index) =>
+					store.save({ ...OPENING, owner: `writer-${index}` }),
+				),
 			)
 			const reasons = settled.flatMap((outcome) =>
 				outcome.status === 'rejected' ? [outcome.reason] : [],

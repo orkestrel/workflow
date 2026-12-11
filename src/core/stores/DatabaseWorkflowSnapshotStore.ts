@@ -1,4 +1,8 @@
-import type { WorkflowSnapshot, WorkflowSnapshotRow, WorkflowSnapshotStoreInterface } from '../types.js'
+import type {
+	WorkflowSnapshot,
+	WorkflowSnapshotRow,
+	WorkflowSnapshotStoreInterface,
+} from '../types.js'
 import type { TableInterface } from '@orkestrel/database'
 import { isNonEmptyString } from '@orkestrel/contract'
 import { isDatabaseError } from '@orkestrel/database'
@@ -80,7 +84,11 @@ export class DatabaseWorkflowSnapshotStore implements WorkflowSnapshotStoreInter
 			return await this.#table.get(id)
 		} catch (error) {
 			// A row the table contract refuses is corruption, not an outage.
-			if (isDatabaseError(error) && error.code === 'DRIVER' && error.context?.faults !== undefined) {
+			if (
+				isDatabaseError(error) &&
+				error.code === 'DRIVER' &&
+				error.context?.faults !== undefined
+			) {
 				throw buildRowFaultError('Snapshot', id, error)
 			}
 			throw wrapStoreError(error, id, 'get')

@@ -107,7 +107,11 @@ export class DatabaseWorkflowJournalStore implements WorkflowJournalStoreInterfa
 			return await this.#table.records(buildEntryQuery(run, after))
 		} catch (error) {
 			// A row the table contract refuses is corruption, not an outage.
-			if (isDatabaseError(error) && error.code === 'DRIVER' && error.context?.faults !== undefined) {
+			if (
+				isDatabaseError(error) &&
+				error.code === 'DRIVER' &&
+				error.context?.faults !== undefined
+			) {
 				throw buildRowFaultError('Journal', run, error)
 			}
 			throw wrapJournalError(error, operation, run)
