@@ -44,6 +44,7 @@ import {
 	optionalOption,
 	pickDefined,
 	preview,
+	renderList,
 	requiredOption,
 	resolveOptionFields,
 	resolveOptions,
@@ -134,10 +135,9 @@ import { WorkflowPersistence } from './WorkflowPersistence.js'
  *   runner or the caller forces, each workflow gate, and the final snapshot in order. A failed
  *   write before the final snapshot aborts the run, and a run not yet terminal settles with the
  *   `stopped` status; every failed write, the run queue's job removal included, settles the run
- *   with a `durable` field of the `false` value and the `fault` field it names, except that a
- *   job removal the `destroy` method triggers reports no fault. A lost opening claim rejects. The
- *   `restore` method reads the job store once and rebuilds each outstanding run from its snapshot
- *   cache and journal.
+ *   with a `durable` field of the `false` value and the `fault` field it names. A lost opening
+ *   claim rejects. The `restore` method reads the job store once and rebuilds each outstanding run
+ *   from its snapshot cache and journal.
  *
  * @typeParam TResource - The pooled resource each attempt leases
  * @param options - The {@link WorkflowRunnerMountOptions} bag, with every default applied
@@ -302,9 +302,9 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 	 *   (for example, an unregistered behavior or a destroyed runner), resolves with that tree, a
 	 *   `durable` field of the `false` value, and an `initial` fault, and keeps its rows and its job.
 	 * - A rebuilt tree that already reads terminal, after a crash that followed its final entry,
-	 *   writes the `restore` claim, caches its snapshot, and removes its job; it resolves with a
-	 *   `durable` field of the `true` value, or of the `false` value with a `final` fault when a
-	 *   write fails.
+	 *   writes the `restore` claim, emits the `start` and `finish` events, caches its snapshot, and
+	 *   removes its job; it resolves with a `durable` field of the `true` value, or of the `false`
+	 *   value with a `final` fault when a write fails.
 	 * - A run whose `restore` claim another writer holds resolves with a `durable` field of the
 	 *   `false` value and an `initial` fault.
 	 *
@@ -316,9 +316,10 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 	 * @returns The results of every recovered run, in job order, after each settles
 	 * @throws Thrown when the job store cannot be read, as a `STORAGE` {@link WorkflowError}. Thrown
 	 * when a run's snapshot cache or journal cannot be read, as a `STORAGE` {@link WorkflowError},
-	 * or when its rows hold no snapshot to replay from, as a `RESTORE` {@link WorkflowError}; the
-	 * first such run in job order rejects before any run starts. Thrown when a recovered run fails
-	 * in a queue or the pool, with that run's error after every run settles.
+	 * or when its rows hold no snapshot to replay from, or when the {@link Workflow} constructor
+	 * refuses the tree its rows fold into, as a `RESTORE` {@link WorkflowError}; the first such run
+	 * in job order rejects before any run starts. Thrown when a recovered run fails in a queue or
+	 * the pool, with that run's error after every run settles.
 	 */
 	restore(): Promise<readonly WorkflowResult[]> {
 		const durability = this.#durability
@@ -543,9 +544,11 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		const reads = await Promise.allSettled(ids.map((id) => this.#read(storage, id)))
 		const refusal = reads.find((read) => read.status === 'rejected')
 		if (refusal !== undefined) throw refusal.reason
-		const outcomes = await Promise.allSettled(
-			reads.flatMap((read) => (read.status === 'fulfilled' ? [this.#revive(...read.value)] : [])),
+		// Every tree is built before any run is adopted, so a tree the `Workflow` constructor refuses starts none.
+		const trees = reads.flatMap((read) =>
+			read.status === 'fulfilled' ? [this.#revive(...read.value)] : [],
 		)
+		const outcomes = await Promise.allSettled(trees.map((tree) => this.#adopt(...tree)))
 		const rejection = outcomes.find((outcome) => outcome.status === 'rejected')
 		if (rejection !== undefined) throw rejection.reason
 		return Object.freeze(
@@ -575,8 +578,12 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		return base
 	}
 
-	// Rebuilds one run from the rows it read: the fold of its journal past the base snapshot.
-	#revive(base: WorkflowSnapshot, entries: readonly WorkflowEntry[]): Promise<WorkflowResult> {
+	// Rebuilds one run's tree from the rows it read, the fold of its journal past the base snapshot,
+	// beside the refusal of the first entry that did not replay; a tree the constructor refuses throws.
+	#revive(
+		base: WorkflowSnapshot,
+		entries: readonly WorkflowEntry[],
+	): readonly [WorkflowInterface, number, WorkflowError | undefined] {
 		const [folded, refusal] = entries.reduce<
 			readonly [WorkflowSnapshot, WorkflowError | undefined]
 		>(
@@ -584,10 +591,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 			[base, undefined],
 		)
 		const workflow = new Workflow(folded, { lifecycle: this.#lifecycle, now: this.#now })
-		if (refusal !== undefined) {
-			return Promise.resolve(buildWorkflowResult(workflow, false, buildFault('initial', refusal)))
-		}
-		return this.#adopt(workflow, folded.sequence)
+		return [workflow, folded.sequence, refusal]
 	}
 
 	#replay(
@@ -665,8 +669,16 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		return buildReplayFailure(entry, 'it carries no task definition, index, or patch')
 	}
 
-	// Admits a recovered tree through the `RUN_ADMISSIONS` table, reading a `running` tree as ready.
-	#adopt(workflow: WorkflowInterface, sequence: number): Promise<WorkflowResult> {
+	// Admits a recovered tree through the `RUN_ADMISSIONS` table, reading a `running` tree as ready;
+	// a tree whose journal did not replay settles with its refusal and starts nothing.
+	#adopt(
+		workflow: WorkflowInterface,
+		sequence: number,
+		refusal: WorkflowError | undefined,
+	): Promise<WorkflowResult> {
+		if (refusal !== undefined) {
+			return Promise.resolve(buildWorkflowResult(workflow, false, buildFault('initial', refusal)))
+		}
 		const admitted = this.#assess(workflow, workflow.snapshot(), true, undefined, false)
 		const admission = this.#lifecycle.admit({ ...admitted, aborted: false })
 		// A tree that already reads terminal crashed after its final entry, so its claim only retires its job.
@@ -749,7 +761,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 			return `${prefix}: no phases[].tasks list holds a task; ${recovered ? removal : 'add a task to a phase'}`
 		}
 		if (subject.tree === 'unresolved') {
-			const registered = preview(Object.keys(this.#functions))
+			const registered = renderList(Object.keys(this.#functions).map((name) => preview(name)))
 			const remedy = recovered
 				? `register the behavior beside ${registered} in the options.functions registry before calling restore, or ${removal}`
 				: `name one of ${registered} or omit the field`
@@ -809,11 +821,17 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		this.#subscriptions.delete(entity)
 	}
 
-	// Journals a status a `stop` or `skip` call forced on the workflow or a phase, then aborts the
-	// handles under it; a status derived from the children carries no override and replays from them.
-	#force(entity: WorkflowInterface | PhaseInterface, event: 'stop' | 'skip'): void {
-		const [workflow, path] = 'tasks' in entity ? [entity.workflow, [entity.id]] : [entity, []]
-		if (entity.snapshot().override !== undefined) void this.#record(workflow, { event, path })
+	// Journals a status a `stop` or `skip` call forced, then aborts the handles under it. A workflow or
+	// phase status derived from the children carries no override and replays from them; a task
+	// listener hears only the caller, because the runner detaches it before its own move.
+	#force(entity: WorkflowInterface | PhaseInterface | TaskInterface, event: 'stop' | 'skip'): void {
+		const [workflow, path, forced] =
+			'phases' in entity
+				? [entity, [], entity.snapshot().override !== undefined]
+				: 'tasks' in entity
+					? [entity.workflow, [entity.id], entity.snapshot().override !== undefined]
+					: [entity.workflow, computeTaskPath(entity), true]
+		if (forced) void this.#record(workflow, { event, path })
 		this.#abort(entity)
 	}
 
@@ -884,9 +902,9 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		this.#runs.delete(workflow.id)
 		const dispatch = this.#dispatched.get(workflow)
 		if (dispatch !== undefined) {
-			// The dispatch settles after the final writes, so a rejection here is the job removal, which leaves the job behind.
-			const removal = this.#destroying === undefined ? buildFault('final', error) : undefined
-			void dispatch.then(this.#publish.bind(this, workflow, removal))
+			// The dispatch settles after the final writes and before the run queue destroys, so a rejection
+			// here is the job removal, which leaves the job behind, under the `destroy` method too.
+			void dispatch.then(this.#publish.bind(this, workflow, buildFault('final', error)))
 			return
 		}
 		if (this.#destroying === undefined) this.#fault(workflow, error)
@@ -1065,12 +1083,13 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 				task,
 				createAbort({ id: `${phase.workflow.id}/${phase.id}/${task.id}`, signal: parent.signal }),
 			)
-			const abort = this.#abort.bind(this, task)
-			task.emitter.on('stop', abort)
-			task.emitter.on('skip', abort)
+			const stopped = this.#force.bind(this, task, 'stop')
+			const skipped = this.#force.bind(this, task, 'skip')
+			task.emitter.on('stop', stopped)
+			task.emitter.on('skip', skipped)
 			this.#subscriptions.set(task, () => {
-				task.emitter.off('stop', abort)
-				task.emitter.off('skip', abort)
+				task.emitter.off('stop', stopped)
+				task.emitter.off('skip', skipped)
 			})
 		}
 		const chain = rejectFailure(
@@ -1322,8 +1341,10 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		}
 	}
 
-	// Moves a task by a `stop` or `skip` event and records any accepted event with its result.
+	// Moves a task by a `stop` or `skip` event and records any accepted event with its result; the
+	// task listener detaches first, so the runner's own move writes no second entry.
 	#enact(task: TaskInterface, event: LifecycleEvent, rule: string): Promise<boolean> {
+		this.#detach(task)
 		if (event === 'stop') task.stop()
 		else if (event === 'skip') task.skip()
 		return this.#record(task.workflow, {

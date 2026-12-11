@@ -2053,7 +2053,12 @@ describe('inferCheckpoint', () => {
 		{ entry: { event: 'restore', path: [] }, checkpoint: 'initial' },
 		{ entry: { event: 'start', path: ['build', 'compile'], attempt: 1 }, checkpoint: 'attempt' },
 		{ entry: { event: 'fail', path: ['build', 'compile'] }, checkpoint: 'settlement' },
-		{ entry: { event: 'stop', path: ['build', 'compile'] }, checkpoint: 'settlement' },
+		{
+			entry: { event: 'stop', path: ['build', 'compile'], rule: 'taskLifecycle-3' },
+			checkpoint: 'settlement',
+		},
+		{ entry: { event: 'stop', path: ['build', 'compile'] }, checkpoint: 'change' },
+		{ entry: { event: 'skip', path: ['build', 'compile'] }, checkpoint: 'change' },
 		{ entry: { event: 'add', path: ['build', 'compile'] }, checkpoint: 'change' },
 		{ entry: { event: 'skip', path: ['build'] }, checkpoint: 'change' },
 		{ entry: { event: 'pause', path: [] }, checkpoint: 'change' },

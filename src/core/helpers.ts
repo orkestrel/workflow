@@ -1551,9 +1551,10 @@ export function matchesRetryableRefusal(error: unknown): boolean {
  *
  * @remarks
  * An `execute` entry or a `restore` entry is the `initial` claim; a task `start` entry is the
- * `attempt` checkpoint; any other lifecycle event on a task path is the `settlement` checkpoint;
- * every other entry (a gate, a forced phase or workflow status, a structural edit) is the `change`
- * checkpoint.
+ * `attempt` checkpoint; a task `stop` or `skip` entry with no `rule` field, which records a status
+ * the caller forced, is the `change` checkpoint; any other lifecycle event on a task path is the
+ * `settlement` checkpoint; every other entry (a gate, a forced phase or workflow status, a
+ * structural edit) is the `change` checkpoint.
  *
  * @param entry - The entry whose write failed
  * @returns The checkpoint the fault names
@@ -1561,12 +1562,15 @@ export function matchesRetryableRefusal(error: unknown): boolean {
  * @example
  * ```ts
  * inferCheckpoint({ event: 'start', path: ['build', 'compile'], attempt: 1 }) // 'attempt'
+ * inferCheckpoint({ event: 'skip', path: ['build', 'compile'] }) // 'change'
  * ```
  */
 export function inferCheckpoint(entry: WorkflowEntryInput): WorkflowCheckpoint {
 	if (entry.event === 'execute' || entry.event === 'restore') return 'initial'
 	if (entry.path.length !== 2 || !isLifecycleEvent(entry.event)) return 'change'
-	return entry.event === 'start' ? 'attempt' : 'settlement'
+	if (entry.event === 'start') return 'attempt'
+	const forced = entry.rule === undefined && (entry.event === 'stop' || entry.event === 'skip')
+	return forced ? 'change' : 'settlement'
 }
 
 /**
