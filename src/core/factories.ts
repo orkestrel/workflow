@@ -8,6 +8,7 @@ import type {
 	LifecycleInterface,
 	LifecycleOptions,
 	PhaseOptions,
+	PooledWorkflowRunnerOptions,
 	WorkflowDefinition,
 	WorkflowEventMap,
 	WorkflowInterface,
@@ -18,16 +19,23 @@ import type {
 	WorkflowJournalStoreInterface,
 	WorkflowSnapshotRow,
 	WorkflowSnapshotStoreInterface,
+	WorkflowRegistry,
+	WorkflowRunnerEventMap,
+	WorkflowRunnerInterface,
+	WorkflowRunnerOptions,
 	WorkflowStorage,
 	WorkflowStorageOptions,
 } from './types.js'
 import type { TableInterface } from '@orkestrel/database'
 import type { EmitterErrorHandler, EmitterHooks } from '@orkestrel/emitter'
+import type { PoolOptions } from '@orkestrel/pool'
 import {
 	attempt,
 	defaultOption,
 	isBoolean,
 	isFunction,
+	isNonEmptyString,
+	isNumber,
 	isObject,
 	isRecord,
 	lazyOption,
@@ -48,9 +56,17 @@ import { DatabaseWorkflowJournalStore } from './stores/DatabaseWorkflowJournalSt
 import { DatabaseWorkflowSnapshotStore } from './stores/DatabaseWorkflowSnapshotStore.js'
 import { InMemoryWorkflowJournalStore } from './stores/InMemoryWorkflowJournalStore.js'
 import { InMemoryWorkflowSnapshotStore } from './stores/InMemoryWorkflowSnapshotStore.js'
-import { isClock, isLifecycle, isSnapshotStore, isWorkflowDatabase } from './validators.js'
+import {
+	isClock,
+	isFlowPacer,
+	isLifecycle,
+	isSnapshotStore,
+	isWorkflowDatabase,
+	isWorkflowRegistry,
+} from './validators.js'
 import { Workflow } from './Workflow.js'
 import { WorkflowManager } from './WorkflowManager.js'
+import { WorkflowRunner } from './WorkflowRunner.js'
 
 /**
  * Creates a {@link LifecycleInterface} that evaluates the four lifecycle tables one time and
@@ -402,4 +418,69 @@ export function createInMemoryWorkflowStorage(): WorkflowStorage {
 		snapshots: new InMemoryWorkflowSnapshotStore(),
 		jobs: createInMemoryQueueStore(stringShape()),
 	})
+}
+
+// === Runner
+
+/**
+ * Creates a {@link WorkflowRunnerInterface} that runs live workflow trees, without a pool or with
+ * one, over one evaluator, one clock, and one pacer.
+ *
+ * @remarks
+ * Applies the defaults the `WorkflowRunner` constructor requires: the `pacer` option defaults to
+ * `createFlowPacer()`, the `functions` option to an empty registry, the `lifecycle` option to one
+ * built evaluator, the `now` option to the `Date.now` function, and the `owner` option to a random
+ * universally unique identifier (UUID). Without a `pool` option the runner leases `undefined` from
+ * a pool whose record count is unbounded, so every handler reads `controller.resource` as
+ * `undefined`.
+ *
+ * @param options - The {@link WorkflowRunnerOptions} or {@link PooledWorkflowRunnerOptions} bag
+ * @returns The runner, holding no run
+ * @throws Thrown when an option is malformed or unknown, when the `storage` option is present, or
+ * when the pool or the run queue refuses an option, as a `SCHEDULE` `WorkflowError` instance
+ *
+ * @example
+ * ```ts
+ * const runner = createWorkflowRunner({ functions: { compile: () => 'built' } })
+ * const result = await runner.execute({
+ * 	id: 'release',
+ * 	name: 'Release',
+ * 	phases: [{ id: 'build', name: 'Build', tasks: [{ id: 'compile', name: 'Compile', behavior: 'compile' }] }],
+ * })
+ * result.status // 'completed'
+ * ```
+ */
+export function createWorkflowRunner(options?: WorkflowRunnerOptions): WorkflowRunnerInterface
+export function createWorkflowRunner<TResource>(
+	options: PooledWorkflowRunnerOptions<TResource>,
+): WorkflowRunnerInterface
+export function createWorkflowRunner(
+	options?: WorkflowRunnerOptions | PooledWorkflowRunnerOptions<unknown>,
+): WorkflowRunnerInterface {
+	const resolved = resolveOptions(
+		options,
+		{
+			// A callback carries no checkable signature beyond callability; the runner checks the rest.
+			on: optionalOption((value): value is EmitterHooks<WorkflowRunnerEventMap> => isObject(value)),
+			error: optionalOption((value): value is EmitterErrorHandler => isFunction(value)),
+			pacer: lazyOption(isFlowPacer, createFlowPacer),
+			functions: defaultOption(
+				(value): value is WorkflowRegistry<unknown> => isWorkflowRegistry(value),
+				{},
+			),
+			storage: optionalOption((value): value is WorkflowStorage => isObject(value)),
+			lifecycle: lazyOption(isLifecycle, () => new Lifecycle()),
+			concurrency: optionalOption(isNumber),
+			owner: lazyOption(isNonEmptyString, () => globalThis.crypto.randomUUID()),
+			now: defaultOption(isClock, Date.now),
+			pool: defaultOption((value): value is PoolOptions<unknown> => isObject(value), {
+				create: () => undefined,
+			}),
+		},
+		{
+			door: 'createWorkflowRunner',
+			refuse: (fault) => buildWorkflowOptionError('SCHEDULE', 'createWorkflowRunner', fault),
+		},
+	)
+	return new WorkflowRunner<unknown>(resolved)
 }

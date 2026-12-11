@@ -10,7 +10,13 @@ import type {
 import type { JSONRecord, Result } from '@orkestrel/contract'
 import type { WorkflowError } from './errors.js'
 import { isAbortSignal } from '@orkestrel/abort'
-import { isFunction, isObject, requiredOption, resolveOptionFields } from '@orkestrel/contract'
+import {
+	isFunction,
+	isObject,
+	optionalOption,
+	requiredOption,
+	resolveOptionFields,
+} from '@orkestrel/contract'
 import { buildWorkflowOptionError, matchesTerminal } from './helpers.js'
 import { isAttempt } from './validators.js'
 
@@ -70,6 +76,8 @@ export class TaskController<TResource = undefined> implements TaskControllerInte
 				// A live entity carries no checkable shape beyond an object; its own methods guard each call.
 				task: requiredOption((value): value is TaskInterface => isObject(value)),
 				attempt: requiredOption(isAttempt),
+				// A leased resource is opaque pool data; an absent one reads as `undefined`.
+				resource: optionalOption((value): value is TResource => value !== undefined),
 				// A callback has no checkable signature beyond callability.
 				results: requiredOption((value): value is TaskControllerOptions['results'] =>
 					isFunction(value),
