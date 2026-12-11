@@ -1,8 +1,8 @@
 // Runs the killed writer of the crash proof in tests/src/server/integration.test.ts.
-// Arguments: the SQLite file path, the writer's owner token, and the run id. The writer prints
-// `writing`, saves the run's opening entry through the journal store, and sends itself `SIGKILL`
-// from the table's `write` event, which the table emits after the driver commits the row and
-// before `add` returns; a `returned` line means the save settled before the kill.
+// Arguments: the SQLite file path, the writer's owner token, and the run id. The writer prints a
+// `writing` line, saves the run's opening entry through the journal store, and sends itself a
+// `SIGKILL` signal from the table's `write` event, which the table emits after the driver commits
+// the row and before `add` returns; a `returned` line means the save settled before the kill.
 import type { WorkflowEntry } from '../../src/core/index.ts'
 import { registerHooks } from 'node:module'
 

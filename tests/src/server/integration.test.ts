@@ -18,8 +18,18 @@ const WRITER_COUNT = 4
 const KEY_COUNT = 300
 const READY_BUDGET_MS = 30_000
 const EXIT_BUDGET_MS = 170_000
+// A killed or restarted single-key writer exits in well under a second; the budget covers a contended full run.
+const CRASH_BUDGET_MS = 30_000
+const SUITE_TIMEOUT_MS = 180_000
 
-describe('cross-process journal claim', { timeout: 180_000 }, () => {
+const isReport = objectOf({
+	owner: isString,
+	outcomes: arrayOf(isString),
+	refusals: isRecord,
+	escaped: arrayOf(isString),
+})
+
+describe('cross-process journal claim', { timeout: SUITE_TIMEOUT_MS }, () => {
 	const scratch = createScratch({ prefix: 'wf-claim-' })
 	afterAll(() => scratch.destroy())
 
@@ -29,12 +39,6 @@ describe('cross-process journal claim', { timeout: 180_000 }, () => {
 	])(
 		'settles every key with the $pattern outcome pattern and stores, for each key, an owner that won it when the writers write through $mode calls over one SQLite file',
 		async ({ mode, pattern, shared }) => {
-			const isReport = objectOf({
-				owner: isString,
-				outcomes: arrayOf(isString),
-				refusals: isRecord,
-				escaped: arrayOf(isString),
-			})
 			const path = join(scratch.path, `claim-${mode}.sqlite`)
 			const schema = createDatabase({
 				driver: createSQLiteDriver({ path }),
@@ -121,76 +125,81 @@ describe('cross-process journal claim', { timeout: 180_000 }, () => {
 	)
 })
 
-describe('writer killed between a journal add and its return', { timeout: 180_000 }, () => {
-	const scratch = createScratch({ prefix: 'wf-crash-' })
-	afterAll(() => scratch.destroy())
+describe(
+	'writer killed between a journal add and its return',
+	{ timeout: SUITE_TIMEOUT_MS },
+	() => {
+		const scratch = createScratch({ prefix: 'wf-crash-' })
+		afterAll(() => scratch.destroy())
 
-	it('leaves the opening entry stored, and a restarted writer with the same owner recognizes it while another owner reads `CLAIM`', async () => {
-		const isReport = objectOf({
-			owner: isString,
-			outcomes: arrayOf(isString),
-			refusals: isRecord,
-			escaped: arrayOf(isString),
-		})
-		const path = join(scratch.path, 'crash.sqlite')
-		const schema = createDatabase({ driver: createSQLiteDriver({ path }), tables: WORKFLOW_TABLES })
-		await schema.open()
-		await schema.close()
-		const crasher = spawn(process.execPath, [CRASHER_PATH, path, 'writer-0', 'run-0'], {
-			stdio: ['ignore', 'pipe', 'inherit'],
-		})
-		onTestFinished(() => terminateChild(crasher))
-		crasher.stdout.setEncoding('utf8')
-		const chunks = createRecorder<[string]>()
-		crasher.stdout.on('data', chunks.handler)
-		const [, signal] = await waitForEvent(
-			(listener: (code: number | null, signal: NodeJS.Signals | null) => void) => {
-				crasher.once('close', listener)
-				return () => crasher.off('close', listener)
-			},
-			'the exit of the killed writer',
-			{ budget: EXIT_BUDGET_MS },
-		)
-		const reader = createDatabase({ driver: createSQLiteDriver({ path }), tables: WORKFLOW_TABLES })
-		const rows = await reader.table('entries').records()
-		await reader.close()
-		expect({ signal, text: chunks.calls.map(([chunk]) => chunk).join('') }).toStrictEqual({
-			signal: 'SIGKILL',
-			text: 'writing\n',
-		})
-		expect(rows.map((row) => (isWorkflowEntry(row.entry) ? row.entry.owner : ''))).toStrictEqual([
-			'writer-0',
-		])
-		const restarts: Array<{ code: number | null; text: string }> = []
-		// SQLite refuses an open that overlaps another as busy, so the restarted writers run one at a time.
-		for (const owner of ['writer-0', 'writer-1']) {
-			const child = spawn(process.execPath, [CLAIMANT_PATH, path, owner, '1', 'add'], {
-				stdio: ['pipe', 'pipe', 'inherit'],
+		it('leaves the opening entry stored, refuses a restarted writer with a `CLAIM` code, and shows the same owner its own entry while another owner finds none', async () => {
+			const path = join(scratch.path, 'crash.sqlite')
+			const schema = createDatabase({
+				driver: createSQLiteDriver({ path }),
+				tables: WORKFLOW_TABLES,
 			})
-			onTestFinished(() => terminateChild(child))
-			child.stdout.setEncoding('utf8')
-			const output = createRecorder<[string]>()
-			child.stdout.on('data', output.handler)
-			child.stdin.on('error', () => undefined)
-			child.stdin.end('go\n')
-			const [code] = await waitForEvent(
-				(listener: (code: number | null) => void) => {
-					child.once('close', listener)
-					return () => child.off('close', listener)
+			await schema.open()
+			await schema.close()
+			const crasher = spawn(process.execPath, [CRASHER_PATH, path, 'writer-0', 'run-0'], {
+				stdio: ['ignore', 'pipe', 'inherit'],
+			})
+			onTestFinished(() => terminateChild(crasher))
+			crasher.stdout.setEncoding('utf8')
+			const crashOutput = createRecorder<[string]>()
+			crasher.stdout.on('data', crashOutput.handler)
+			const [, signal] = await waitForEvent(
+				(listener: (code: number | null, signal: NodeJS.Signals | null) => void) => {
+					crasher.once('close', listener)
+					return () => crasher.off('close', listener)
 				},
-				`the exit of the restarted ${owner}`,
-				{ budget: EXIT_BUDGET_MS },
+				'the exit of the killed writer',
+				{ budget: CRASH_BUDGET_MS },
 			)
-			restarts.push({ code, text: output.calls.map(([chunk]) => chunk).join('') })
-		}
-		const reports = restarts.map((restart) => {
-			const report: unknown =
-				restart.code === 0 ? JSON.parse(restart.text.trim().split('\n').at(-1) ?? 'null') : null
-			return isReport(report) ? { owner: report.owner, outcomes: report.outcomes } : report
+			const reader = createDatabase({
+				driver: createSQLiteDriver({ path }),
+				tables: WORKFLOW_TABLES,
+			})
+			onTestFinished(() => reader.close())
+			const rows = await reader.table('entries').records()
+			expect({ signal, text: crashOutput.calls.map(([chunk]) => chunk).join('') }).toStrictEqual({
+				signal: 'SIGKILL',
+				text: 'writing\n',
+			})
+			expect(rows.map((row) => (isWorkflowEntry(row.entry) ? row.entry.owner : ''))).toStrictEqual([
+				'writer-0',
+			])
+			const restarts: Array<{ code: number | null; text: string }> = []
+			// SQLite refuses an open that overlaps another as busy, so the restarted writers run one at a time.
+			for (const owner of ['writer-0', 'writer-1']) {
+				const child = spawn(process.execPath, [CLAIMANT_PATH, path, owner, '1', 'add'], {
+					stdio: ['pipe', 'pipe', 'inherit'],
+				})
+				onTestFinished(() => terminateChild(child))
+				child.stdout.setEncoding('utf8')
+				const output = createRecorder<[string]>()
+				child.stdout.on('data', output.handler)
+				// A writer that exits before it reads its input closes the pipe; the exit wait then reports that writer.
+				child.stdin.on('error', () => undefined)
+				child.stdin.end('go\n')
+				const [code] = await waitForEvent(
+					(listener: (code: number | null) => void) => {
+						child.once('close', listener)
+						return () => child.off('close', listener)
+					},
+					`the exit of the restarted ${owner}`,
+					{ budget: CRASH_BUDGET_MS },
+				)
+				restarts.push({ code, text: output.calls.map(([chunk]) => chunk).join('') })
+			}
+			const reports = restarts.map((restart) => {
+				const report: unknown =
+					restart.code === 0 ? JSON.parse(restart.text.trim().split('\n').at(-1) ?? 'null') : null
+				return isReport(report) ? { owner: report.owner, outcomes: report.outcomes } : report
+			})
+			expect(reports).toStrictEqual([
+				{ owner: 'writer-0', outcomes: ['recognized'] },
+				{ owner: 'writer-1', outcomes: ['CLAIM'] },
+			])
 		})
-		expect(reports).toStrictEqual([
-			{ owner: 'writer-0', outcomes: ['recognized'] },
-			{ owner: 'writer-1', outcomes: ['CLAIM'] },
-		])
-	})
-})
+	},
+)
