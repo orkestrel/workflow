@@ -4,13 +4,13 @@ import { scanHostGlobals, scanImports } from './setupServer.js'
 describe('scanImports', () => {
 	it('reports a value import with both flags false', () => {
 		expect(scanImports("import { Queue } from '@orkestrel/queue'\n")).toStrictEqual([
-			{ specifier: '@orkestrel/queue', typeOnly: false, reexport: false },
+			{ specifier: '@orkestrel/queue', typeOnly: false, reexported: false },
 		])
 	})
 
 	it('reports a type-only import with its flag set', () => {
 		expect(scanImports("import type { PoolOptions } from '@orkestrel/pool'\n")).toStrictEqual([
-			{ specifier: '@orkestrel/pool', typeOnly: true, reexport: false },
+			{ specifier: '@orkestrel/pool', typeOnly: true, reexported: false },
 		])
 	})
 
@@ -21,9 +21,29 @@ describe('scanImports', () => {
 			"export type { Shape } from './shapes.js'",
 		].join('\n')
 		expect(scanImports(source)).toStrictEqual([
-			{ specifier: './Runner.js', typeOnly: false, reexport: true },
-			{ specifier: './types.js', typeOnly: false, reexport: true },
-			{ specifier: './shapes.js', typeOnly: true, reexport: true },
+			{ specifier: './Runner.js', typeOnly: false, reexported: true },
+			{ specifier: './types.js', typeOnly: false, reexported: true },
+			{ specifier: './shapes.js', typeOnly: true, reexported: true },
+		])
+	})
+
+	it('reports a value re-export that follows an `export type` declaration as a value statement', () => {
+		const source = "export type Shape = Foo\nexport * from '@orkestrel/queue'"
+		expect(scanImports(source)).toStrictEqual([
+			{ specifier: '@orkestrel/queue', typeOnly: false, reexported: true },
+		])
+	})
+
+	it('reports a value import that follows an `export type` declaration as a plain import', () => {
+		const source = "export type Shape = Foo\nimport { Queue } from '@orkestrel/queue'"
+		expect(scanImports(source)).toStrictEqual([
+			{ specifier: '@orkestrel/queue', typeOnly: false, reexported: false },
+		])
+	})
+
+	it('reports a side-effect import that names no binding', () => {
+		expect(scanImports("import '@orkestrel/queue'\n")).toStrictEqual([
+			{ specifier: '@orkestrel/queue', typeOnly: false, reexported: false },
 		])
 	})
 
@@ -79,7 +99,23 @@ describe('scanHostGlobals', () => {
 	})
 
 	it('skips a name that only contains a host global as a part', () => {
-		expect(scanHostGlobals('const dateOfBirth = updated + processed\n')).toStrictEqual([])
+		expect(
+			scanHostGlobals('const dateOfBirth = updated + processed\nconst reprocess = mydocument\n'),
+		).toStrictEqual([])
+	})
+
+	it('reports a host global read in a template expression that follows a comment marker', () => {
+		expect(scanHostGlobals('const url = `http://${Date.now()}`\n')).toStrictEqual(['Date'])
+	})
+
+	it('reports a host global read in a template expression that follows an apostrophe', () => {
+		expect(scanHostGlobals("const text = `it's ${Date.now()} ok's`\n")).toStrictEqual(['Date'])
+	})
+
+	it('skips a host global named in template text and reads a template expression body', () => {
+		expect(
+			scanHostGlobals('const text = `process ${setTimeout} done ${{ a: fetch }.a}`\n'),
+		).toStrictEqual(['setTimeout', 'fetch'])
 	})
 
 	it('reports every planted host global that a weakened pattern would miss', () => {
