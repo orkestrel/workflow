@@ -15,3 +15,4 @@
 | 2026-12-11 | wf-types corrections: the 15 rulings applied | `opus`, Claude Opus 5.5 | `5ac6a67` |
 | 2026-12-11 | Checkpoint A re-ratification: RATIFIED WITH CHANGES, Checkpoint A passed | `reviewer`, Claude Opus 5.5 | `plan.md` § State |
 | 2026-12-11 | Ruling: R9 audit staffing (Opus on types and constants; scoped Sonnet compliance auditors per implementation scope) | user | `plan.md` § Rulings |
+| 2026-12-11 | wf-matrix: the four matrices with a full-product exclusivity and totality proof | `builder`, Claude Sonnet 5.5 | `plan.md` § State |

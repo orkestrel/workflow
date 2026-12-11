@@ -108,7 +108,8 @@ Every other host is unclaimed. Record a reading that could not run as a limit na
 - 2026-12-11: `wf-types` returned the contract (94 candidate names, 0 `scaffold surface` collisions); `errors.ts` carried over; `npm run check` exits 0.
 - 2026-12-11: the first Checkpoint A ratification returned NOT RATIFIED (15 findings, 8 blocking); the Orchestrator ruled on each and the writer applied them.
 - 2026-12-11: Checkpoint A passed. The non-author re-ratified the contract at `5ac6a67` (RATIFIED WITH CHANGES; the one open finding, N1 on `WorkflowManagerOptions.store`, is a documentation sentence applied after the ratification). `createWorkflowRunner` overloads on the no-pool and pooled option forms belong to the runner unit, in `factories.ts`.
-- Next action: dispatch `wf-matrix`.
+- 2026-12-11: `wf-matrix` wrote the four matrices (31, 12, 10, and 6 rows) under `tests/fixtures/matrices/`. A proof script found exactly one `met` rule for each of the 60, 64, 72, and 16 subjects, and each planted control fired. The matrix scanner admits `owed` only on a row that concludes one outcome, so the three multi-outcome matrices carry state `holds` before `wf-logic` ships the tables. Until `wf-logic`, no test reads the `today` view of these rows.
+- Next action: scoped compliance audits of the four matrices, then `wf-logic`.
 
 ## Sequence
 
