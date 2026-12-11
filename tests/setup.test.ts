@@ -243,17 +243,17 @@ describe('ScriptedJournalStore', () => {
 		})
 		const settled = createRecorder<[unknown]>()
 		void journal.save(ENTRY_FIXTURE).catch(settled.handler)
-		// delay-control: one host turn flushes the gated refusal while the scripted delay still holds a refusal that waits out the delay.
+		// delay-control: one host turn is far shorter than the scripted delay, so a refusal that lands in it came from the gate.
 		await waitForDelay()
 		expect(settled.calls).toStrictEqual([[REFUSAL]])
 	})
 
 	it.for([
-		['without a delay', undefined, 1],
+		['without a delay', 1, undefined],
 		['after a host timer delay', 0, 0],
 	] as const)(
 		'rejects a scripted save %s, so one microtask turn reads %s rejections',
-		async ([, delay, early]) => {
+		async ([, early, delay]) => {
 			const journal = new ScriptedJournalStore(createInMemoryWorkflowStorage().journal, {
 				refusal: REFUSAL,
 				...pickDefined({ delay }),

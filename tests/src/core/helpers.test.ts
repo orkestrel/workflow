@@ -18,6 +18,7 @@ import {
 	buildReplayFailure,
 	buildSequenceFailure,
 	buildWorkflowResult,
+	collectTasks,
 	computeNodePath,
 	computeReplayBase,
 	foldEntry,
@@ -1246,33 +1247,34 @@ describe('computePhasePresence', () => {
 })
 
 describe('computePhaseStatus', () => {
-	it.for<[readonly LifecycleStatus[], LifecycleStatus]>([
-		[[], 'pending'],
-		[['pending', 'pending'], 'pending'],
-		[['completed', 'pending'], 'running'],
-		[['completed', 'completed'], 'completed'],
-		[['completed', 'failed'], 'failed'],
-		[['skipped', 'skipped'], 'skipped'],
-		[['completed', 'stopped'], 'stopped'],
-	])('derives the phase status of the task statuses %j as %s', ([statuses, status]) => {
+	it.for<[string, LifecycleStatus, readonly LifecycleStatus[]]>([
+		['no tasks', 'pending', []],
+		['two pending tasks', 'pending', ['pending', 'pending']],
+		['a completed and a pending task', 'running', ['completed', 'pending']],
+		['two completed tasks', 'completed', ['completed', 'completed']],
+		['a completed and a failed task', 'failed', ['completed', 'failed']],
+		['two skipped tasks', 'skipped', ['skipped', 'skipped']],
+		['a completed and a stopped task', 'stopped', ['completed', 'stopped']],
+	])('derives the phase status of %s as %s', ([, status, statuses]) => {
 		expect(computePhaseStatus(statuses, LIFECYCLE_FIXTURE)).toBe(status)
 	})
 })
 
 describe('computeWorkflowStatus', () => {
-	it.for<[ReadonlyArray<{ status: LifecycleStatus; bail: boolean }>, LifecycleStatus]>([
-		[[{ status: 'pending', bail: false }], 'pending'],
-		[[{ status: 'failed', bail: true }], 'failed'],
-		[[{ status: 'failed', bail: false }], 'completed'],
+	it.for<[string, LifecycleStatus, ReadonlyArray<{ status: LifecycleStatus; bail: boolean }>]>([
+		['one pending phase', 'pending', [{ status: 'pending', bail: false }]],
+		['one failed phase that bails', 'failed', [{ status: 'failed', bail: true }]],
+		['one failed phase that does not bail', 'completed', [{ status: 'failed', bail: false }]],
 		[
+			'a completed and a running phase',
+			'running',
 			[
 				{ status: 'completed', bail: false },
 				{ status: 'running', bail: false },
 			],
-			'running',
 		],
-		[[{ status: 'stopped', bail: false }], 'stopped'],
-	])('derives the workflow status of the phases %j as %s', ([phases, status]) => {
+		['one stopped phase', 'stopped', [{ status: 'stopped', bail: false }]],
+	])('derives the workflow status of %s as %s', ([, status, phases]) => {
 		expect(computeWorkflowStatus(phases, LIFECYCLE_FIXTURE)).toBe(status)
 	})
 })
@@ -2211,7 +2213,12 @@ describe('foldEntry', () => {
 	})
 
 	it.for<[string, readonly WorkflowEntry[], WorkflowEntry, string]>([
-		['a sequence gap', [], { ...FOLD_START, sequence: 2 }, 'it does not follow sequence 0'],
+		[
+			'a sequence gap',
+			[],
+			{ ...FOLD_START, sequence: 2 },
+			'it does not carry the expected sequence 1',
+		],
 		[
 			'a refused transition',
 			[],
@@ -2235,7 +2242,7 @@ describe('foldEntry', () => {
 			'a structural edit',
 			[],
 			{ ...FOLD_START, event: 'remove' },
-			'only its owning entity replays it',
+			'the fold replays only lifecycle events as data',
 		],
 		['a start on the workflow', [], { ...FOLD_START, path: [] }, 'the workflow is "pending"'],
 		[
@@ -2283,7 +2290,11 @@ describe('foldTaskEntry', () => {
 	})
 
 	it.for<[string, WorkflowEntry, string]>([
-		['a structural edit', { ...FOLD_START, event: 'add' }, 'only its owning entity replays it'],
+		[
+			'a structural edit',
+			{ ...FOLD_START, event: 'add' },
+			'the fold replays only lifecycle events as data',
+		],
 		[
 			'a refused transition',
 			{ ...FOLD_START, event: 'complete', result: FOLD_RESULT },
@@ -2303,7 +2314,7 @@ describe('foldTaskEntry', () => {
 })
 
 describe('buildReplayFailure', () => {
-	it('carries the `RESTORE` error that `buildReplayError` builds for the same entry and reason', () => {
+	it('carries the `RESTORE` error that the `buildReplayError` helper builds for the same entry and reason', () => {
 		const refused = buildReplayFailure(FOLD_START, 'it names no task')
 		expect([refused.success, refused.error]).toStrictEqual([
 			false,
@@ -2323,7 +2334,7 @@ describe('buildSequenceFailure', () => {
 			repeat?.error.code,
 		]).toStrictEqual([
 			undefined,
-			expect.stringContaining('it does not follow sequence 0'),
+			expect.stringContaining('it does not carry the expected sequence 1'),
 			'RESTORE',
 		])
 	})
@@ -2409,6 +2420,35 @@ describe('computeNodePath', () => {
 	})
 })
 
+describe('collectTasks', () => {
+	it('lists the tasks of each phase in phase order and then task order', () => {
+		const tree = createWorkflow({
+			id: 'release',
+			name: 'Release',
+			phases: [
+				{
+					id: 'build',
+					name: 'Build',
+					tasks: [
+						{ id: 'compile', name: 'Compile' },
+						{ id: 'lint', name: 'Lint' },
+					],
+				},
+				{ id: 'ship', name: 'Ship', tasks: [{ id: 'upload', name: 'Upload' }] },
+			],
+		})
+		expect(collectTasks(tree.phases.phases()).map((task) => task.id)).toStrictEqual([
+			'compile',
+			'lint',
+			'upload',
+		])
+	})
+
+	it('lists no task for an empty list of phases', () => {
+		expect(collectTasks([])).toStrictEqual([])
+	})
+})
+
 describe('buildFault', () => {
 	it('builds a frozen fault from the checkpoint and the error message', () => {
 		const fault = buildFault('final', new Error('disk full'))
@@ -2436,7 +2476,28 @@ describe('buildFault', () => {
 })
 
 describe('buildWorkflowResult', () => {
-	it('omits `durable` and `fault` without storage and carries both with it', () => {
+	it('reads the status and the results of a settled tree at the call', () => {
+		const tree = createWorkflow(RUNNER_DEFINITION)
+		const compile = requireValue(tree.phase('build')?.task('compile'))
+		const lint = requireValue(tree.phase('build')?.task('lint'))
+		compile.start()
+		compile.complete('built')
+		lint.start()
+		lint.complete('linted')
+		const settled = buildWorkflowResult(tree)
+		expect([
+			settled.status,
+			settled.results.map((result) => [result.task.id, result.status]),
+		]).toStrictEqual([
+			'completed',
+			[
+				['compile', 'completed'],
+				['lint', 'completed'],
+			],
+		])
+	})
+
+	it('omits the `durable` field and the `fault` field without storage and carries both with storage', () => {
 		const tree = createWorkflow(RUNNER_DEFINITION)
 		const fault = buildFault('final', new Error('disk full'))
 		const plain = buildWorkflowResult(tree)

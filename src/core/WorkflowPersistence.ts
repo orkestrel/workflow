@@ -41,14 +41,14 @@ import { isClock, isSequence, isWorkflow, isWorkflowStorage } from './validators
  * - **Order.** Every `record` call joins one write chain, so entries store in call order and a
  *   later entry never stores past an earlier one that failed.
  * - **Claim.** A `CLAIM` rejection of the journal rejects the `record` call with that error. On any
- *   other rejection, the coordinator reads the run past the last stored sequence once: an entry at
- *   the written sequence under this owner token reads as stored, an entry under another token
- *   rejects with the `CLAIM` code, and an absent entry is written again while the refusal is
- *   retryable and fewer than `JOURNAL_RETRIES` writes were repeated. The coordinator arms no
- *   timer.
+ *   other rejection, the coordinator reads the run past the last stored sequence after each failed
+ *   write: an entry at the written sequence under this owner token reads as stored, an entry under
+ *   another token rejects with the `CLAIM` code, and an absent entry is written again while the
+ *   refusal is retryable and fewer than `JOURNAL_RETRIES` writes were repeated. The coordinator
+ *   arms no timer.
  * - **Fault.** The `fault` property keeps the first write that fails; every later `record` call
- *   and the `finalize` call then resolve the `false` value without writing, so this writer stores no entry
- *   after a failed one.
+ *   and the `finalize` call then resolve the `false` value without writing, so this writer stores
+ *   no entry after a failed one.
  * - **Edits.** The coordinator records an `add`, `remove`, `move`, or `update` event of the
  *   workflow or of a phase after the event fires, with a `path` field of one id for a phase and
  *   two for a task; an `add` entry carries the definition its snapshot projects, and an `update`

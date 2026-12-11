@@ -202,8 +202,12 @@ describe('isLifecycleEvent', () => {
 		expect([
 			LIFECYCLE_EVENTS.every(isLifecycleEvent),
 			others.some(isLifecycleEvent),
-			others.length,
-		]).toStrictEqual([true, false, 8])
+			others,
+		]).toStrictEqual([
+			true,
+			false,
+			['execute', 'add', 'remove', 'move', 'update', 'pause', 'resume', 'restore'],
+		])
 		expect([isLifecycleEvent('running'), isLifecycleEvent(undefined)]).toStrictEqual([false, false])
 	})
 })

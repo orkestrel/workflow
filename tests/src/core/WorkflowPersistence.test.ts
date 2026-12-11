@@ -282,7 +282,7 @@ describe('WorkflowPersistence', () => {
 		expect(entries).toHaveLength(2)
 	})
 
-	it('caches no snapshot and keeps no fault when the `finalize` method runs before any entry stored', async () => {
+	it('caches no snapshot and keeps no fault when the `finalize` method runs before any entry is stored', async () => {
 		const storage = createInMemoryWorkflowStorage()
 		const persistence = new WorkflowPersistence({
 			workflow: createWorkflow(RELEASE_DEFINITION),

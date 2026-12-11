@@ -37,6 +37,7 @@ import {
 	admitDefinition,
 	buildWorkflowContext,
 	buildWorkflowOptionError,
+	collectTasks,
 	computeBoundary,
 	computeWorkflowStatus,
 	findFailure,
@@ -256,7 +257,7 @@ export class Workflow implements WorkflowInterface {
 		if (this.#destroyed) return
 		this.#destroyed = true
 		const phases = this.#phases.phases()
-		const tasks = phases.flatMap((phase) => phase.tasks.tasks())
+		const tasks = collectTasks(phases)
 		this.stop()
 		for (const phase of phases) phase.stop()
 		for (const task of tasks) {

@@ -253,8 +253,9 @@ export const FULL_DISK_ERROR: WorkflowError = new WorkflowError(
  * - `loadRefusal` is the error every `load` call rejects with.
  * - `delay` is the host timer delay, in milliseconds, a scripted save waits before it refuses.
  *   Default: no wait.
- * - `gate` ends that wait early when it aborts. A case aborts it from the work it expects the
- *   writer to hold back. The refusal then lands at the moment that work proceeds.
+ * - `gate` is the signal a scripted save waits for before it refuses. With a `delay` too, the
+ *   refusal lands at whichever comes first. A case aborts the signal from the work it expects the
+ *   writer to hold back, so the refusal lands when that work proceeds.
  */
 export interface ScriptedJournalStoreOptions {
 	readonly refusal?: Error

@@ -134,9 +134,10 @@ import { WorkflowPersistence } from './WorkflowPersistence.js'
  *   runner or the caller forces, each workflow gate, and the final snapshot in order. A failed
  *   write before the final snapshot aborts the run, and a run not yet terminal settles with the
  *   `stopped` status; every failed write, the run queue's job removal included, settles the run
- *   with a `durable` field of `false` and the `fault` field it names. A lost opening claim rejects.
- *   The `restore` method reads the job store once and rebuilds each outstanding run from its
- *   snapshot cache and journal.
+ *   with a `durable` field of the `false` value and the `fault` field it names, except that a
+ *   job removal the `destroy` method triggers reports no fault. A lost opening claim rejects. The
+ *   `restore` method reads the job store once and rebuilds each outstanding run from its snapshot
+ *   cache and journal.
  *
  * @typeParam TResource - The pooled resource each attempt leases
  * @param options - The {@link WorkflowRunnerMountOptions} bag, with every default applied
@@ -265,11 +266,13 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 	 * a run that the `restore` method finds. A run that loses its claim after it opened settles with
 	 * the `stopped` status and a `fault` field, and resolves.
 	 *
-	 * @throws Thrown, as a rejection of the returned promise, when the definition or an option is
-	 * refused, as a `SCHEDULE` {@link WorkflowError}; when the `RUN_ADMISSIONS` table refuses the
-	 * run, with the code the table names; when another writer holds the opening claim, as a `CLAIM`
-	 * {@link WorkflowError}; and when a queue or the pool fails mid-run, as a {@link WorkflowError}
-	 * carrying that failure as the `cause` property
+	 * The method rejects the returned promise; it never throws synchronously.
+	 *
+	 * @throws Thrown when the definition or an option is refused, as a `SCHEDULE`
+	 * {@link WorkflowError}. Thrown when the `RUN_ADMISSIONS` table refuses the run, with the code
+	 * the table names. Thrown when another writer holds the opening claim, as a `CLAIM`
+	 * {@link WorkflowError}. Thrown when a queue or the pool fails mid-run, as a
+	 * {@link WorkflowError} carrying that failure as the `cause` property.
 	 */
 	execute(definition: WorkflowDefinition, options?: WorkflowRunOptions): Promise<WorkflowResult>
 	execute(
@@ -288,21 +291,22 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 	 * states.
 	 *
 	 * @remarks
-	 * Reads the job store once and skips a run this runner already holds. Reads every run's snapshot
-	 * cache and its journal past the cached `sequence` field before any run starts, one store call
-	 * each, with no transaction held open across a yield. Each run then folds the task, gate, and
-	 * forced-status entries as data, re-admits each structural entry through the entity that owns
-	 * it, and builds one tree from the fold. A replayed task result keeps its stored `timestamp`
-	 * field.
+	 * The method reads the job store once and skips a run this runner already holds. It reads every
+	 * run's snapshot cache and its journal past the cached `sequence` field before any run starts,
+	 * one store call each, with no transaction held open across a yield. Each run then folds the
+	 * task, gate, and forced-status entries as data, re-admits each structural entry through the
+	 * entity that owns it, and builds one tree from the fold. A replayed task result keeps its
+	 * stored `timestamp` field.
 	 *
 	 * - A run whose entry does not replay, or whose rebuilt tree the `RUN_ADMISSIONS` table refuses
 	 *   (for example, an unregistered behavior or a destroyed runner), resolves with that tree, a
-	 *   `durable` field of `false`, and an `initial` fault, and keeps its rows and its job.
+	 *   `durable` field of the `false` value, and an `initial` fault, and keeps its rows and its job.
 	 * - A rebuilt tree that already reads terminal, after a crash that followed its final entry,
 	 *   writes the `restore` claim, caches its snapshot, and removes its job; it resolves with a
-	 *   `durable` field of `true`, or of `false` with a `final` fault when a write fails.
-	 * - A run whose `restore` claim another writer holds resolves with a `durable` field of `false`
-	 *   and an `initial` fault.
+	 *   `durable` field of the `true` value, or of the `false` value with a `final` fault when a
+	 *   write fails.
+	 * - A run whose `restore` claim another writer holds resolves with a `durable` field of the
+	 *   `false` value and an `initial` fault.
 	 *
 	 * The method takes over every job in the store, a run another live runner holds included: the
 	 * writer that loses the next sequence reads the `CLAIM` code and settles with a fault, and the
@@ -326,8 +330,8 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 	 * Tears down the runner, as {@link WorkflowRunnerInterface.destroy} states.
 	 *
 	 * @remarks
-	 * Aborts every run and awaits each settlement, and so each durable run's final entry and
-	 * snapshot, before the run queue's cleanup removes the run's job.
+	 * The method aborts every run and awaits each settlement, and so each durable run's final entry
+	 * and snapshot, before the run queue's cleanup removes the run's job.
 	 *
 	 * @returns The stable teardown barrier
 	 * @throws Thrown when the run queue or the pool fails to tear down: a job-store failure as a
@@ -338,12 +342,12 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		// Publishing first lets a listener the teardown abort triggers read the same barrier.
 		const barrier = Promise.withResolvers<void>()
 		this.#destroying = barrier.promise
-		void this.#teardown().then(barrier.resolve, barrier.reject)
+		void this.#destroy().then(barrier.resolve, barrier.reject)
 		return barrier.promise
 	}
 
 	// Aborts runs and awaits each settlement before the run queue's cleanup, so a job leaves the store only after its run's final writes.
-	async #teardown(): Promise<void> {
+	async #destroy(): Promise<void> {
 		for (const abort of this.#aborts.values()) abort.abort()
 		await Promise.allSettled(Array.from(this.#deferreds.values(), (deferred) => deferred.promise))
 		const queueOutcome = await settle(() => this.#queue.destroy())
@@ -457,7 +461,6 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		}
 	}
 
-	// Registers an admitted run in the run, deferred, abort, and signal registries and watches its tree and signal.
 	#enroll(
 		workflow: WorkflowInterface,
 		run: AbortInterface,
@@ -746,9 +749,10 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 			return `${prefix}: no phases[].tasks list holds a task; ${recovered ? removal : 'add a task to a phase'}`
 		}
 		if (subject.tree === 'unresolved') {
+			const registered = preview(Object.keys(this.#functions))
 			const remedy = recovered
-				? `register the behavior in the options.functions registry before calling restore, or ${removal}`
-				: `name one of ${preview(Object.keys(this.#functions))} or omit the field`
+				? `register the behavior beside ${registered} in the options.functions registry before calling restore, or ${removal}`
+				: `name one of ${registered} or omit the field`
 			return `${prefix}: a phases[].tasks[].behavior field names no registered behavior; ${remedy}`
 		}
 		if (holder !== undefined) {
@@ -1196,7 +1200,6 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		return this.#race(call, signal)
 	}
 
-	// Resolves the `undefined` value when the signal aborts before the handler settles.
 	#race(
 		call: Promise<Result<JSONValue, unknown>>,
 		signal: AbortSignal,
@@ -1337,16 +1340,16 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		if (persistence === undefined || this.#finals.has(workflow)) return Promise.resolve(true)
 		return persistence
 			.record(entry)
-			.then(this.#halt.bind(this, workflow), this.#interrupt.bind(this, workflow))
+			.then(this.#confirm.bind(this, workflow), this.#refuse.bind(this, workflow))
 	}
 
-	// Halts the run by its abort unless the write stored.
-	#halt(workflow: WorkflowInterface, stored: boolean): boolean {
-		return stored || this.#interrupt(workflow)
+	// Confirms a stored write, and refuses the run's next step when the write did not store.
+	#confirm(workflow: WorkflowInterface, stored: boolean): boolean {
+		return stored || this.#refuse(workflow)
 	}
 
-	// Interrupts the run by its abort after a write it could not store.
-	#interrupt(workflow: WorkflowInterface): boolean {
+	// Refuses the run's next step by aborting its handle after a write it could not store.
+	#refuse(workflow: WorkflowInterface): boolean {
 		this.#aborts.get(workflow)?.abort()
 		return false
 	}

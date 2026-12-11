@@ -1606,7 +1606,8 @@ export function buildFault(
  * @param durable - If `true`, the run's final entry, snapshot, and job removal stored; if `false`,
  * a durable write failed; omit it for a run without storage, whose result carries no `durable` or
  * `fault` field
- * @param fault - The first durable write that failed, if one did
+ * @param fault - The first durable write that failed, if one did; the function ignores it when
+ * `durable` is omitted
  * @returns The result, reading the tree's status and task results at the call
  *
  * @example
@@ -1689,7 +1690,7 @@ export function buildSequenceFailure(
 ): Failure<WorkflowError> | undefined {
 	return entry.sequence === snapshot.sequence + 1
 		? undefined
-		: buildReplayFailure(entry, `it does not follow sequence ${snapshot.sequence}`)
+		: buildReplayFailure(entry, `it does not carry the expected sequence ${snapshot.sequence + 1}`)
 }
 
 /**
@@ -1708,7 +1709,7 @@ export function buildSequenceFailure(
  *
  * @example
  * ```ts
- * // FOLDED_SNAPSHOT: a workflow snapshot whose one task a `start` entry just moved to `running`
+ * // FOLDED_SNAPSHOT: a workflow snapshot whose one task a `start` entry moved to `running`
  * normalizeSnapshot(FOLDED_SNAPSHOT, createLifecycle()).status // 'running'
  * ```
  */
@@ -1778,7 +1779,7 @@ export function foldEntry(
 		return success({ ...stamped, paused: entry.event === 'pause' })
 	}
 	if (!isLifecycleEvent(entry.event)) {
-		return buildReplayFailure(entry, 'only its owning entity replays it')
+		return buildReplayFailure(entry, 'the fold replays only lifecycle events as data')
 	}
 	const forced = entry.event === 'stop' ? 'stopped' : entry.event === 'skip' ? 'skipped' : undefined
 	if (phaseId === undefined) {
@@ -1849,7 +1850,7 @@ export function foldTaskEntry(
 	lifecycle: LifecycleInterface,
 ): Result<TaskSnapshot, WorkflowError> {
 	if (!isLifecycleEvent(entry.event)) {
-		return buildReplayFailure(entry, 'only its owning entity replays it')
+		return buildReplayFailure(entry, 'the fold replays only lifecycle events as data')
 	}
 	const answer = lifecycle.transition({
 		from: task.status,

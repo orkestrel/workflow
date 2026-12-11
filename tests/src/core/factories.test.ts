@@ -751,6 +751,11 @@ describe('createWorkflowPersistence', () => {
 			await persistence.record({ event: 'restore', path: [] }),
 			persistence.sequence,
 		]).toStrictEqual([true, 3])
+	})
+
+	it('throws a `SCHEDULE` error naming the class door for a fractional `sequence` option', () => {
+		const storage = createInMemoryWorkflowStorage()
+		const workflow = createWorkflow({ id: 'release', name: 'Release', phases: [] })
 		expect(() =>
 			createWorkflowPersistence({
 				workflow,
@@ -759,6 +764,11 @@ describe('createWorkflowPersistence', () => {
 				now: () => 3,
 				sequence: 1.5,
 			}),
-		).toThrow(expect.objectContaining({ code: 'SCHEDULE' }))
+		).toThrow(
+			expect.objectContaining({
+				code: 'SCHEDULE',
+				context: expect.objectContaining({ door: 'new WorkflowPersistence' }),
+			}),
+		)
 	})
 })
