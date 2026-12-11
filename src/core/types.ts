@@ -1135,6 +1135,7 @@ export interface TaskInterface {
 	 * Settles this running task as `completed`, boxing its value as a `Success`.
 	 *
 	 * @param value - The JSON value the handler produced
+	 * @throws Thrown when `value` is not plain JSON data, as a `MUTATION` {@link WorkflowError}
 	 */
 	complete(value: JSONValue): void
 	/**
@@ -1233,7 +1234,9 @@ export interface PhaseInterface {
 	 *
 	 * @remarks
 	 * While `pending`, any valid `index` is accepted; while `running`, only a pure append; while
-	 * terminal, never. A duplicate id or a definition the task contract refuses is a `MUTATION`
+	 * terminal, never. A `pending` phase that sits before its workflow's pending suffix (a later
+	 * phase already ran) or whose workflow is terminal refuses every insertion, because its
+	 * position is fixed. A duplicate id or a definition the task contract refuses is a `MUTATION`
 	 * failure whose `context.faults` lists every fault.
 	 *
 	 * @param definition - The {@link TaskDefinition} to mint a live task from
@@ -1975,8 +1978,8 @@ export interface WorkflowRunnerInterface {
  * is registry-only. The store holds manager-owned snapshots: manager trees are not journaled, so
  * never pass the `snapshots` store of a runner's `WorkflowStorage`, whose rows cache a journaled
  * run at a named `sequence`. `lifecycle` is the shared evaluator every minted or hydrated tree
- * decides through. Default: the manager builds its own. `now` is the clock every minted or
- * hydrated tree reads. Default: `Date.now`, applied by `createWorkflow`.
+ * decides through. Default: `createWorkflowManager` builds one. `now` is the clock every minted
+ * or hydrated tree reads. Default: `Date.now`, applied by `createWorkflowManager`.
  */
 export interface WorkflowManagerOptions {
 	/** Holds the snapshot store backing `open` and `save`; never a runner's journaled snapshots. */
@@ -1985,6 +1988,23 @@ export interface WorkflowManagerOptions {
 	readonly lifecycle?: LifecycleInterface
 	/** Holds the clock every minted or hydrated tree reads. */
 	readonly now?: () => number
+}
+
+/**
+ * Declares the resolved options the `WorkflowManager` constructor takes, the consumer's
+ * {@link WorkflowManagerOptions} with the shared evaluator and the clock fixed.
+ *
+ * @remarks
+ * Construction wiring `createWorkflowManager` owns and a consumer never writes:
+ * `new WorkflowManager(mount)`. The factory applies the defaults (`lifecycle`: a built
+ * evaluator, `now`: `Date.now`) so the class reads no host global and builds no evaluator of its
+ * own.
+ */
+export interface WorkflowManagerMountOptions extends WorkflowManagerOptions {
+	/** Holds the evaluator every minted or hydrated tree decides through. */
+	readonly lifecycle: LifecycleInterface
+	/** Holds the clock every minted or hydrated tree reads. */
+	readonly now: () => number
 }
 
 /**
@@ -2033,7 +2053,8 @@ export interface WorkflowManagerInterface {
 	 * Resolves a workflow by id from the registry, or hydrates it from `store`.
 	 *
 	 * @remarks
-	 * Rejects with `RESTORE` when the stored snapshot fails admission or names another id.
+	 * Rejects with `RESTORE` when the stored snapshot fails admission or names another id, and with
+	 * `STORAGE` (the store's rejection as `cause`) when `store` rejects the read.
 	 *
 	 * @param id - The workflow id to open
 	 * @returns The resolved workflow, or `undefined` when neither registered nor stored
@@ -2045,7 +2066,8 @@ export interface WorkflowManagerInterface {
 	 * @remarks
 	 * Manager trees are not journaled, so `store` is never a runner's journaled `snapshots`
 	 * store: a manager write there would overwrite the cache of a run whose journal holds later
-	 * entries.
+	 * entries. Rejects with `STORAGE` (the store's rejection as `cause`) when `store` rejects the
+	 * write.
 	 *
 	 * @param id - The id of the registered workflow to persist
 	 * @returns True if the snapshot was persisted; false otherwise
