@@ -178,6 +178,7 @@ describe('src core entry', () => {
 				'buildReplayFailure',
 				'buildSequenceFailure',
 				'buildWorkflowResult',
+				'collectTasks',
 				'computeNodePath',
 				'computeReplayBase',
 				'createWorkflowPersistence',

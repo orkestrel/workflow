@@ -45,6 +45,7 @@ import {
 	pickDefined,
 	preview,
 	requiredOption,
+	resolveOptionFields,
 	resolveOptions,
 	settle,
 	success,
@@ -139,9 +140,8 @@ import { WorkflowPersistence } from './WorkflowPersistence.js'
  *
  * @typeParam TResource - The pooled resource each attempt leases
  * @param options - The {@link WorkflowRunnerMountOptions} bag, with every default applied
- * @throws Thrown when a field is missing, malformed, or unknown, when the `storage` option arrives
- * without the `owner` option, or when the pool or the run queue refuses an option, as a `SCHEDULE`
- * {@link WorkflowError}
+ * @throws Thrown when a field is missing, malformed, or unknown, or when the pool or the run queue
+ * refuses an option, as a `SCHEDULE` {@link WorkflowError}
  *
  * @example
  * ```ts
@@ -150,6 +150,7 @@ import { WorkflowPersistence } from './WorkflowPersistence.js'
  * 	pacer: createFlowPacer(),
  * 	lifecycle: createLifecycle(),
  * 	now: () => 1_700_000_000_000,
+ * 	owner: 'runner-a',
  * 	pool: { create: () => 'connection' },
  * 	functions: { compile: (controller) => controller.resource },
  * })
@@ -189,7 +190,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 	readonly #queue: QueueInterface<string, unknown>
 
 	constructor(options: WorkflowRunnerMountOptions<TResource>) {
-		const resolved = resolveOptions(
+		const resolved = resolveOptionFields(
 			options,
 			{
 				on: optionalOption(isEmitterHooks<WorkflowRunnerEventMap>),
@@ -202,7 +203,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 				storage: optionalOption(isWorkflowStorage),
 				lifecycle: requiredOption(isLifecycle),
 				concurrency: optionalOption(isNumber),
-				owner: optionalOption(isNonEmptyString),
+				owner: requiredOption(isNonEmptyString),
 				now: requiredOption(isClock),
 				// The pool checks its own option bag, so this guard checks the outer shape only.
 				pool: requiredOption((value): value is PoolOptions<TResource> => isObject(value)),
@@ -210,15 +211,6 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 			{
 				door: 'new WorkflowRunner',
 				refuse: (fault) => buildWorkflowOptionError('SCHEDULE', 'new WorkflowRunner', fault),
-				// The `createWorkflowRunner` factory draws the default token, so the class reads no host global.
-				check: (fields) => {
-					if (fields.storage !== undefined && fields.owner === undefined) {
-						throw new WorkflowError(
-							'Option options.storage of new WorkflowRunner requires the options.owner field, a non-empty string; pass an owner, or build the runner through the createWorkflowRunner factory, which draws one',
-							{ code: 'SCHEDULE', context: { door: 'new WorkflowRunner' } },
-						)
-					}
-				},
 			},
 		)
 		this.#pacer = resolved.pacer
@@ -226,7 +218,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		this.#lifecycle = resolved.lifecycle
 		this.#now = resolved.now
 		const { storage, owner } = resolved
-		this.#durability = storage === undefined || owner === undefined ? undefined : { storage, owner }
+		this.#durability = storage === undefined ? undefined : { storage, owner }
 		const queue = attempt(() =>
 			createQueue<string, unknown>({
 				handler: this.#dispatch.bind(this),

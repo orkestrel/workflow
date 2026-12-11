@@ -47,7 +47,7 @@ import { isClock, isSequence, isWorkflow, isWorkflowStorage } from './validators
  *   retryable and fewer than `JOURNAL_RETRIES` writes were repeated. The coordinator arms no
  *   timer.
  * - **Fault.** The `fault` property keeps the first write that fails; every later `record` call
- *   and the `finalize` call then resolve `false` without writing, so this writer stores no entry
+ *   and the `finalize` call then resolve the `false` value without writing, so this writer stores no entry
  *   after a failed one.
  * - **Edits.** The coordinator records an `add`, `remove`, `move`, or `update` event of the
  *   workflow or of a phase after the event fires, with a `path` field of one id for a phase and
