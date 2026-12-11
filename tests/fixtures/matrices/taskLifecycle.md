@@ -12,13 +12,13 @@ Every row matches when the `from` cell, the `event` cell, and any non-blank `ret
 
 ## Axes
 
-| column    | part      | from                                                                        |
-| --------- | --------- | --------------------------------------------------------------------------- |
-| from      | condition | `LIFECYCLE_STATUSES`                                                        |
-| event     | condition | `LIFECYCLE_EVENTS`                                                          |
-| retryable | condition | Live retry budget availability (`attempts < retries + 1`)                   |
-| to        | outcome   | `TaskTransition.to`                                                         |
-| decision  | outcome   | `TaskTransition.accepted` (`accepted` means true and `refused` means false) |
+| column    | part      | from                                                                          |
+| --------- | --------- | ----------------------------------------------------------------------------- |
+| from      | condition | `LIFECYCLE_STATUSES`                                                          |
+| event     | condition | `LIFECYCLE_EVENTS`                                                            |
+| retryable | condition | Live retry budget availability (`attempts < retries + 1`)                     |
+| to        | outcome   | `TransitionResult.to`                                                         |
+| decision  | outcome   | `TransitionResult.accepted` (`accepted` means true and `refused` means false) |
 
 ## Transitions
 

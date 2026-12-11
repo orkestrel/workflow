@@ -15,19 +15,14 @@ import type { QueueStoreInterface } from '@orkestrel/queue'
 import type { LogicalDefinition, ReasonInterface } from '@orkestrel/reason'
 import type { WorkflowError } from './errors.js'
 
-// Workflows: a JSON-serializable Workflow → Phase → Task tree (three positional levels, no DAG).
-// Every state machine is reason data: a `LogicalDefinition` that `Lifecycle` settles one time over
-// its finite domain and then answers by lookup. Tasks within a phase run concurrently; phases run
-// in order; `concurrency` is a resource throttle, never a sequencing control.
-
-// === Definition family (pure serializable JSON data)
+// === Definition family
 
 /**
  * Represents the serializable definition of one task: its identity, an optional reference to
  * the behavior it runs, and its optional per-task `retries` and `timeout` overrides.
  *
  * @remarks
- * Pure JSON data that a UI or an LLM authors and the definition contract admits. `id` is the
+ * Pure JSON data that a user interface (UI) or a large language model (LLM) authors and the definition contract admits. `id` is the
  * positional identity within its phase; `name` is the human label; `description` is optional
  * prose. `behavior` is a registry key that {@link WorkflowRunnerInterface} resolves against
  * {@link WorkflowRunnerOptions.functions} at dispatch. An omitted `behavior` is the deliberate
@@ -44,7 +39,7 @@ export interface TaskDefinition {
 	 *
 	 * @remarks
 	 * The workflow owns every attempt: `ATTEMPT_SETTLEMENTS` decides a retry from it, and the
-	 * substrate queue never retries. Omitted means no extra attempts. Persisted in a
+	 * substrate queue never retries. Default: no extra attempts. Persisted in a
 	 * {@link TaskSnapshot}.
 	 */
 	readonly retries?: number
@@ -54,7 +49,7 @@ export interface TaskDefinition {
 	 * @remarks
 	 * `MAX_TIMEOUT_MS` is the `@orkestrel/timeout` constant, and every millisecond bound in this
 	 * contract shares it. The workflow arms the deadline with `@orkestrel/timeout`; the substrate queue runs each
-	 * attempt with no deadline of its own. Omission alone means no deadline. Persisted in a
+	 * attempt with no deadline of its own. Default: no deadline. Persisted in a
 	 * {@link TaskSnapshot}.
 	 */
 	readonly timeout?: number
@@ -66,7 +61,7 @@ export interface TaskDefinition {
  *
  * @remarks
  * Pure JSON data. `tasks` run concurrently. `concurrency` caps the tasks in flight at once (a
- * positive safe integer); omitted means unbounded. `bail` overrides the workflow failure
+ * positive safe integer); default: unbounded. `bail` overrides the workflow failure
  * policy for this phase (`phase.bail ?? workflow.bail`).
  */
 export interface PhaseDefinition {
@@ -74,9 +69,9 @@ export interface PhaseDefinition {
 	readonly name: string
 	readonly description?: string
 	readonly tasks: readonly TaskDefinition[]
-	/** Caps the tasks in flight at once, a positive safe integer; omitted means unbounded. */
+	/** Caps the tasks in flight at once, a positive safe integer. Default: unbounded. */
 	readonly concurrency?: number
-	/** Sets the phase failure policy; omitted inherits the workflow `bail`. */
+	/** Sets the phase failure policy. Default: the workflow `bail`. */
 	readonly bail?: boolean
 }
 
@@ -86,19 +81,19 @@ export interface PhaseDefinition {
  *
  * @remarks
  * Pure JSON data: the root a UI or an LLM authors. `phases` run in order. `bail` is the failure
- * policy: `false` (the default) records a failed task as data and still completes the
- * workflow; `true` propagates `failed` from the first failed task to the whole workflow.
+ * policy: `false` records a failed task as data and still completes the workflow; `true`
+ * propagates `failed` from the first failed task to the whole workflow. Default: `false`.
  */
 export interface WorkflowDefinition {
 	readonly id: string
 	readonly name: string
 	readonly description?: string
 	readonly phases: readonly PhaseDefinition[]
-	/** Sets the failure policy: `false` (default) continues gracefully, `true` halts on the first failure. */
+	/** Sets the failure policy: `false` records a failed task and completes the workflow; `true` stops on the first failure. */
 	readonly bail?: boolean
 }
 
-// === Context chain (lineage carried back up the tree)
+// === Context chain
 
 /**
  * Represents the ambient context of a workflow: the identity every level inherits.
@@ -143,7 +138,7 @@ export interface TaskInput extends Partial<TaskContext> {
 	readonly metadata?: JSONRecord
 }
 
-// === Activity (the bounded observable frame a running task reports)
+// === Activity
 
 /**
  * Represents one identified span a running task reports active, with the moment the span
@@ -179,11 +174,10 @@ export interface TaskProgress {
 export interface TaskConstraint extends TaskSpan {}
 
 /**
- * Represents one complete replacement of a running task's observable activity, an omitted
- * collection meaning an empty one.
+ * Represents one complete replacement of a running task's observable activity.
  *
  * @remarks
- * `note` describes the frame while `progress.message` describes the progress value. Omitted
+ * Default: an omitted collection is empty. `note` describes the frame while `progress.message` describes the progress value. Omitted
  * `progress` clears the previous aggregate progress.
  */
 export interface TaskActivityInput {
@@ -202,7 +196,7 @@ export interface TaskActivity {
 	readonly updated: number
 }
 
-// === Patches (declarative partial updates)
+// === Patches
 
 /**
  * Represents a declarative partial update to a pending {@link TaskInterface}.
@@ -311,7 +305,7 @@ export interface PhaseDerivation {
 	readonly bail: boolean
 }
 
-// === Logic (reason tables settled by Lifecycle)
+// === Logic
 
 /**
  * Represents the subject `TASK_TRANSITIONS` reads: the task's current status, the requested
@@ -333,7 +327,7 @@ export interface TransitionSubject {
  * `accepted` is `false` for a refused event, whose `to` equals the subject's `from`. `rule` is
  * the id of the rule that matched, which resolves against {@link LifecycleInterface.definitions}.
  */
-export interface TaskTransition {
+export interface TransitionResult {
 	readonly accepted: boolean
 	readonly to: LifecycleStatus
 	readonly rule: string
@@ -376,7 +370,7 @@ export interface WorkflowPresence {
 }
 
 /** Represents the answer of `STATUS_DERIVATIONS` for one presence subject. */
-export interface StatusDerivation {
+export interface DerivationResult {
 	readonly status: LifecycleStatus
 	readonly rule: string
 }
@@ -386,9 +380,9 @@ export type RunReadiness = 'ready' | 'empty' | 'unresolved' | 'running' | 'termi
 
 /**
  * Names the outcome of the opening journal claim: `claimed` (this writer stored the entry),
- * `lost` (another writer holds the id), or `failed` (the write stayed unknown after a read).
+ * `lost` (another writer holds the id), or `unknown` (the write stayed unknown after a read).
  */
-export type RunClaim = 'claimed' | 'lost' | 'failed'
+export type RunClaim = 'claimed' | 'lost' | 'unknown'
 
 /**
  * Represents the subject `RUN_ADMISSIONS` reads before a run dispatches its first task.
@@ -408,12 +402,12 @@ export interface AdmissionSubject {
  * Represents the answer of `RUN_ADMISSIONS` for one {@link AdmissionSubject}.
  *
  * @remarks
- * A refused run carries the `code` the runner rejects with. An admitted run with `halted` set
+ * A refused run carries the `code` the runner rejects with. An admitted run with `stopped` set
  * settles `stopped` before any dispatch.
  */
-export interface RunAdmission {
+export interface AdmissionResult {
 	readonly admitted: boolean
-	readonly halted: boolean
+	readonly stopped: boolean
 	readonly code?: WorkflowErrorCode
 	readonly rule: string
 }
@@ -438,7 +432,7 @@ export interface SettlementSubject {
  * Represents the answer of `ATTEMPT_SETTLEMENTS`: the event the task takes next, with the
  * failure origin a `fail` records.
  */
-export interface AttemptSettlement {
+export interface SettlementResult {
 	readonly event: LifecycleEvent
 	readonly origin?: TaskFailureOrigin
 	readonly rule: string
@@ -468,44 +462,44 @@ export interface LifecycleInterface {
 	 * Answers whether a task takes an event, and the status it moves to.
 	 *
 	 * @param subject - The task's status, the event, and its attempt budget
-	 * @returns The settled {@link TaskTransition}
+	 * @returns The settled {@link TransitionResult}
 	 */
-	transition(subject: TransitionSubject): TaskTransition
+	transition(subject: TransitionSubject): TransitionResult
 	/**
 	 * Derives a phase or workflow status from which statuses its children hold.
 	 *
 	 * @param presence - The presence subject of a phase or a workflow
-	 * @returns The settled {@link StatusDerivation}
+	 * @returns The settled {@link DerivationResult}
 	 */
-	derive(presence: PhasePresence | WorkflowPresence): StatusDerivation
+	derive(presence: PhasePresence | WorkflowPresence): DerivationResult
 	/**
-	 * Decides whether a run enters, and whether it halts before dispatch.
+	 * Decides whether a run enters, and whether it stops before dispatch.
 	 *
 	 * @param subject - The tree readiness, bounds, opening claim, and pre-dispatch abort
-	 * @returns The settled {@link RunAdmission}
+	 * @returns The settled {@link AdmissionResult}
 	 */
-	admit(subject: AdmissionSubject): RunAdmission
+	admit(subject: AdmissionSubject): AdmissionResult
 	/**
 	 * Decides which event an ended attempt applies among abort, expiry, a thrown error, and a retry.
 	 *
 	 * @param subject - What ended the attempt and whether an attempt remains
-	 * @returns The settled {@link AttemptSettlement}
+	 * @returns The settled {@link SettlementResult}
 	 */
-	settle(subject: SettlementSubject): AttemptSettlement
+	settle(subject: SettlementSubject): SettlementResult
 }
 
 /**
  * Declares the options for `createLifecycle`.
  *
  * @remarks
- * `reason` is a borrowed engine with a logical reasoner registered; omitted, construction
+ * `reason` is a borrowed engine with a logical reasoner registered. Default: construction
  * builds and destroys its own `createReason({ reasoners: [createLogicalReasoner()], bail: false })`.
  */
 export interface LifecycleOptions {
 	readonly reason?: ReasonInterface
 }
 
-// === Task result (lineage + boxed outcome)
+// === Task result
 
 /**
  * Names where a task failure arose.
@@ -543,7 +537,7 @@ export interface TaskResult {
 	readonly timestamp: number
 }
 
-// === Snapshots (the cache of a run's state, pure JSON)
+// === Snapshots
 
 /**
  * Represents a JSON-serializable snapshot of one task's state.
@@ -566,7 +560,7 @@ export interface TaskSnapshot {
 	readonly behavior?: string
 	/** Records the extra attempts after the first on failure. */
 	readonly retries?: number
-	/** Records the per-attempt deadline (`1..MAX_TIMEOUT_MS`); omission means none. */
+	/** Records the per-attempt deadline (`1..MAX_TIMEOUT_MS`). Default: none. */
 	readonly timeout?: number
 	/** Holds the task's activity: pending omits it; running, completed, and failed require it. */
 	readonly activity?: TaskActivity
@@ -590,7 +584,7 @@ export interface PhaseSnapshot {
 	readonly override?: LifecycleStatus
 	/** Records the effective failure policy this phase runs under. */
 	readonly bail: boolean
-	/** Caps the tasks in flight at once; omitted means unbounded. */
+	/** Caps the tasks in flight at once. Default: unbounded. */
 	readonly concurrency?: number
 	readonly tasks: readonly TaskSnapshot[]
 }
@@ -625,20 +619,20 @@ export interface WorkflowSnapshot {
 	readonly updated: number
 }
 
-// === Journal and stores (the record of truth and its caches)
+// === Journal and stores
 
 /**
  * Names what one journal entry records.
  *
  * @remarks
- * `open` claims the run and carries its initial snapshot; a {@link LifecycleEvent} records a task
+ * `execute` claims the run and carries its initial snapshot; a {@link LifecycleEvent} records a task
  * transition or a forced phase or workflow status; `add`, `remove`, `move`, and `update` record a
  * structural edit; `pause` and `resume` record the workflow dispatch gate and take `path: []`
- * only, because phase and task gates are never journaled; `recover` claims the run again when
- * `restore` resumes it.
+ * only, because phase and task gates are never journaled; `restore` claims the run again when
+ * {@link WorkflowRunnerInterface.restore} restores it.
  */
 export type WorkflowEntryEvent =
-	| 'open'
+	| 'execute'
 	| LifecycleEvent
 	| 'add'
 	| 'remove'
@@ -646,7 +640,7 @@ export type WorkflowEntryEvent =
 	| 'update'
 	| 'pause'
 	| 'resume'
-	| 'recover'
+	| 'restore'
 
 /**
  * Represents one append-only journal entry: the record of truth for a run.
@@ -663,7 +657,7 @@ export type WorkflowEntryEvent =
  *   workflow, one id for a phase, two for a task. A `pause` or `resume` entry takes `path: []`
  *   only; phase and task gates are never journaled.
  * - `attempt` comes with a task `start`; `result` with a task `complete` or `fail`; `snapshot`
- *   with `open`; `definition` and `index` with `add`; `index` with `move`; `patch` with `update`.
+ *   with `execute`; `definition` and `index` with `add`; `index` with `move`; `patch` with `update`.
  */
 export interface WorkflowEntry {
 	readonly id: string
@@ -773,7 +767,7 @@ export interface WorkflowJournalStoreInterface {
 	 * Lists the entries of one run in ascending `sequence`, from the first sequence past `after`.
 	 *
 	 * @param run - The run id to read
-	 * @param after - The last sequence already folded; omitted reads from the opening entry
+	 * @param after - The last sequence already folded. Default: the opening entry
 	 * @returns The admitted entries, in sequence order
 	 */
 	load(run: string, after?: number): Promise<readonly WorkflowEntry[]>
@@ -798,7 +792,7 @@ export interface WorkflowJournalStoreInterface {
  * @remarks
  * Each column is a `@orkestrel/contract` shape, so `DatabaseInterface.table` types each handle.
  * The `jobs` columns match `StoredEntry<string>` from `@orkestrel/queue`, whose `input` is the run
- * id. A `type` alias so the literal satisfies `TableMap` structurally.
+ * id.
  */
 export type WorkflowTableMap = {
 	readonly entries: {
@@ -822,8 +816,8 @@ export type WorkflowTableMap = {
  * Declares the options for `createWorkflowStorage`.
  *
  * @remarks
- * `database` is the injected database, created over `WORKFLOW_TABLES` and `WORKFLOW_INDEXES` on
- * any driver; the stores own no driver.
+ * `database` is the injected database, created over `WORKFLOW_TABLES` on any driver; the stores
+ * own no driver.
  */
 export interface WorkflowStorageOptions {
 	readonly database: DatabaseInterface<WorkflowTableMap>
@@ -853,8 +847,7 @@ export interface WorkflowStorage {
  * phase fails under `bail` (carrying the failing {@link TaskResult}); `pause` and `resume` when its
  * runtime gate closes and opens; `skip` and `stop` when a status is forced; `add`, `remove`,
  * `move`, and `update` after an accepted edit; `destroy` when {@link WorkflowInterface.destroy}
- * tears the tree down, before the emitters are destroyed. A `type` alias so the literal
- * satisfies `EventMap`.
+ * tears the tree down, before the emitters are destroyed.
  */
 export type WorkflowEventMap = {
 	/** Signals that the workflow began, carrying its `id`. */
@@ -885,7 +878,7 @@ export type WorkflowEventMap = {
 
 /**
  * Declares the push observation surface of a {@link PhaseInterface}, analogous to
- * {@link WorkflowEventMap} and scoped to one phase. A `type` alias so it satisfies `EventMap`.
+ * {@link WorkflowEventMap} and scoped to one phase.
  */
 export type PhaseEventMap = {
 	/** Signals that the phase began, carrying its `id`. */
@@ -918,8 +911,7 @@ export type PhaseEventMap = {
  * @remarks
  * `start` fires for every launched attempt; `complete` and `fail` carry the recorded
  * {@link TaskResult}; `report` and `pulse` carry the current activity; `silence` fires when
- * {@link TaskInterface.lapse} records a silence window that elapsed with no report or pulse. A
- * `type` alias so it satisfies `EventMap`.
+ * {@link TaskInterface.lapse} records a silence window that elapsed with no report or pulse.
  */
 export type TaskEventMap = {
 	/** Signals that an attempt began, carrying the task `id`. */
@@ -985,12 +977,12 @@ export interface PhaseOptions {
  *
  * @remarks
  * - `on` wires initial {@link WorkflowEventMap} listeners; `error` handles listener throws.
- * - `bail` overrides the definition's failure policy; omitted on a fresh build means
- *   `DEFAULT_BAIL`, and a restore reads it from the snapshot.
+ * - `bail` overrides the definition's failure policy. Default: `DEFAULT_BAIL` on a fresh build;
+ *   a restore reads it from the snapshot.
  * - `phases` keys per-phase {@link PhaseOptions} by phase `id`.
  * - `silence` sets the default silence window (`1..MAX_TIMEOUT_MS`).
- * - `lifecycle` is the shared {@link LifecycleInterface} every node decides through; omitted,
- *   the tree builds its own.
+ * - `lifecycle` is the shared {@link LifecycleInterface} every node decides through. Default: the
+ *   tree builds its own.
  */
 export interface WorkflowOptions {
 	readonly on?: EmitterHooks<WorkflowEventMap>
@@ -1015,10 +1007,9 @@ export interface WorkflowOptions {
  * `new Phase(snapshot, mount)`. `escalate` is the upward step of the cascade; `options` is the
  * consumer's {@link PhaseOptions}, read once; `bail` overrides the snapshot's per-phase `bail`;
  * `silence` is the workflow default window handed to each task; `lifecycle` is the tree's shared
- * evaluator. Construction resolves the bag through `resolveOptionFields`.
- *
- * @throws {@link WorkflowError} `SCHEDULE` when the bag or a field is invalid
- * @throws {@link WorkflowError} `MUTATION` when two tasks share one id
+ * evaluator. Construction resolves the bag through `resolveOptionFields`. The `Phase`
+ * constructor rejects an invalid bag or field with a `SCHEDULE` {@link WorkflowError} and two
+ * tasks that share one id with a `MUTATION` {@link WorkflowError}.
  */
 export interface PhaseMountOptions {
 	/** Holds the live parent {@link WorkflowInterface}. */
@@ -1044,11 +1035,10 @@ export interface PhaseMountOptions {
  * state. `escalate` is the upward step of the cascade; `options` is the consumer's
  * {@link TaskOptions}, read once, whose `metadata` wins over the snapshot's; `silence` is the
  * workflow default window; `lifecycle` is the tree's shared evaluator. Construction resolves the
- * bag through `resolveOptionFields`.
- *
- * @throws {@link WorkflowError} `SCHEDULE` when the bag or a field is invalid
- * @throws {@link WorkflowError} `RESTORE` when the effective metadata cannot be read or cloned
- * @throws {@link WorkflowError} `MUTATION` when `snapshot.activity` is malformed
+ * bag through `resolveOptionFields`. The `Task` constructor rejects an invalid bag or field with
+ * a `SCHEDULE` {@link WorkflowError}, effective metadata that cannot be read or cloned with a
+ * `RESTORE` {@link WorkflowError}, and a malformed `snapshot.activity` with a `MUTATION`
+ * {@link WorkflowError}.
  */
 export interface TaskMountOptions {
 	/** Holds the live parent {@link PhaseInterface}, whose `context` and `workflow` carry lineage. */
@@ -1063,7 +1053,7 @@ export interface TaskMountOptions {
 	readonly lifecycle: LifecycleInterface
 }
 
-// === Entity interfaces (observable synchronous state machines; no signal, timer, or handler)
+// === Entity interfaces
 
 /**
  * Declares the live leaf state machine for one {@link TaskDefinition}: an observable task whose
@@ -1152,7 +1142,7 @@ export interface TaskInterface {
 	 * Applies a validated declarative patch to this pending task.
 	 *
 	 * @param value - The {@link TaskUpdate} fields to apply
-	 * @throws {@link WorkflowError} `MUTATION` unless the task is `pending` and the patch admits
+	 * @throws Thrown when the task is not `pending` or the patch is refused, as a `MUTATION` {@link WorkflowError}
 	 */
 	patch(value: TaskUpdate): void
 	/**
@@ -1188,7 +1178,7 @@ export interface PhaseInterface {
 	readonly status: LifecycleStatus
 	/** Reports the effective failure policy (`phase.bail ?? workflow.bail`). */
 	readonly bail: boolean
-	/** Caps the tasks in flight at once; `undefined` means unbounded. */
+	/** Caps the tasks in flight at once. Default: unbounded, reported as `undefined`. */
 	readonly concurrency: number | undefined
 	/** Reports whether the phase gate is paused; runtime-only. */
 	readonly paused: boolean
@@ -1214,7 +1204,7 @@ export interface PhaseInterface {
 	 * failure whose `context.faults` lists every fault.
 	 *
 	 * @param definition - The {@link TaskDefinition} to mint a live task from
-	 * @param index - The insertion position; omitted inserts at the end
+	 * @param index - The insertion position. Default: the end
 	 * @returns A {@link Result} boxing the inserted task, or a `MUTATION` failure
 	 */
 	add(definition: TaskDefinition, index?: number): Result<TaskInterface, WorkflowError>
@@ -1245,7 +1235,7 @@ export interface PhaseInterface {
 	 * Applies a validated declarative patch to this pending phase.
 	 *
 	 * @param value - The {@link PhaseUpdate} fields to apply
-	 * @throws {@link WorkflowError} `MUTATION` unless the phase is `pending` and the patch admits
+	 * @throws Thrown when the phase is not `pending` or the patch is refused, as a `MUTATION` {@link WorkflowError}
 	 */
 	patch(value: PhaseUpdate): void
 	/**
@@ -1284,7 +1274,7 @@ export interface WorkflowInterface {
 	readonly phases: PhaseManagerInterface
 	/** Reports whether the workflow gate is paused; carried in the {@link WorkflowSnapshot}. */
 	readonly paused: boolean
-	/** Reports whether {@link destroy} tore this workflow down; runtime-only. */
+	/** Reports whether {@link WorkflowInterface.destroy} tore this workflow down; runtime-only. */
 	readonly destroyed: boolean
 	/** Looks up one live phase by its `id`. */
 	phase(id: string): PhaseInterface | undefined
@@ -1340,7 +1330,7 @@ export interface WorkflowInterface {
 	 * `MUTATION` failure whose `context.faults` lists every fault.
 	 *
 	 * @param definition - The {@link PhaseDefinition} to mint from
-	 * @param index - The insertion position; omitted inserts at the end
+	 * @param index - The insertion position. Default: the end
 	 * @returns A {@link Result} boxing the inserted phase, or a `MUTATION` failure
 	 */
 	add(definition: PhaseDefinition, index?: number): Result<PhaseInterface, WorkflowError>
@@ -1375,7 +1365,7 @@ export interface WorkflowInterface {
 	snapshot(): WorkflowSnapshot
 }
 
-// === Positional collection (the insertion-ordered gated store both managers hold)
+// === Positional collection
 
 /**
  * Declares what the {@link CollectionInterface} store requires of the entities it holds: a stable
@@ -1383,7 +1373,7 @@ export interface WorkflowInterface {
  *
  * @typeParam TPatch - The declarative partial update the entity's `patch` accepts
  */
-export interface CollectionEntry<TPatch> {
+export interface CollectionEntryInterface<TPatch> {
 	readonly id: string
 	readonly status: LifecycleStatus
 	/** Applies an already validated patch to the entry. */
@@ -1391,7 +1381,7 @@ export interface CollectionEntry<TPatch> {
 }
 
 /**
- * Declares an insertion-ordered store of {@link CollectionEntry} entities keyed by `id`, with the
+ * Declares an insertion-ordered store of {@link CollectionEntryInterface} entities keyed by `id`, with the
  * gated mutation quartet a manager delegates to.
  *
  * @remarks
@@ -1411,10 +1401,10 @@ export interface CollectionInterface<TEntry, TPatch> {
 	 */
 	append(entry: TEntry): void
 	/**
-	 * Inserts `entry` at `index`, defaulting to the end.
+	 * Inserts `entry` at `index`.
 	 *
 	 * @param entry - The entity to insert
-	 * @param index - The insertion position (`[0, count]`); omitted inserts at the end
+	 * @param index - The insertion position (`[0, count]`). Default: the end
 	 * @returns A {@link Result} boxing the inserted entity, or a `MUTATION` failure
 	 */
 	add(entry: TEntry, index?: number): Result<TEntry, WorkflowError>
@@ -1456,7 +1446,7 @@ export interface CollectionInterface<TEntry, TPatch> {
 	entries(): readonly TEntry[]
 }
 
-// === Manager interfaces (lean: accessors plus count)
+// === Manager interfaces
 
 /**
  * Declares the lean child manager of a {@link PhaseInterface}'s live tasks: positional accessors
@@ -1471,10 +1461,10 @@ export interface TaskManagerInterface {
 	 */
 	append(task: TaskInterface): void
 	/**
-	 * Inserts `task` at `index`, defaulting to the end.
+	 * Inserts `task` at `index`.
 	 *
 	 * @param task - The live task to insert
-	 * @param index - The insertion position (`[0, count]`); omitted inserts at the end
+	 * @param index - The insertion position (`[0, count]`). Default: the end
 	 * @returns A {@link Result} boxing the inserted task, or a `MUTATION` failure
 	 */
 	add(task: TaskInterface, index?: number): Result<TaskInterface, WorkflowError>
@@ -1529,10 +1519,10 @@ export interface PhaseManagerInterface {
 	 */
 	append(phase: PhaseInterface): void
 	/**
-	 * Inserts `phase` at `index`, defaulting to the end.
+	 * Inserts `phase` at `index`.
 	 *
 	 * @param phase - The live phase to insert
-	 * @param index - The insertion position (`[0, count]`); omitted inserts at the end
+	 * @param index - The insertion position (`[0, count]`). Default: the end
 	 * @returns A {@link Result} boxing the inserted phase, or a `MUTATION` failure
 	 */
 	add(phase: PhaseInterface, index?: number): Result<PhaseInterface, WorkflowError>
@@ -1574,7 +1564,7 @@ export interface PhaseManagerInterface {
 	phases(): readonly PhaseInterface[]
 }
 
-// === Runner (the shell that enacts Lifecycle decisions through queue and pool)
+// === Runner
 
 /**
  * Declares the registered behavior a task runs, resolved by name through the
@@ -1660,10 +1650,10 @@ export interface TaskControllerInterface<TResource = undefined> {
  * @remarks
  * `results`, `report`, and `pulse` are runner-owned closures that refuse after `signal` aborts or
  * a later attempt supersedes this one. The handle reads its context, input, and gates from
- * `task`. Construction resolves the bag through `resolveOptionFields`.
+ * `task`. Construction resolves the bag through `resolveOptionFields`. The `TaskController`
+ * constructor rejects an invalid bag or field with a `SCHEDULE` {@link WorkflowError}.
  *
  * @typeParam TResource - The pooled resource each attempt leases; `undefined` without a pool
- * @throws {@link WorkflowError} `SCHEDULE` when the bag or a field is invalid
  */
 export interface TaskControllerOptions<TResource = undefined> {
 	/** Holds the attempt signal. */
@@ -1735,12 +1725,12 @@ export interface WorkflowPersistenceInterface {
 	 *
 	 * @remarks
 	 * When the journal rejects the write with any code other than `CLAIM`, the writer reads the run
-	 * and matches the stored entry's `owner` to settle the outcome.
+	 * and matches the stored entry's `owner` to settle the outcome; false means the write stays
+	 * unknown after that owner read. Rejects with `CLAIM` when the claim is lost because another
+	 * writer stored that id.
 	 *
 	 * @param entry - The event, path, and payload to append
-	 * @returns True if this writer stored the entry; false only when the write stays unknown after
-	 *   the owner read
-	 * @throws {@link WorkflowError} `CLAIM` when the claim is lost: another writer stored that id
+	 * @returns True if this writer stored the entry; false otherwise
 	 */
 	record(entry: WorkflowEntryInput): Promise<boolean>
 	/**
@@ -1759,7 +1749,7 @@ export interface WorkflowPersistenceInterface {
  * @remarks
  * `workflow` is the live tree whose edits it records; `storage` holds the journal and the
  * snapshot cache; `owner` is the runner's writer token; `sequence` is the last stored sequence a
- * recovered run resumes after, omitted for a fresh run.
+ * recovered run resumes after. Default: none, for a fresh run.
  */
 export interface WorkflowPersistenceOptions {
 	readonly workflow: WorkflowInterface
@@ -1795,14 +1785,13 @@ export type WorkflowRunOptions = Omit<WorkflowOptions, 'lifecycle'> & {
  *
  * @remarks
  * `start` fires after a run is admitted, carrying its live tree, so a listener reaches a
- * recovered run's controls; `settle` fires after a run settles, carrying its result. A `type`
- * alias so it satisfies `EventMap`.
+ * recovered run's controls; `finish` fires after a run settles, carrying its result.
  */
 export type WorkflowRunnerEventMap = {
 	/** Signals that a run was admitted, carrying its live workflow. */
 	readonly start: readonly [workflow: WorkflowInterface]
-	/** Signals that a run settled, carrying its result. */
-	readonly settle: readonly [result: WorkflowResult]
+	/** Signals that a run finished, carrying its result. */
+	readonly finish: readonly [result: WorkflowResult]
 }
 
 /**
@@ -1811,13 +1800,14 @@ export type WorkflowRunnerEventMap = {
  *
  * @remarks
  * - `on` and `error` wire the {@link WorkflowRunnerEventMap} emitter.
- * - `scheduler` paces phase boundaries with a cooperative `yield`; omitted means `createScheduler()`.
+ * - `scheduler` paces phase boundaries with a cooperative `yield`. Default: `createScheduler()`.
  * - `functions` is the behavior registry every task resolves its `behavior` against at dispatch,
  *   for executed and recovered runs alike.
- * - `storage` makes every run durable and enables `restore`; omitted, runs are not durable.
- * - `lifecycle` is the shared evaluator; omitted, the runner builds its own.
- * - `concurrency` caps the runs in flight on the run queue; omitted means unbounded.
- * - `owner` is the writer token stamped on every journal entry; omitted means a random UUID.
+ * - `storage` makes every run durable and enables `restore`. Default: runs are not durable.
+ * - `lifecycle` is the shared evaluator. Default: the runner builds its own.
+ * - `concurrency` caps the runs in flight on the run queue. Default: unbounded.
+ * - `owner` is the writer token stamped on every journal entry. Default: a random universally
+ *   unique identifier (UUID).
  * - `pool` is never present on this form; {@link PooledWorkflowRunnerOptions} carries one.
  *
  * `createWorkflowRunner` overloads on the two forms:
@@ -1914,12 +1904,12 @@ export interface WorkflowRunnerInterface {
 		options?: Omit<WorkflowRunOptions, keyof WorkflowOptions>,
 	): Promise<WorkflowResult>
 	/**
-	 * Resumes every outstanding run from storage, one read and no polling.
+	 * Restores every outstanding run from storage, one read and no polling.
 	 *
 	 * @remarks
 	 * Each outstanding job is re-admitted on the run queue. Its run reads the snapshot cache,
 	 * replays the journal past the snapshot's `sequence` through `TASK_TRANSITIONS`, appends a
-	 * `recover` entry as its claim, settles each `running` task with no attempt left as `failed`
+	 * `restore` entry as its claim, settles each `running` task with no attempt left as `failed`
 	 * with origin `recovery`, and continues at the first phase that is not terminal. Attempts
 	 * never replenish. A replayed entry the table refuses settles that run with a `RESTORE`
 	 * fault and keeps its rows. Without storage it resolves an empty list.
@@ -1936,17 +1926,17 @@ export interface WorkflowRunnerInterface {
 	destroy(): Promise<void>
 }
 
-// === Manager (a store-backed registry of live workflows)
+// === Manager
 
 /**
  * Declares the options for `createWorkflowManager`.
  *
  * @remarks
- * `store` is the snapshot store `open` hydrates from and `save` writes to; omitted, the manager
+ * `store` is the snapshot store `open` hydrates from and `save` writes to. Default: the manager
  * is registry-only. The store holds manager-owned snapshots: manager trees are not journaled, so
  * never pass the `snapshots` store of a runner's `WorkflowStorage`, whose rows cache a journaled
  * run at a named `sequence`. `lifecycle` is the shared evaluator every minted or hydrated tree
- * decides through; omitted, the manager builds its own.
+ * decides through. Default: the manager builds its own.
  */
 export interface WorkflowManagerOptions {
 	/** Holds the snapshot store backing `open` and `save`; never a runner's journaled snapshots. */
@@ -2000,9 +1990,11 @@ export interface WorkflowManagerInterface {
 	/**
 	 * Resolves a workflow by id from the registry, or hydrates it from `store`.
 	 *
+	 * @remarks
+	 * Rejects with `RESTORE` when the stored snapshot fails admission or names another id.
+	 *
 	 * @param id - The workflow id to open
 	 * @returns The resolved workflow, or `undefined` when neither registered nor stored
-	 * @throws {@link WorkflowError} `RESTORE` when the stored snapshot fails admission or names another id
 	 */
 	open(id: string): Promise<WorkflowInterface | undefined>
 	/**
@@ -2017,11 +2009,16 @@ export interface WorkflowManagerInterface {
 	 * @returns True if the snapshot was persisted; false otherwise
 	 */
 	save(id: string): Promise<boolean>
+	/** Drops every registered workflow, one at a time. */
+	remove(): void
 	/**
 	 * Drops a batch of registered workflows, one per id.
 	 *
+	 * @remarks
+	 * Returns false when any id is not registered.
+	 *
 	 * @param ids - The workflow ids to drop
-	 * @returns True if every id was removed; false if any id was not registered
+	 * @returns True if every id was removed; false otherwise
 	 */
 	remove(ids: readonly string[]): boolean
 	/**
@@ -2035,19 +2032,19 @@ export interface WorkflowManagerInterface {
 	clear(): void
 }
 
-// === Generic substrate (Runner, Controller, Scheduler), consumed by @orkestrel/agent
+// === Generic substrate
 
-/**
- * Names the relative urgency hint for cooperative scheduling. Honoured by environment
- * backends; the cross-environment default treats all priorities uniformly.
- */
+/** Names the relative urgency hint for cooperative scheduling. */
 export type SchedulerPriority = 'user' | 'normal' | 'background'
 
 /** Declares the options for a single cooperative yield/delay. */
 export interface SchedulerOptions {
 	/**
-	 * Carries a relative urgency hint. Honoured by environment backends; the
-	 * cross-environment default treats all priorities the same.
+	 * Carries a relative urgency hint.
+	 *
+	 * @remarks
+	 * Environment backends honour the hint; the cross-environment default treats all priorities
+	 * the same.
 	 */
 	readonly priority?: SchedulerPriority
 	/** Carries a signal whose abort rejects a pending yield/delay with its `reason`. */
@@ -2055,41 +2052,32 @@ export interface SchedulerOptions {
 }
 
 /**
- * Declares a cooperative host-yield primitive: a loop decides what to do; the scheduler
- * decides when the host regains control. It is abort-aware — a pending yield or delay
- * rejects with the signal's reason when aborted.
+ * Declares a cooperative host-yield primitive that decides when the host regains control.
+ *
+ * @remarks
+ * A loop decides what to do. The scheduler is abort-aware: a pending yield or delay rejects with
+ * the signal's reason when aborted.
  */
 export interface SchedulerInterface {
-	/**
-	 * Yields control back to the host so other tasks (I/O, timers, rendering) can
-	 * run, then resumes.
-	 */
+	/** Yields control back to the host so other tasks (I/O, timers, rendering) can run. */
 	yield(options?: SchedulerOptions): Promise<void>
-	/** Resumes after at least `ms` milliseconds. */
+	/** Waits at least `ms` milliseconds. */
 	delay(ms: number, options?: SchedulerOptions): Promise<void>
 }
 
 /**
- * Declares the push observation surface of a {@link RunnerInterface} — the run
- * lifecycle a fire-and-forget observer (logging, metrics, tracing) subscribes to, beside
- * the eventual `execute` result.
- *
- * @typeParam TResult - The value a unit resolves; the `finish` payload is the run's ordered
- *   `readonly TResult[]`, so the map is `RunnerEventMap<TResult>` — mirroring how the
- *   {@link RunnerInterface} is generic.
+ * Declares the push observation surface of a {@link RunnerInterface}, the run lifecycle a
+ * fire-and-forget observer subscribes to beside the eventual `execute` result.
  *
  * @remarks
- * Listener isolation is the emitter's: every event is emitted directly and a
- * listener throw is routed to the emitter's own `error` handler (the `error` option), never
- * onto this domain map and never into the one-shot / fail-fast / spawn-tracking engine — so a
- * buggy observer can never reorder, throw into, or corrupt the run. Every emit sits after the
- * relevant unit-launch / settle / drain transition, so a throwing observer cannot unbalance
- * the outstanding-unit count gate or skip fail-fast. Subscribe through `runner.emitter.on(...)`.
+ * Listener isolation is the emitter's: every event is emitted directly and a listener throw is
+ * routed to the emitter's own `error` handler (the `error` option), never onto this domain map
+ * and never into the one-shot, fail-fast, spawn-tracking engine. Every emit sits after the
+ * relevant unit-launch, settle, or drain transition, so a throwing observer cannot unbalance the
+ * outstanding-unit count gate or skip fail-fast. Subscribe through `runner.emitter.on(...)`.
  *
- * Declared as a `type` alias (not `interface extends EventMap` — `EventMap` is a
- * `type` kind): a type-literal satisfies the `EventMap` constraint
- * (`Record<string, readonly unknown[]>`) structurally, whereas an interface lacks the
- * required index signature.
+ * @typeParam TResult - The value a unit resolves; the `finish` payload is the run's ordered
+ *   `readonly TResult[]`
  */
 export type RunnerEventMap<TResult> = {
 	/** Signals that `execute` began — emitted once at the top of a non-empty run. */
@@ -2109,12 +2097,12 @@ export type RunnerEventMap<TResult> = {
 }
 
 /**
- * Declares the per-unit handle a {@link RunnerHandler} receives — the running unit's
- * identity, input, cancellation, and the controls to cooperate with the run.
+ * Declares the per-unit handle a {@link RunnerHandler} receives.
  *
  * @remarks
  * One `Controller` is built per unit the {@link RunnerInterface} runs (a declared
- * input or a `spawn`ed sibling). It exposes:
+ * input or a spawned sibling). It exposes the running unit's identity, input, cancellation, and
+ * the controls to cooperate with the run:
  * - `id` — the unit's identifier (a random UUID).
  * - `input` — the unit's work input.
  * - `signal` — the unit's cancellation: fires on the unit's own `abort()`, a
@@ -2139,7 +2127,7 @@ export interface ControllerInterface<TInput, TResult> {
 	 * Resolves the moment the unit's `signal` fires (unit abort, runner abort, or
 	 * timeout) and resolves immediately if it has already fired. It registers a
 	 * one-shot `'abort'` listener and never polls — no `setTimeout`, no `delay`, no
-	 * busy-yield — so a parked unit consumes no CPU until it is actually cancelled.
+	 * busy-yield — so a parked unit consumes no CPU until it is cancelled.
 	 *
 	 * @returns A promise that resolves after the unit's `signal` aborts
 	 */
@@ -2149,14 +2137,14 @@ export interface ControllerInterface<TInput, TResult> {
 	 *
 	 * @remarks
 	 * **Fire-and-track.** The spawned unit is routed through the same backing queue
-	 * as every declared unit, so it actually runs (in FIFO wake order) and its result
+	 * as every declared unit, so it runs (in FIFO wake order) and its result
 	 * joins the run's ordered output after the declared units, in spawn order. The
 	 * runner's `execute` awaits the full transitive spawn closure (it tracks an
 	 * outstanding-unit count, not a one-time snapshot), so a caller does not need to
 	 * await the returned promise to make the sibling run.
 	 *
 	 * **Deadlock caveat.** On a bounded-`concurrency` runner, do not `await` a
-	 * `spawn`ed promise *inline* from within a handler — the handler holds a queue
+	 * promise from `spawn` *inline* within a handler — the handler holds a queue
 	 * slot while it awaits, and if every slot is held by a handler awaiting its own
 	 * spawn, no slot is free to run the spawns and the run deadlocks. The intended
 	 * pattern is fan-out: `spawn` siblings and return, letting the runner drain them.
@@ -2174,8 +2162,8 @@ export interface ControllerInterface<TInput, TResult> {
 }
 
 /**
- * Declares the construction options for a {@link ControllerInterface} — the options bag its
- * constructor takes after the unit's positional `input`.
+ * Declares the construction options for a {@link ControllerInterface}, the bag its constructor
+ * takes after the unit's positional `input`.
  *
  * @remarks
  * - **Positional contract.** `new Controller(input, options)` — the {@link RunnerInterface} builds one
@@ -2188,13 +2176,12 @@ export interface ControllerInterface<TInput, TResult> {
  *   handle and the source of truth for `aborted` and `abort(reason)`.
  * - **Spawn.** `spawn` is the runner's launch-a-sibling callback; it routes the sibling through the
  *   same queue (see {@link ControllerInterface.spawn} for the inline-await deadlock caveat).
- * - **Option resolution.** Construction resolves the bag through `resolveOptionFields`.
+ * - **Option resolution.** Construction resolves the bag through `resolveOptionFields`; the
+ *   `Controller` constructor rejects an invalid bag or field with a `SCHEDULE`
+ *   {@link WorkflowError}.
  *
  * @typeParam TInput - The unit's work input
  * @typeParam TResult - The value a unit resolves
- *
- * @throws {@link WorkflowError} `SCHEDULE` — raised by the constructor when the bag or one of its
- *   fields is invalid
  */
 export interface ControllerOptions<TInput, TResult> {
 	/** Holds the unit's identifier. */
@@ -2218,16 +2205,15 @@ export type RunnerHandler<TInput, TResult> = (
 ) => Promise<TResult> | TResult
 
 /**
- * Declares the per-entry reliability overrides for one unit — its extra attempts on failure
- * and its per-attempt deadline, resolved from the unit's input through
- * {@link RunnerOptions.entries}.
+ * Declares the per-entry reliability overrides for one unit, resolved from the unit's input
+ * through {@link RunnerOptions.entries}.
  *
  * @remarks
  * The unit's `id` and `signal` stay Runner-managed (it mints the id and owns the per-unit
  * abort), so only the two reliability knobs are exposed here. Each field overrides the
  * runner-level `retries` / `timeout` default for that one unit; an omitted field falls back
  * to the default. This is the per-unit slice of the backing Queue's
- * `@orkestrel/queue` `QueueEntryOptions` surfaced cleanly — the Queue already
+ * `@orkestrel/queue` `QueueEntryOptions` surfaced as is — the Queue already
  * resolves default→override. The workflow runner, which owns every task attempt itself,
  * resolves `{ retries: 0, timeout: 0 }` for each task.
  */
@@ -2237,19 +2223,17 @@ export interface RunnerEntryOptions {
 }
 
 /**
- * Declares the options for `createRunner` — the `handler` every unit runs, the queue bounds
- * `concurrency`, `retries`, and `timeout`, the per-entry `entries` resolver, and the emitter
- * `on` hooks and `error` handler.
+ * Declares the options for `createRunner`.
  *
  * @remarks
  * - `handler` — runs each unit's work against its {@link ControllerInterface};
  *   rejecting fails the unit (and, after retries are exhausted, fails the run).
- * - `concurrency` — the maximum units in flight at once; defaults to `1` (ordered,
- *   one-at-a-time) and must be a positive safe integer.
- * - `retries` — the default extra attempts per unit on failure (or a per-attempt
- *   timeout); defaults to `0` and must be a nonnegative safe integer.
- * - `timeout` — the per-attempt deadline in milliseconds; defaults to `0`, must be
- *   an integer in `0..2_147_483_647`, and `0` disables the deadline.
+ * - `concurrency` — the maximum units in flight at once, a positive safe integer. Default: `1`
+ *   (ordered, one-at-a-time).
+ * - `retries` — the extra attempts per unit on failure (or a per-attempt timeout), a
+ *   nonnegative safe integer. Default: `0`.
+ * - `timeout` — the per-attempt deadline in milliseconds, an integer in `0..2_147_483_647`,
+ *   where `0` disables the deadline. Default: `0`.
  * - `entries` — per-entry `retries` / `timeout` overrides, resolved from each
  *   input; falls back to the runner-level `retries` / `timeout` defaults.
  * - `on` — the reserved {@link EmitterHooks} key: initial listeners for the runner's
@@ -2268,16 +2252,15 @@ export interface RunnerOptions<TInput, TResult> {
 }
 
 /**
- * Represents one unit the {@link RunnerInterface} is tracking: the queue entry it was enqueued
- * with — its `id` (a random UUID) keys it in the runner's ordered launch list and value
- * map, and `input` is the unit's work input handed to the handler's `Controller`.
+ * Represents one unit the {@link RunnerInterface} is tracking, the queue entry it was enqueued
+ * with.
  *
  * @remarks
- * The runner's internal bookkeeping shape, published through the barrel because
- * `.claude/rules/architecture.md` § Centralized-file pattern centralizes every file-local type —
- * declared or spawned, every unit flows through the
- * one queue as a `RunnerUnit`, so backpressure / ordering / retries / timeout stay the
- * Queue's behavior and the runner adds only orchestration.
+ * The `id` (a random UUID) keys the unit in the runner's ordered launch list and value map, and
+ * `input` is the unit's work input handed to the handler's `Controller`. The runner's internal
+ * bookkeeping shape is published through the barrel. Declared or spawned, every unit flows
+ * through the one queue as a `RunnerUnit`, so backpressure, ordering, retries, and timeout stay
+ * the Queue's behavior and the runner adds only orchestration.
  *
  * @typeParam TInput - The unit's work input
  */
@@ -2287,16 +2270,16 @@ export interface RunnerUnit<TInput> {
 }
 
 /**
- * Declares a thin generic orchestrator that drives declared units — plus any they `spawn` —
- * through a bounded-concurrency queue, collecting their results in order.
+ * Declares a thin generic orchestrator that drives declared units, and any they spawn, through a
+ * bounded-concurrency queue and collects their results in order.
  *
  * @remarks
  * One-shot: `execute` runs the unit set one time and resolves their results. A `Runner`
  * does not reimplement concurrency or retries — it composes the workers `Queue`
  * (the backpressure + retry + timeout engine), routing every unit (declared and
- * spawned) through it so spawned work actually runs.
+ * spawned) through it so spawned work runs.
  *
- * Exposes a typed {@link emitter} carrying its run lifecycle moments
+ * Exposes a typed {@link RunnerInterface.emitter} carrying its run lifecycle moments
  * ({@link RunnerEventMap}) for fire-and-forget observers, alongside the eventual `execute`
  * result. Emitting is observation-only — every event fires after the relevant unit-launch /
  * settle / drain transition, so a buggy observer can never reorder or corrupt the one-shot /
@@ -2314,11 +2297,10 @@ export interface RunnerInterface<TInput, TResult> {
 	/** Reports whether the runner is paused (resumable, no further dispatch); rides the backing queue's own `paused`. */
 	readonly paused: boolean
 	/**
-	 * Runs all `inputs` — and anything they `spawn` — to completion; resolves their
-	 * results in order: the declared inputs first (in input order), then the spawned
-	 * units (in spawn order).
+	 * Runs all `inputs`, and anything they spawn, to completion and resolves their results in order.
 	 *
 	 * @remarks
+	 * The declared inputs come first (in input order), then the spawned units (in spawn order).
 	 * One-shot — a second call throws. **Fail-fast** — the first unit failure (after
 	 * its retries) aborts every other in-flight + pending unit and rejects the run
 	 * with that error; later failures are ignored. An empty `inputs` resolves to `[]`.
@@ -2328,16 +2310,15 @@ export interface RunnerInterface<TInput, TResult> {
 	 */
 	execute(inputs: readonly TInput[]): Promise<readonly TResult[]>
 	/**
-	 * Injects one more unit into a run already in flight — the live counterpart to a
-	 * `Controller.spawn`, called from outside any unit's handler (the seam through which a
-	 * subscribed run offers an appended task of a `running` {@link PhaseInterface} to the same
-	 * execution substrate).
+	 * Injects one more unit into a run already in flight, from outside any unit's handler.
 	 *
 	 * @remarks
-	 * Returns `undefined` synchronously (graceful, non-throwing) when the
+	 * The live counterpart to `Controller.spawn`: the seam through which a subscribed run offers
+	 * an appended task of a `running` {@link PhaseInterface} to the same execution substrate.
+	 * Returns `undefined` synchronously, without throwing, when the
 	 * runner is not mid-`execute`, or the run has already fully drained — the
 	 * caller reads `undefined` as "not accepted". Otherwise the unit is routed through
-	 * the same backing queue as a declared/`spawn`ed unit (the runner's
+	 * the same backing queue as a declared unit or a spawned sibling (the runner's
 	 * outstanding-unit count gate keeps the in-flight `execute` awaiting it) and emits
 	 * the {@link RunnerEventMap.spawn} event; its result promise resolves after the unit
 	 * settles.
@@ -2347,16 +2328,18 @@ export interface RunnerInterface<TInput, TResult> {
 	 */
 	spawn(input: TInput): Promise<TResult> | undefined
 	/**
-	 * Cancels every in-flight + pending unit (and the backing queue), making a running
-	 * `execute` reject.
+	 * Cancels every in-flight and pending unit and the backing queue, so a running `execute`
+	 * rejects.
 	 *
 	 * @param reason - An optional cancellation reason propagated to every unit's signal
 	 * @returns The stable cleanup barrier
 	 */
 	abort(reason?: unknown): Promise<void>
 	/**
-	 * Suspends dispatch (resumable): the backing queue holds the next dispatch
-	 * while any in-flight unit finishes; idempotent.
+	 * Suspends dispatch, resumable; idempotent.
+	 *
+	 * @remarks
+	 * The backing queue holds the next dispatch while any in-flight unit finishes.
 	 *
 	 * @example
 	 * ```ts
@@ -2376,21 +2359,24 @@ export interface RunnerInterface<TInput, TResult> {
 	 */
 	resume(): void
 	/**
-	 * Ends the runner permanently — a graceful stop: no further unit is
-	 * dispatched, but every already-in-flight unit runs to completion and settles
-	 * normally. A never-dispatched (still-pending) unit is rejected by the backing queue
-	 * and is not recorded as a failure, so it never trips fail-fast, while a genuine in-flight
-	 * failure still does. `execute`'s promise resolves rather than rejects after every unit has
-	 * settled, with whatever results completed. Idempotent.
+	 * Ends the runner permanently without dispatching a further unit; idempotent.
+	 *
+	 * @remarks
+	 * Every already-in-flight unit runs to completion and settles normally. A never-dispatched
+	 * (still-pending) unit is rejected by the backing queue and is not recorded as a failure, so
+	 * it never trips fail-fast, while a genuine in-flight failure still does. The `execute`
+	 * promise resolves rather than rejects after every unit has settled, with whatever results
+	 * completed.
+	 *
+	 * @returns The stable cleanup barrier
 	 *
 	 * @example
 	 * ```ts
 	 * const runner = createRunner({ handler: (c) => c.input, concurrency: 1 })
 	 * const results = runner.execute([1, 2, 3])
-	 * runner.stop() // the in-flight unit finishes; the rest are gracefully dropped
+	 * runner.stop() // the in-flight unit finishes; the rest are dropped
 	 * await results // resolves with whatever settled — never rejects
 	 * ```
-	 * @returns The stable graceful-cleanup barrier
 	 */
 	stop(): Promise<void>
 	/**
@@ -2401,7 +2387,7 @@ export interface RunnerInterface<TInput, TResult> {
 	destroy(): Promise<void>
 }
 
-// === Host schedule (the settlement seam each scheduler host adapter composes)
+// === Host schedule
 
 /** Arms one host operation and returns its cancellation closure. */
 export type HostScheduleFunction = (

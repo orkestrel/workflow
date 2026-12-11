@@ -21,7 +21,7 @@ Every row matches when the `level` cell and each non-blank flag cell match the p
 | failed    | condition | A task is `failed` (phase level; `yes` or `no`)                                                             |
 | stopped   | condition | A child is `stopped` (`yes` or `no`)                                                                        |
 | completed | condition | A child is `completed`; at workflow level, a phase `failed` under `bail: false` also counts (`yes` or `no`) |
-| status    | outcome   | `StatusDerivation.status` in `LIFECYCLE_STATUSES`                                                           |
+| status    | outcome   | `DerivationResult.status` in `LIFECYCLE_STATUSES`                                                           |
 
 ## Rules
 

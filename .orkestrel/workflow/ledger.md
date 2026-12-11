@@ -16,3 +16,8 @@
 | 2026-12-11 | Checkpoint A re-ratification: RATIFIED WITH CHANGES, Checkpoint A passed | `reviewer`, Claude Opus 5.5 | `plan.md` § State |
 | 2026-12-11 | Ruling: R9 audit staffing (Opus on types and constants; scoped Sonnet compliance auditors per implementation scope) | user | `plan.md` § Rulings |
 | 2026-12-11 | wf-matrix: the four matrices with a full-product exclusivity and totality proof | `builder`, Claude Sonnet 5.5 | `plan.md` § State |
+| 2026-12-11 | Scoped compliance audits of the four matrices (two lanes, 26 findings) | `reviewer`, Claude Sonnet 5.5 | `plan.md` § State |
+| 2026-12-11 | wf-matrix-fix: the matrix rulings applied, files renamed to camelCase | `builder`, Claude Sonnet 5.5 | `f20bac1` |
+| 2026-12-11 | Strict-compliance audit of `types.ts`, `errors.ts`, and the barrels (29 findings) | `reviewer`, Claude Opus 5.5 | `plan.md` § State |
+| 2026-12-11 | wf-types-fix2: the accepted audit rulings applied to the contract and matrices | `builder`, Claude Sonnet 5.5 | `plan.md` § State |
+| 2026-12-11 | Reading of the user-named database-family campaign session: no database-family content in the reachable window | `general-purpose`, Claude Sonnet 5.5 | `plan.md` § State |

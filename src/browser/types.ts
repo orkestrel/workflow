@@ -8,7 +8,7 @@
  * specification defines: `requestIdleCallback` takes a callback and returns a numeric handle,
  * and `cancelIdleCallback` takes that handle. {@link IdleScheduler} feature-detects the pair
  * through a guard (`isFunction`, never an `as`) and resolves to `undefined` when the API is
- * absent (Safari), so `yield` falls back to a macrotask.
+ * absent, so `yield` falls back to a macrotask.
  */
 export interface IdleInterface {
 	readonly requestIdleCallback: (callback: () => void) => number

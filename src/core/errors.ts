@@ -2,15 +2,11 @@ import type { WorkflowErrorCode, WorkflowErrorOptions } from './types.js'
 import { holds, INTRINSICS, isFunction, isObject } from '@orkestrel/contract'
 
 /**
- * Represents an error the workflow runtime raises for an operation it refuses — a
- * {@link WorkflowErrorCode} (`TRANSITION`, `RESTORE`, `MUTATION`, `SCHEDULE`, `INVARIANT`, or
- * `CLAIM`) beside an optional `context` naming the node or the parameter at fault.
+ * Represents an error the workflow runtime raises for an operation it refuses.
  *
  * @remarks
- * Raised for an illegal lifecycle transition (`TRANSITION`), a structurally invalid
- * {@link import('./types.js').WorkflowSnapshot} boundary (`RESTORE`), a refused structural or
- * activity edit (`MUTATION`), work that cannot be scheduled (`SCHEDULE`), a broken internal
- * invariant (`INVARIANT`), or a journal entry whose id another writer already stored (`CLAIM`).
+ * Each error carries a {@link WorkflowErrorCode} beside an optional `context` naming the node or
+ * the parameter at fault; {@link WorkflowErrorCode} lists the codes.
  * A `catch` branches on `error.code` and never parses the message. The constructor takes the
  * message first, then one {@link WorkflowErrorOptions} object carrying `code` and `context`.
  *
