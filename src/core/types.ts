@@ -421,7 +421,7 @@ export interface AdmissionResult {
  * Represents the subject `ATTEMPT_SETTLEMENTS` reads when one attempt ends.
  *
  * @remarks
- * `aborted` reports a genuine cancellation (a run bound, a task `stop` or `skip`, or a sibling
+ * `aborted` reports a genuine abort (a run bound, a task `stop` or `skip`, or a sibling
  * failure under `bail`); `expired` reports the attempt deadline; `rejected` reports that the
  * handler threw or rejected; `retryable` is `attempts < retries + 1`. The runner reads each flag from its own
  * handles, never from the identity of a thrown error.
@@ -1598,7 +1598,7 @@ export type WorkflowRegistry<TResource = undefined> = Readonly<
 
 /**
  * Declares the per-attempt handle a {@link WorkflowFunction} receives: the attempt's
- * cancellation, the task's input and lineage, the leased resource, and read access to settled
+ * abort signal, the task's input and lineage, the leased resource, and read access to settled
  * results.
  *
  * @remarks
@@ -1613,7 +1613,7 @@ export type WorkflowRegistry<TResource = undefined> = Readonly<
  * @typeParam TResource - The pooled resource each attempt leases; `undefined` without a pool
  */
 export interface TaskControllerInterface<TResource = undefined> {
-	/** Fires on the attempt deadline, a task stop or skip, a run cancellation, or a sibling failure. */
+	/** Fires on the attempt deadline, a task stop or skip, a run abort, or a sibling failure. */
 	readonly signal: AbortSignal
 	readonly aborted: boolean
 	/** Holds the task's open `metadata` bag; `{}` when none. */
@@ -1772,7 +1772,7 @@ export interface WorkflowPersistenceOptions {
  * builds every tree over its own evaluator. The bounds fold through `AbortSignal.any`; a fire of
  * any of them aborts every attempt in flight, skips the remaining work, and settles the run
  * `stopped`.
- * - `signal`: an external cancellation.
+ * - `signal`: an external abort.
  * - `timeout`: a whole-run deadline in milliseconds (`1..MAX_TIMEOUT_MS`).
  * - `budget`: a whole-run cost ceiling over {@link TokenUsage}; the runner folds its `signal` and
  *   starts it.
@@ -1883,7 +1883,7 @@ export interface WorkflowRunnerInterface {
 	 * @remarks
 	 * Under `bail: false` every task settles and the workflow completes; under `bail: true` the
 	 * first failure aborts its siblings and skips the remaining work. A run bound settles the run
-	 * `stopped`; `execute` resolves, never rejects, on a cancellation. A definition the contract
+	 * `stopped`; `execute` resolves, never rejects, on an abort. A definition the contract
 	 * refuses, a tree with no task, or a bound out of range rejects `SCHEDULE`; a refused admission
 	 * rejects with the code `RUN_ADMISSIONS` names; a lost opening claim rejects `CLAIM`.
 	 *
@@ -2095,11 +2095,11 @@ export type FlowRunnerEventMap<TResult> = {
 	/** Signals that `execute` began, emitted once at the top of a non-empty run. */
 	readonly start: readonly []
 	/** Signals that a unit's handler began running, carrying the unit's id (declared or spawned). */
-	readonly unit: readonly [id: string]
+	readonly launch: readonly [id: string]
 	/** Signals that a sibling unit was spawned, carrying its id and the spawning parent's id when known. */
 	readonly spawn: readonly [id: string, parent: string | undefined]
 	/** Signals that a unit completed successfully, carrying its id after its outcome was recorded. */
-	readonly settle: readonly [id: string]
+	readonly complete: readonly [id: string]
 	/** Signals that a unit failed, carrying its id and the error (always `unknown`). */
 	readonly fail: readonly [id: string, error: unknown]
 	/** Signals that the batch settled, carrying the run's ordered results (the same array `execute` resolves). */
@@ -2112,9 +2112,9 @@ export type FlowRunnerEventMap<TResult> = {
  * Declares the per-unit handle a {@link FlowHandler} receives.
  *
  * @remarks
- * One `FlowController` is built per unit the {@link FlowRunnerInterface} runs (a declared
- * input or a spawned sibling). It exposes the running unit's identity, input, abort signal, and
- * the controls to cooperate with the run:
+ * One `FlowController` is built per attempt of each unit the {@link FlowRunnerInterface} runs (a
+ * declared input or a spawned sibling); `id` stays the same across a unit's attempts. It exposes
+ * the running unit's identity, input, abort signal, and the controls to cooperate with the run:
  * - `id` is the unit's identifier (a random UUID).
  * - `input` is the unit's work input.
  * - `signal` fires on the unit's own `abort()`, a runner-level `abort` (the runner aborts every
@@ -2169,7 +2169,8 @@ export interface FlowControllerInterface<TInput, TResult> {
  *
  * @remarks
  * - **Positional contract.** `new FlowController(input, options)`: the {@link FlowRunnerInterface}
- *   builds one per unit it dispatches, and the handle cannot exist without any of these.
+ *   builds one per attempt of each unit it dispatches (`id` stays the same across a unit's
+ *   attempts), and the handle requires every one of these.
  * - **Input outside the bag.** `input` is the unit's open work input, passed positionally rather than
  *   as an option, so this bag holds only validated fields (`id`, `abort`, `signal`, `spawn`,
  *   `attempt`), each read one time.
@@ -2254,8 +2255,9 @@ export interface FlowRunnerOptions<TInput, TResult> {
 }
 
 /**
- * Declares a thin generic orchestrator that drives declared units, and any they spawn, through a
- * bounded-concurrency queue and collects their results in order.
+ * Declares a runner over one flow: a flat, dynamic set of units, the declared inputs plus the
+ * siblings they spawn, run through one bounded queue, with results ordered declared units first
+ * and spawned units after.
  *
  * @remarks
  * One-shot: `execute` runs the unit set one time and resolves their results. A `FlowRunner`
@@ -2276,7 +2278,8 @@ export interface FlowRunnerOptions<TInput, TResult> {
  */
 export interface FlowRunnerInterface<TInput, TResult> {
 	readonly emitter: EmitterInterface<FlowRunnerEventMap<TResult>>
-	readonly active: number
+	/** Counts the units launched and not yet settled. */
+	readonly count: number
 	readonly stopped: boolean
 	/** Reports whether the runner is paused (resumable, no further dispatch); rides the backing queue's own `paused`. */
 	readonly paused: boolean
@@ -2374,9 +2377,9 @@ export interface FlowRunnerInterface<TInput, TResult> {
 // === Host operation
 
 /** Arms one host operation and returns its abort closure. */
-export type HostOperationStart = (
+export type HostOperationFunction = (
 	complete: () => void,
-	failure: (error: unknown) => void,
+	fail: (error: unknown) => void,
 ) => () => void
 
 /** Exposes the settlement of one owned host operation. */
@@ -2386,6 +2389,6 @@ export interface HostOperationInterface {
 
 /** Declares the options for one owned host operation. */
 export interface HostOperationOptions {
-	/** Carries the signal whose abort cancels the owned host operation. */
+	/** Carries the signal whose abort aborts the owned host operation. */
 	readonly signal?: AbortSignal
 }
