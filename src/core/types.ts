@@ -890,7 +890,7 @@ export type PhaseEventMap = {
 	readonly start: readonly [id: string]
 	/** Signals that the phase derived `completed`. */
 	readonly complete: readonly []
-	/** Signals that a task failed under `bail`, carrying the failing task's result. */
+	/** Signals that the phase derived `failed` after a task failure, carrying the failing task's result. */
 	readonly fail: readonly [result: TaskResult]
 	/** Signals that the phase's runtime gate closed. */
 	readonly pause: readonly []
@@ -988,6 +988,10 @@ export interface PhaseOptions {
  * - `silence` sets the default silence window (`1..MAX_TIMEOUT_MS`).
  * - `lifecycle` is the shared {@link LifecycleInterface} every node decides through. Default: the
  *   tree builds its own.
+ * - `now` is the one clock every node of the tree reads, in milliseconds since the epoch. It
+ *   stamps each result `timestamp`, each activity `updated`, and each snapshot `updated`.
+ *   Default: `Date.now`, applied by `createWorkflow`; pass a fixed function to replay a tree
+ *   deterministically.
  */
 export interface WorkflowOptions {
 	readonly on?: EmitterHooks<WorkflowEventMap>
@@ -1001,6 +1005,25 @@ export interface WorkflowOptions {
 	readonly silence?: number
 	/** Holds the shared evaluator every node of the tree decides through. */
 	readonly lifecycle?: LifecycleInterface
+	/** Reads the clock every node of the tree stamps its records with. */
+	readonly now?: () => number
+}
+
+/**
+ * Declares the resolved options the `Workflow` constructor takes after its snapshot, the
+ * consumer's {@link WorkflowOptions} with the shared evaluator and the clock fixed.
+ *
+ * @remarks
+ * Construction wiring `createWorkflow` owns and a consumer never writes:
+ * `new Workflow(snapshot, mount)`. The factory applies the defaults (`lifecycle`: a built
+ * evaluator, `now`: `Date.now`) so the class reads no host global and builds no evaluator of its
+ * own.
+ */
+export interface WorkflowMountOptions extends WorkflowOptions {
+	/** Holds the tree's shared evaluator. */
+	readonly lifecycle: LifecycleInterface
+	/** Holds the tree's one clock. */
+	readonly now: () => number
 }
 
 /**
@@ -1012,7 +1035,7 @@ export interface WorkflowOptions {
  * `new Phase(snapshot, mount)`. `escalate` is the upward step of the cascade; `options` is the
  * consumer's {@link PhaseOptions}, read once; `bail` overrides the snapshot's per-phase `bail`;
  * `silence` is the workflow default window handed to each task; `lifecycle` is the tree's shared
- * evaluator. Construction resolves the bag through `resolveOptionFields`. The `Phase`
+ * evaluator; `now` is the tree's one clock. Construction resolves the bag through `resolveOptionFields`. The `Phase`
  * constructor rejects an invalid bag or field with a `SCHEDULE` {@link WorkflowError} and two
  * tasks that share one id with a `MUTATION` {@link WorkflowError}.
  */
@@ -1029,6 +1052,8 @@ export interface PhaseMountOptions {
 	readonly silence?: number
 	/** Holds the tree's shared evaluator. */
 	readonly lifecycle: LifecycleInterface
+	/** Holds the tree's one clock. */
+	readonly now: () => number
 }
 
 /**
@@ -1039,7 +1064,8 @@ export interface PhaseMountOptions {
  * `new Task(snapshot, mount)`: the snapshot carries the task's identity and its whole restore
  * state. `escalate` is the upward step of the cascade; `options` is the consumer's
  * {@link TaskOptions}, read once, whose `metadata` wins over the snapshot's; `silence` is the
- * workflow default window; `lifecycle` is the tree's shared evaluator. Construction resolves the
+ * workflow default window; `lifecycle` is the tree's shared evaluator; `now` is the tree's one
+ * clock. Construction resolves the
  * bag through `resolveOptionFields`. The `Task` constructor rejects an invalid bag or field with
  * a `SCHEDULE` {@link WorkflowError}, effective metadata that cannot be read or cloned with a
  * `RESTORE` {@link WorkflowError}, and a malformed `snapshot.activity` with a `MUTATION`
@@ -1056,6 +1082,8 @@ export interface TaskMountOptions {
 	readonly silence?: number
 	/** Holds the tree's shared evaluator. */
 	readonly lifecycle: LifecycleInterface
+	/** Holds the tree's one clock. */
+	readonly now: () => number
 }
 
 // === Entity interfaces
@@ -1768,8 +1796,8 @@ export interface WorkflowPersistenceOptions {
  * construction options beside the run bounds.
  *
  * @remarks
- * The construction half is {@link WorkflowOptions} without `lifecycle`, because the runner
- * builds every tree over its own evaluator. The bounds fold through `AbortSignal.any`; a fire of
+ * The construction half is {@link WorkflowOptions} without `lifecycle` and `now`, because the
+ * runner builds every tree over its own evaluator and its own injected clock. The bounds fold through `AbortSignal.any`; a fire of
  * any of them aborts every attempt in flight, skips the remaining work, and settles the run
  * `stopped`.
  * - `signal`: an external abort.
@@ -1779,7 +1807,7 @@ export interface WorkflowPersistenceOptions {
  *
  * A recovered run carries none of these bounds, because none is persisted.
  */
-export type WorkflowRunOptions = Omit<WorkflowOptions, 'lifecycle'> & {
+export type WorkflowRunOptions = Omit<WorkflowOptions, 'lifecycle' | 'now'> & {
 	readonly signal?: AbortSignal
 	readonly timeout?: number
 	readonly budget?: BudgetInterface<TokenUsage>
@@ -1947,13 +1975,16 @@ export interface WorkflowRunnerInterface {
  * is registry-only. The store holds manager-owned snapshots: manager trees are not journaled, so
  * never pass the `snapshots` store of a runner's `WorkflowStorage`, whose rows cache a journaled
  * run at a named `sequence`. `lifecycle` is the shared evaluator every minted or hydrated tree
- * decides through. Default: the manager builds its own.
+ * decides through. Default: the manager builds its own. `now` is the clock every minted or
+ * hydrated tree reads. Default: `Date.now`, applied by `createWorkflow`.
  */
 export interface WorkflowManagerOptions {
 	/** Holds the snapshot store backing `open` and `save`; never a runner's journaled snapshots. */
 	readonly store?: WorkflowSnapshotStoreInterface
 	/** Holds the shared evaluator every minted or hydrated tree decides through. */
 	readonly lifecycle?: LifecycleInterface
+	/** Holds the clock every minted or hydrated tree reads. */
+	readonly now?: () => number
 }
 
 /**
