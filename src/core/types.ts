@@ -10,9 +10,9 @@ import type {
 } from '@orkestrel/contract'
 import type { DatabaseInterface } from '@orkestrel/database'
 import type { EmitterErrorHandler, EmitterHooks, EmitterInterface } from '@orkestrel/emitter'
+import type { PoolOptions } from '@orkestrel/pool'
 import type { QueueStoreInterface } from '@orkestrel/queue'
 import type { LogicalDefinition, ReasonInterface } from '@orkestrel/reason'
-import type { WorkerOptions } from '@orkestrel/worker'
 import type { WorkflowError } from './errors.js'
 
 // Workflows: a JSON-serializable Workflow → Phase → Task tree (three positional levels, no DAG).
@@ -49,10 +49,11 @@ export interface TaskDefinition {
 	 */
 	readonly retries?: number
 	/**
-	 * Sets the per-attempt deadline in milliseconds, an integer from `1` through `MAX_TIMER_MS`.
+	 * Sets the per-attempt deadline in milliseconds, an integer from `1` through `MAX_TIMEOUT_MS`.
 	 *
 	 * @remarks
-	 * The workflow arms the deadline with `@orkestrel/timeout`; the substrate queue runs each
+	 * `MAX_TIMEOUT_MS` is the `@orkestrel/timeout` constant, and every millisecond bound in this
+	 * contract shares it. The workflow arms the deadline with `@orkestrel/timeout`; the substrate queue runs each
 	 * attempt with no deadline of its own. Omission alone means no deadline. Persisted in a
 	 * {@link TaskSnapshot}.
 	 */
@@ -145,21 +146,21 @@ export interface TaskInput extends Partial<TaskContext> {
 // === Activity (the bounded observable frame a running task reports)
 
 /**
- * Represents one identified thing a running task claims active, with the moment the claim
+ * Represents one identified span a running task reports active, with the moment the span
  * began: the shape {@link TaskActivityOperation} and {@link TaskConstraint} share.
  *
  * @remarks
  * `id` is unique within one complete activity report, `name` is the human-readable label, and
  * `started` is a finite non-negative reporter timestamp.
  */
-export interface TaskClaim {
+export interface TaskSpan {
 	readonly id: string
 	readonly name: string
 	readonly started: number
 }
 
-/** Represents one operation claimed active when a running task's complete frame was accepted. */
-export interface TaskActivityOperation extends TaskClaim {}
+/** Represents one operation reported active when a running task's complete frame was accepted. */
+export interface TaskActivityOperation extends TaskSpan {}
 
 /**
  * Represents the aggregate progress a running task reported most recently.
@@ -174,8 +175,8 @@ export interface TaskProgress {
 	readonly message?: string
 }
 
-/** Represents one constraint claimed active when a running task's complete frame was accepted. */
-export interface TaskConstraint extends TaskClaim {}
+/** Represents one constraint reported active when a running task's complete frame was accepted. */
+export interface TaskConstraint extends TaskSpan {}
 
 /**
  * Represents one complete replacement of a running task's observable activity, an omitted
@@ -254,7 +255,8 @@ export interface PhaseUpdate {
  *   bound, a `concurrency`, or a silence window out of range.
  * - `INVARIANT`: an internal invariant did not hold, including a table that fails to settle
  *   when {@link LifecycleInterface} is constructed.
- * - `CLAIM`: a journal entry's id was already stored, so another writer holds the run.
+ * - `CLAIM`: a journal entry's id was already stored, so another writer holds the run, or a
+ *   settled run of the same workflow id still holds its rows.
  */
 export type WorkflowErrorCode =
 	| 'TRANSITION'
@@ -263,6 +265,18 @@ export type WorkflowErrorCode =
 	| 'SCHEDULE'
 	| 'INVARIANT'
 	| 'CLAIM'
+
+/**
+ * Declares the options a {@link WorkflowError} takes after its message.
+ *
+ * @remarks
+ * `code` is the {@link WorkflowErrorCode} a `catch` branches on; `context` names the node or the
+ * parameter at fault, and a refusal carrying several faults lists them under `faults`.
+ */
+export interface WorkflowErrorOptions {
+	readonly code: WorkflowErrorCode
+	readonly context?: Readonly<Record<string, unknown>>
+}
 
 // === Lifecycle vocabulary
 
@@ -394,13 +408,13 @@ export interface AdmissionSubject {
  * Represents the answer of `RUN_ADMISSIONS` for one {@link AdmissionSubject}.
  *
  * @remarks
- * A refused run carries the `error` code the runner rejects with. An admitted run with `halted`
- * set settles `stopped` before any dispatch.
+ * A refused run carries the `code` the runner rejects with. An admitted run with `halted` set
+ * settles `stopped` before any dispatch.
  */
 export interface RunAdmission {
 	readonly admitted: boolean
 	readonly halted: boolean
-	readonly error?: WorkflowErrorCode
+	readonly code?: WorkflowErrorCode
 	readonly rule: string
 }
 
@@ -409,14 +423,14 @@ export interface RunAdmission {
  *
  * @remarks
  * `aborted` reports a genuine cancellation (a run bound, a task `stop` or `skip`, or a sibling
- * failure under `bail`); `expired` reports the attempt deadline; `threw` reports a handler
- * rejection; `retryable` is `attempts < retries + 1`. The runner reads each flag from its own
+ * failure under `bail`); `expired` reports the attempt deadline; `rejected` reports that the
+ * handler threw or rejected; `retryable` is `attempts < retries + 1`. The runner reads each flag from its own
  * handles, never from the identity of a thrown error.
  */
 export interface SettlementSubject {
 	readonly aborted: boolean
 	readonly expired: boolean
-	readonly threw: boolean
+	readonly rejected: boolean
 	readonly retryable: boolean
 }
 
@@ -552,7 +566,7 @@ export interface TaskSnapshot {
 	readonly behavior?: string
 	/** Records the extra attempts after the first on failure. */
 	readonly retries?: number
-	/** Records the per-attempt deadline (`1..MAX_TIMER_MS`); omission means none. */
+	/** Records the per-attempt deadline (`1..MAX_TIMEOUT_MS`); omission means none. */
 	readonly timeout?: number
 	/** Holds the task's activity: pending omits it; running, completed, and failed require it. */
 	readonly activity?: TaskActivity
@@ -619,8 +633,9 @@ export interface WorkflowSnapshot {
  * @remarks
  * `open` claims the run and carries its initial snapshot; a {@link LifecycleEvent} records a task
  * transition or a forced phase or workflow status; `add`, `remove`, `move`, and `update` record a
- * structural edit; `pause` and `resume` record the dispatch gate; `recover` claims the run again
- * when `restore` resumes it.
+ * structural edit; `pause` and `resume` record the workflow dispatch gate and take `path: []`
+ * only, because phase and task gates are never journaled; `recover` claims the run again when
+ * `restore` resumes it.
  */
 export type WorkflowEntryEvent =
 	| 'open'
@@ -639,12 +654,14 @@ export type WorkflowEntryEvent =
  * @remarks
  * - `id` is `run`, a colon, and `sequence` zero-padded to a fixed width, the one-column primary
  *   key whose insert-only write is the ownership claim.
+ * - `run` is the workflow id: the run id is the workflow id.
  * - `rule` is the id of the table rule that accepted the event, absent for a structural edit.
  * - `owner` is the writer's token, so a writer that saw an unknown outcome recognizes its own
  *   stored entry after a read.
- * - `time` is milliseconds since the epoch.
+ * - `timestamp` is when the entry was created, in milliseconds since the epoch.
  * - `path` holds the ids from the workflow down to the node the event targets: empty for the
- *   workflow, one id for a phase, two for a task.
+ *   workflow, one id for a phase, two for a task. A `pause` or `resume` entry takes `path: []`
+ *   only; phase and task gates are never journaled.
  * - `attempt` comes with a task `start`; `result` with a task `complete` or `fail`; `snapshot`
  *   with `open`; `definition` and `index` with `add`; `index` with `move`; `patch` with `update`.
  */
@@ -655,7 +672,7 @@ export interface WorkflowEntry {
 	readonly event: WorkflowEntryEvent
 	readonly rule?: string
 	readonly owner: string
-	readonly time: number
+	readonly timestamp: number
 	readonly path: readonly string[]
 	readonly attempt?: number
 	readonly result?: TaskResult
@@ -667,9 +684,12 @@ export interface WorkflowEntry {
 
 /**
  * Represents the part of a {@link WorkflowEntry} a caller supplies; the persistence coordinator
- * fills `id`, `run`, `sequence`, `owner`, and `time`.
+ * fills `id`, `run`, `sequence`, `owner`, and `timestamp`.
  */
-export type WorkflowEntryInput = Omit<WorkflowEntry, 'id' | 'run' | 'sequence' | 'owner' | 'time'>
+export type WorkflowEntryInput = Omit<
+	WorkflowEntry,
+	'id' | 'run' | 'sequence' | 'owner' | 'timestamp'
+>
 
 /**
  * Represents one row of the journal table: the key columns beside the whole
@@ -701,8 +721,12 @@ export interface WorkflowSnapshotRow {
  * Every primitive is async. The snapshot carries its own id, so `set` takes no separate key. A
  * stored value that fails admission, or whose own id differs from the requested key, rejects
  * with a `RESTORE` {@link WorkflowError}, so a corrupt row stays distinct from an absent one.
+ *
+ * The run id is the workflow id, so one row caches one run. A settled run's snapshot row stays
+ * as history beside its journal rows; a caller reuses the id only after `journal.remove(id)` and
+ * `snapshots.delete(id)`.
  */
-export interface WorkflowStoreInterface {
+export interface WorkflowSnapshotStoreInterface {
 	/**
 	 * Resolves the stored snapshot for `id`, or `undefined` when none is stored.
 	 *
@@ -729,13 +753,18 @@ export interface WorkflowStoreInterface {
  * reads per run, and removal by run.
  *
  * @remarks
- * `save` never replaces a stored entry: a stored id rejects with a `CLAIM` {@link WorkflowError};
- * any other rejection leaves the claim unknown, and the writer reads the run before it retries.
- * Every stored entry passes admission on `load`, and a corrupt entry rejects with `RESTORE`.
+ * The run id is the workflow id. Every stored entry passes admission on `load`, and a corrupt
+ * entry rejects with `RESTORE`.
  */
 export interface WorkflowJournalStoreInterface {
 	/**
-	 * Inserts one entry under its own `id`.
+	 * Inserts one entry under its own `id`, never replacing a stored entry.
+	 *
+	 * @remarks
+	 * A stored id rejects with a `CLAIM` {@link WorkflowError}: another writer holds the run, or a
+	 * settled run of the same workflow id kept its rows as history, so a second `execute` of a
+	 * stored workflow id rejects `CLAIM`. Any other rejection leaves the claim unknown, and the
+	 * writer reads the run before it retries.
 	 *
 	 * @param entry - The entry to append
 	 */
@@ -751,7 +780,11 @@ export interface WorkflowJournalStoreInterface {
 	/**
 	 * Drops every entry of one run; an absent run is a no-op.
 	 *
-	 * @param run - The run id to drop
+	 * @remarks
+	 * A settled run's entries stay as history until this call. A caller reuses a workflow id only
+	 * after `journal.remove(id)` and `snapshots.delete(id)`.
+	 *
+	 * @param run - The run id, which is the workflow id, to drop
 	 */
 	remove(run: string): Promise<void>
 	/** Drops every entry of every run. */
@@ -786,7 +819,7 @@ export type WorkflowTableMap = {
 }
 
 /**
- * Declares the options for `createWorkflowStores`.
+ * Declares the options for `createWorkflowStorage`.
  *
  * @remarks
  * `database` is the injected database, created over `WORKFLOW_TABLES` and `WORKFLOW_INDEXES` on
@@ -798,7 +831,7 @@ export interface WorkflowStorageOptions {
 
 /**
  * Represents the three stores a durable runner composes, bound to one database by
- * `createWorkflowStores` or assembled from in-memory stores.
+ * `createWorkflowStorage` or assembled from in-memory stores.
  *
  * @remarks
  * `journal` is the record of truth; `snapshots` is the cache of its fold; `jobs` is the run
@@ -806,7 +839,7 @@ export interface WorkflowStorageOptions {
  */
 export interface WorkflowStorage {
 	readonly journal: WorkflowJournalStoreInterface
-	readonly snapshots: WorkflowStoreInterface
+	readonly snapshots: WorkflowSnapshotStoreInterface
 	readonly jobs: QueueStoreInterface<string>
 }
 
@@ -919,7 +952,7 @@ export type TaskEventMap = {
  * @remarks
  * `on` wires initial {@link TaskEventMap} listeners; `metadata` is the open consumer bag carried
  * into the {@link TaskSnapshot}; `silence` overrides the workflow silence window
- * (`1..MAX_TIMER_MS`), which the runner arms with `@orkestrel/timeout`.
+ * (`1..MAX_TIMEOUT_MS`), which the runner arms with `@orkestrel/timeout`.
  */
 export interface TaskOptions {
 	readonly on?: EmitterHooks<TaskEventMap>
@@ -927,7 +960,7 @@ export interface TaskOptions {
 	readonly error?: EmitterErrorHandler
 	/** Holds an open consumer bag, stored and snapshotted and never interpreted by the workflow. */
 	readonly metadata?: JSONRecord
-	/** Sets this task's silence window (`1..MAX_TIMER_MS`) over the workflow default. */
+	/** Sets this task's silence window (`1..MAX_TIMEOUT_MS`) over the workflow default. */
 	readonly silence?: number
 }
 
@@ -955,7 +988,7 @@ export interface PhaseOptions {
  * - `bail` overrides the definition's failure policy; omitted on a fresh build means
  *   `DEFAULT_BAIL`, and a restore reads it from the snapshot.
  * - `phases` keys per-phase {@link PhaseOptions} by phase `id`.
- * - `silence` sets the default silence window (`1..MAX_TIMER_MS`).
+ * - `silence` sets the default silence window (`1..MAX_TIMEOUT_MS`).
  * - `lifecycle` is the shared {@link LifecycleInterface} every node decides through; omitted,
  *   the tree builds its own.
  */
@@ -967,7 +1000,7 @@ export interface WorkflowOptions {
 	readonly error?: EmitterErrorHandler
 	/** Holds the per-phase {@link PhaseOptions}, keyed by the phase's `id`. */
 	readonly phases?: Readonly<Record<string, PhaseOptions>>
-	/** Sets the default silence window (`1..MAX_TIMER_MS`). */
+	/** Sets the default silence window (`1..MAX_TIMEOUT_MS`). */
 	readonly silence?: number
 	/** Holds the shared evaluator every node of the tree decides through. */
 	readonly lifecycle?: LifecycleInterface
@@ -1233,8 +1266,8 @@ export interface PhaseInterface {
  *   {@link WorkflowPresence} and asks {@link LifecycleInterface.derive}.
  * - **Override.** `skip` and `stop` force the status; `complete` forces only a task-free pending
  *   tree. The override survives a snapshot.
- * - **Runtime gate.** `paused` and `destroyed` are runtime-only and never persisted. The workflow
- *   holds no signal: `destroy` emits `destroy` so a driving runner aborts its work in flight.
+ * - **Gate and teardown.** `destroyed` is runtime-only and never persisted. The workflow holds
+ *   no signal: `destroy` emits `destroy` so a driving runner aborts its work in flight.
  * - **Edits.** `add`, `remove`, `move`, and `update` accept only positions within the pending
  *   suffix, the contiguous trailing run of `pending` phases.
  */
@@ -1249,7 +1282,7 @@ export interface WorkflowInterface {
 	/** Holds this workflow's effective lifecycle status. */
 	readonly status: LifecycleStatus
 	readonly phases: PhaseManagerInterface
-	/** Reports whether the workflow gate is paused; runtime-only. */
+	/** Reports whether the workflow gate is paused; carried in the {@link WorkflowSnapshot}. */
 	readonly paused: boolean
 	/** Reports whether {@link destroy} tore this workflow down; runtime-only. */
 	readonly destroyed: boolean
@@ -1541,7 +1574,7 @@ export interface PhaseManagerInterface {
 	phases(): readonly PhaseInterface[]
 }
 
-// === Runner (the shell that enacts Lifecycle decisions through queue, pool, and worker)
+// === Runner (the shell that enacts Lifecycle decisions through queue and pool)
 
 /**
  * Declares the registered behavior a task runs, resolved by name through the
@@ -1577,8 +1610,8 @@ export type WorkflowRegistry<TResource = undefined> = Readonly<
  * - `signal` fires on the attempt deadline, a task `stop` or `skip`, a run bound, `destroy`, or a
  *   sibling failure under `bail`.
  * - `input` is the task's `metadata` bag; `{}` when none.
- * - `resource` is the value `worker` leased from the runner's pool for this attempt; `undefined`
- *   without a pool.
+ * - `resource` is the value this attempt leased from the runner's one pool; `undefined` for a
+ *   runner built without a pool.
  * - `wait()` parks on the workflow, phase, and task gates through their `resume` events.
  * - `results()` lists every settled task's result across finished phases.
  *
@@ -1688,10 +1721,9 @@ export interface WorkflowFault {
  * effect it permits and caches the fold as a snapshot.
  *
  * @remarks
- * `record` appends at `sequence + 1` with the runner's owner token. A `CLAIM` rejection means
- * another writer holds the run; an unknown outcome is settled by reading the run and matching the
- * stored entry's `owner`. The first failed required write is kept in `fault` and stops the run.
- * Edits a caller makes on the live tree are recorded after their events fire.
+ * `record` appends at `sequence + 1` with the runner's owner token. The first failed required
+ * write is kept in `fault` and stops the run. Edits a caller makes on the live tree are recorded
+ * after their events fire.
  */
 export interface WorkflowPersistenceInterface {
 	/** Names the last sequence this writer stored. */
@@ -1701,8 +1733,14 @@ export interface WorkflowPersistenceInterface {
 	/**
 	 * Appends one entry at the next sequence.
 	 *
+	 * @remarks
+	 * When the journal rejects the write with any code other than `CLAIM`, the writer reads the run
+	 * and matches the stored entry's `owner` to settle the outcome.
+	 *
 	 * @param entry - The event, path, and payload to append
-	 * @returns True if the entry was stored by this writer; false otherwise
+	 * @returns True if this writer stored the entry; false only when the write stays unknown after
+	 *   the owner read
+	 * @throws {@link WorkflowError} `CLAIM` when the claim is lost: another writer stored that id
 	 */
 	record(entry: WorkflowEntryInput): Promise<boolean>
 	/**
@@ -1740,7 +1778,7 @@ export interface WorkflowPersistenceOptions {
  * any of them aborts every attempt in flight, skips the remaining work, and settles the run
  * `stopped`.
  * - `signal`: an external cancellation.
- * - `timeout`: a whole-run deadline in milliseconds (`1..MAX_TIMER_MS`).
+ * - `timeout`: a whole-run deadline in milliseconds (`1..MAX_TIMEOUT_MS`).
  * - `budget`: a whole-run cost ceiling over {@link TokenUsage}; the runner folds its `signal` and
  *   starts it.
  *
@@ -1768,7 +1806,8 @@ export type WorkflowRunnerEventMap = {
 }
 
 /**
- * Declares the options for `createWorkflowRunner`.
+ * Declares the options for `createWorkflowRunner` without a pool, so every handler reads
+ * `controller.resource` as `undefined`.
  *
  * @remarks
  * - `on` and `error` wire the {@link WorkflowRunnerEventMap} emitter.
@@ -1779,22 +1818,44 @@ export type WorkflowRunnerEventMap = {
  * - `lifecycle` is the shared evaluator; omitted, the runner builds its own.
  * - `concurrency` caps the runs in flight on the run queue; omitted means unbounded.
  * - `owner` is the writer token stamped on every journal entry; omitted means a random UUID.
- * - `pool` makes each phase a `worker` over a pool built from these options, leasing one resource
- *   per attempt; omitted, each phase is a plain queue.
+ * - `pool` is never present on this form; {@link PooledWorkflowRunnerOptions} carries one.
  *
- * @typeParam TResource - The pooled resource each attempt leases; `undefined` without a pool
+ * `createWorkflowRunner` overloads on the two forms:
+ * `(options?: WorkflowRunnerOptions) => WorkflowRunnerInterface` and
+ * `<TResource>(options: PooledWorkflowRunnerOptions<TResource>) => WorkflowRunnerInterface`.
  */
-export interface WorkflowRunnerOptions<TResource = undefined> {
+export interface WorkflowRunnerOptions {
 	readonly on?: EmitterHooks<WorkflowRunnerEventMap>
 	/** Holds the emitter's listener-error handler. */
 	readonly error?: EmitterErrorHandler
 	readonly scheduler?: SchedulerInterface
-	readonly functions?: WorkflowRegistry<TResource>
+	readonly functions?: WorkflowRegistry
 	readonly storage?: WorkflowStorage
 	readonly lifecycle?: LifecycleInterface
 	readonly concurrency?: number
 	readonly owner?: string
-	readonly pool?: WorkerOptions<TaskInterface, TResource, JSONValue>['pool']
+	/** Refuses a pool on this form, so a pooled bag matches only the pooled overload. */
+	readonly pool?: never
+}
+
+/**
+ * Declares the options for `createWorkflowRunner` with a pool: the no-pool fields beside a
+ * required `pool` and a registry whose handlers read the leased resource.
+ *
+ * @remarks
+ * The runner builds exactly one `Pool` from `pool` and owns it for its lifetime. Each attempt
+ * acquires a lease inside its per-phase queue attempt over the attempt signal and releases it on
+ * settle, so `pool.max` bounds the leased resources across every phase of every run in flight.
+ * `functions` handlers read the lease as `controller.resource`.
+ *
+ * @typeParam TResource - The pooled resource each attempt leases
+ */
+export interface PooledWorkflowRunnerOptions<TResource> extends Omit<
+	WorkflowRunnerOptions,
+	'functions' | 'pool'
+> {
+	readonly functions?: WorkflowRegistry<TResource>
+	readonly pool: PoolOptions<TResource>
 }
 
 /**
@@ -1804,9 +1865,14 @@ export interface WorkflowRunnerOptions<TResource = undefined> {
  * @remarks
  * `queue` owns concurrency, order, and the pause gate of each phase; the workflow owns every
  * attempt: each phase queue runs with `retries: 0` and `timeout: 0`, the runner arms the attempt
- * deadline itself, and `ATTEMPT_SETTLEMENTS` decides each retry. With storage, the runner journals
+ * deadline itself, and `ATTEMPT_SETTLEMENTS` decides each retry. A pooled runner owns one pool,
+ * and each attempt leases from it inside its queue attempt. With storage, the runner journals
  * each entry before the effect it permits and indexes each outstanding run on the run queue's
  * store; delivery is at-least-once, so handlers stay idempotent on the task id and `attempt`.
+ *
+ * The run id is the workflow id. A settled run's journal and snapshot rows stay as history, so a
+ * second `execute` of a stored workflow id rejects `CLAIM`; a caller reuses an id only after
+ * `journal.remove(id)` and `snapshots.delete(id)`.
  */
 export interface WorkflowRunnerInterface {
 	readonly emitter: EmitterInterface<WorkflowRunnerEventMap>
@@ -1820,6 +1886,10 @@ export interface WorkflowRunnerInterface {
 	 * refuses, a tree with no task, or a bound out of range rejects `SCHEDULE`; a refused admission
 	 * rejects with the code `RUN_ADMISSIONS` names; a lost opening claim rejects `CLAIM`.
 	 *
+	 * The run id is the workflow id. A settled run's journal and snapshot rows stay as history, so
+	 * a second `execute` of a stored workflow id rejects `CLAIM`; a caller reuses an id only after
+	 * `journal.remove(id)` and `snapshots.delete(id)`.
+	 *
 	 * @param definition - The {@link WorkflowDefinition} to build and run
 	 * @param options - The construction options and the run bounds
 	 * @returns The run's terminal {@link WorkflowResult}, whose `workflow` is the built tree
@@ -1830,7 +1900,8 @@ export interface WorkflowRunnerInterface {
 	 * definition form.
 	 *
 	 * @remarks
-	 * Requires a `pending`, undestroyed tree with no prior run claim. The caller controls the same
+	 * Requires a `pending`, undestroyed tree with no prior run claim; a stored workflow id rejects
+	 * `CLAIM` under the same run-identity rule as the definition form. The caller controls the same
 	 * entity mid-run through `pause`, `resume`, `add`, `stop`, and `destroy`; the phase loop
 	 * re-reads the live managers, so an accepted append runs in the same run.
 	 *
@@ -1857,8 +1928,8 @@ export interface WorkflowRunnerInterface {
 	 */
 	restore(): Promise<readonly WorkflowResult[]>
 	/**
-	 * Aborts every run in flight, awaits each queue's cleanup and the run queue's, destroys an owned
-	 * pool, then destroys the emitter last; idempotent.
+	 * Aborts every run in flight, awaits each queue's cleanup and the run queue's, destroys the
+	 * runner's one pool when it has one, then destroys the emitter last; idempotent.
 	 *
 	 * @returns The stable teardown barrier
 	 */
@@ -1877,7 +1948,7 @@ export interface WorkflowRunnerInterface {
  */
 export interface WorkflowManagerOptions {
 	/** Holds the snapshot store backing `open` and `save`. */
-	readonly store?: WorkflowStoreInterface
+	readonly store?: WorkflowSnapshotStoreInterface
 	/** Holds the shared evaluator every minted or hydrated tree decides through. */
 	readonly lifecycle?: LifecycleInterface
 }

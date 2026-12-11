@@ -1,14 +1,16 @@
 /**
- * Declares the narrowed `requestIdleCallback` / `cancelIdleCallback` pair feature-detected off
- * `globalThis`.
+ * Declares the narrowed `requestIdleCallback` and `cancelIdleCallback` pair feature-detected off
+ * `globalThis`, with the host member names mirrored verbatim.
  *
  * @remarks
- * A `request` taking a callback and returning a numeric handle, and a `cancel` taking that
- * handle. {@link IdleScheduler} feature-detects the pair through a guard (`isFunction`,
- * never an `as`) and resolves to `undefined` when the API is absent (Safari), so `yield`
- * falls back to a macrotask.
+ * The members transliterate the `Window` methods of the same names that the
+ * {@link https://w3c.github.io/requestidlecallback/ | W3C Cooperative Scheduling of Background Tasks}
+ * specification defines: `requestIdleCallback` takes a callback and returns a numeric handle,
+ * and `cancelIdleCallback` takes that handle. {@link IdleScheduler} feature-detects the pair
+ * through a guard (`isFunction`, never an `as`) and resolves to `undefined` when the API is
+ * absent (Safari), so `yield` falls back to a macrotask.
  */
 export interface IdleInterface {
-	readonly request: (callback: () => void) => number
-	readonly cancel: (handle: number) => void
+	readonly requestIdleCallback: (callback: () => void) => number
+	readonly cancelIdleCallback: (handle: number) => void
 }

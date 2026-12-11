@@ -1,4 +1,4 @@
-import type { WorkflowErrorCode } from './types.js'
+import type { WorkflowErrorCode, WorkflowErrorOptions } from './types.js'
 import { holds, INTRINSICS, isFunction, isObject } from '@orkestrel/contract'
 
 /**
@@ -11,22 +11,27 @@ import { holds, INTRINSICS, isFunction, isObject } from '@orkestrel/contract'
  * {@link import('./types.js').WorkflowSnapshot} boundary (`RESTORE`), a refused structural or
  * activity edit (`MUTATION`), work that cannot be scheduled (`SCHEDULE`), a broken internal
  * invariant (`INVARIANT`), or a journal entry whose id another writer already stored (`CLAIM`).
- * A `catch` branches on `error.code` and never parses the message.
+ * A `catch` branches on `error.code` and never parses the message. The constructor takes the
+ * message first, then one {@link WorkflowErrorOptions} object carrying `code` and `context`.
+ *
+ * @example
+ * ```ts
+ * throw new WorkflowError('Phase build is not pending', {
+ * 	code: 'MUTATION',
+ * 	context: { phase: 'build' },
+ * })
+ * ```
  */
 export class WorkflowError extends Error {
 	readonly code: WorkflowErrorCode
 	readonly context?: Readonly<Record<string, unknown>>
 
-	constructor(
-		code: WorkflowErrorCode,
-		message: string,
-		context?: Readonly<Record<string, unknown>>,
-	) {
+	constructor(message: string, options: WorkflowErrorOptions) {
 		super(message)
 		INTRINSICS.define(this, Symbol.for('@orkestrel/workflow.WorkflowError'), { value: this })
 		this.name = 'WorkflowError'
-		this.code = code
-		if (context !== undefined) this.context = context
+		this.code = options.code
+		if (options.context !== undefined) this.context = options.context
 	}
 }
 
