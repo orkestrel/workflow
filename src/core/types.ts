@@ -245,10 +245,11 @@ export interface PhaseUpdate {
  * - `RESTORE`: a stored snapshot or journal entry failed admission, or replay met an entry the
  *   transition table refuses.
  * - `MUTATION`: a gated structural or patch edit was refused.
- * - `SCHEDULE`: work that cannot be scheduled: a refused definition, a tree with no task, or a
- *   bound, a `concurrency`, or a silence window out of range.
+ * - `SCHEDULE`: work that cannot be scheduled: a refused definition, a tree with no task, a
+ *   malformed factory option, or a bound, a `concurrency`, or a silence window out of range.
  * - `INVARIANT`: an internal invariant did not hold, including a table that fails to settle
- *   when {@link LifecycleInterface} is constructed.
+ *   when {@link LifecycleInterface} is constructed, or a store method received an argument
+ *   outside its declared type.
  * - `CLAIM`: a journal entry's id was already stored, so another writer holds the run, or a
  *   settled run of the same workflow id still holds its rows.
  * - `STORAGE`: a store read or write failed for a reason other than a lost claim; `cause` holds
