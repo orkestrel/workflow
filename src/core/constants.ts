@@ -1,0 +1,1872 @@
+import type {
+	AdmissionSubject,
+	LifecycleEvent,
+	LifecycleStatus,
+	PhasePresence,
+	RunClaim,
+	RunReadiness,
+	SettlementSubject,
+	TaskFailureOrigin,
+	TransitionSubject,
+	WorkflowErrorCode,
+	WorkflowPresence,
+} from './types.js'
+import type { LogicalDefinition } from '@orkestrel/reason'
+
+// === Catalogs
+
+/** Lists every {@link LifecycleStatus} literal, the `from` axis of `TASK_TRANSITIONS`. */
+export const LIFECYCLE_STATUSES: readonly LifecycleStatus[] = Object.freeze([
+	'pending',
+	'running',
+	'completed',
+	'failed',
+	'skipped',
+	'stopped',
+])
+
+/** Lists every {@link LifecycleEvent} literal, the `event` axis of `TASK_TRANSITIONS`. */
+export const LIFECYCLE_EVENTS: readonly LifecycleEvent[] = Object.freeze([
+	'start',
+	'complete',
+	'fail',
+	'skip',
+	'stop',
+])
+
+/** Lists every {@link RunReadiness} literal, the `tree` axis of `RUN_ADMISSIONS`. */
+export const RUN_READINESSES: readonly RunReadiness[] = Object.freeze([
+	'ready',
+	'empty',
+	'unresolved',
+	'running',
+	'terminal',
+	'destroyed',
+])
+
+/** Lists every {@link RunClaim} literal, the `claim` axis of `RUN_ADMISSIONS`. */
+export const RUN_CLAIMS: readonly RunClaim[] = Object.freeze(['claimed', 'lost', 'unknown'])
+
+/** Lists every {@link TaskFailureOrigin} literal, the `origin` a settlement `fail` records. */
+export const TASK_FAILURE_ORIGINS: readonly TaskFailureOrigin[] = Object.freeze([
+	'handler',
+	'timeout',
+	'recovery',
+])
+
+/** Lists every {@link WorkflowErrorCode} literal, the `code` a refused admission carries. */
+export const WORKFLOW_ERROR_CODES: readonly WorkflowErrorCode[] = Object.freeze([
+	'TRANSITION',
+	'RESTORE',
+	'MUTATION',
+	'SCHEDULE',
+	'INVARIANT',
+	'CLAIM',
+	'STORAGE',
+])
+
+// === Subject domains
+
+/** Lists every {@link TransitionSubject}, the finite domain `TASK_TRANSITIONS` settles over. */
+export const TRANSITION_SUBJECTS: readonly TransitionSubject[] = Object.freeze(
+	LIFECYCLE_STATUSES.flatMap((from) =>
+		LIFECYCLE_EVENTS.flatMap((event) =>
+			[true, false].map((retryable) => Object.freeze({ from, event, retryable })),
+		),
+	),
+)
+
+/**
+ * Lists every {@link PhasePresence} and {@link WorkflowPresence}, the finite domain
+ * `STATUS_DERIVATIONS` settles over.
+ */
+export const PRESENCE_SUBJECTS: readonly (PhasePresence | WorkflowPresence)[] = Object.freeze([
+	...[true, false].flatMap((started) =>
+		[true, false].flatMap((open) =>
+			[true, false].flatMap((failed) =>
+				[true, false].flatMap((stopped) =>
+					[true, false].map((completed) =>
+						Object.freeze({ level: 'phase', started, open, failed, stopped, completed }),
+					),
+				),
+			),
+		),
+	),
+	...[true, false].flatMap((halted) =>
+		[true, false].flatMap((started) =>
+			[true, false].flatMap((open) =>
+				[true, false].flatMap((stopped) =>
+					[true, false].map((completed) =>
+						Object.freeze({ level: 'workflow', halted, started, open, stopped, completed }),
+					),
+				),
+			),
+		),
+	),
+])
+
+/** Lists every {@link AdmissionSubject}, the finite domain `RUN_ADMISSIONS` settles over. */
+export const ADMISSION_SUBJECTS: readonly AdmissionSubject[] = Object.freeze(
+	RUN_READINESSES.flatMap((tree) =>
+		[true, false].flatMap((valid) =>
+			RUN_CLAIMS.flatMap((claim) =>
+				[true, false].map((aborted) => Object.freeze({ tree, valid, claim, aborted })),
+			),
+		),
+	),
+)
+
+/** Lists every {@link SettlementSubject}, the finite domain `ATTEMPT_SETTLEMENTS` settles over. */
+export const SETTLEMENT_SUBJECTS: readonly SettlementSubject[] = Object.freeze(
+	[true, false].flatMap((aborted) =>
+		[true, false].flatMap((expired) =>
+			[true, false].flatMap((rejected) =>
+				[true, false].map((retryable) => Object.freeze({ aborted, expired, rejected, retryable })),
+			),
+		),
+	),
+)
+
+// === Tables
+
+/**
+ * Holds the task lifecycle table: which status a task moves to when it takes an event.
+ *
+ * @remarks
+ * Reads a {@link TransitionSubject}. Each rule's `id` is its row id in the `taskLifecycle`
+ * matrix, and its conclusion asserts the row's `to` status and its `decision`, `accepted` or
+ * `refused`. A refused rule concludes the subject's own `from` status.
+ */
+export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
+	reasoning: 'logical',
+	id: 'taskLifecycle',
+	name: 'Task lifecycle',
+	description: 'Decides the status a task moves to when it takes an event.',
+	strategy: 'forward',
+	rules: Object.freeze([
+		Object.freeze({
+			id: 'taskLifecycle-1',
+			name: 'Start of a pending task',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'pending' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'start' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'running' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'accepted' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-2',
+			name: 'Completion refused before a task runs',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'pending' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'complete' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'pending' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'refused' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-3',
+			name: 'Failure refused before a task runs',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'pending' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'fail' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'pending' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'refused' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-4',
+			name: 'Skip of a pending task',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'pending' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'skip' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'skipped' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'accepted' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-5',
+			name: 'Stop of a pending task',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'pending' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'stop' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'stopped' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'accepted' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-6',
+			name: 'Retry of a running task within its budget',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'running' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'start' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'retryable', operator: 'equals', value: true }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'running' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'accepted' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-7',
+			name: 'Retry refused after the budget is spent',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'running' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'start' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'retryable', operator: 'equals', value: false }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'running' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'refused' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-8',
+			name: 'Completion of a running task',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'running' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'complete' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'completed' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'accepted' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-9',
+			name: 'Failure of a running task',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'running' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'fail' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'failed' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'accepted' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-10',
+			name: 'Skip of a running task',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'running' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'skip' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'skipped' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'accepted' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-11',
+			name: 'Stop of a running task',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'running' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'stop' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'stopped' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'accepted' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-12',
+			name: 'Start refused on a completed task',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'completed' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'start' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'completed' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'refused' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-13',
+			name: 'Completion refused on a completed task',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'completed' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'complete' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'completed' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'refused' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-14',
+			name: 'Failure refused on a completed task',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'completed' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'fail' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'completed' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'refused' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-15',
+			name: 'Skip refused on a completed task',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'completed' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'skip' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'completed' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'refused' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-16',
+			name: 'Stop refused on a completed task',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'completed' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'stop' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'completed' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'refused' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-17',
+			name: 'Start refused on a failed task',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'failed' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'start' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'failed' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'refused' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-18',
+			name: 'Completion refused on a failed task',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'failed' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'complete' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'failed' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'refused' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-19',
+			name: 'Failure refused on a failed task',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'failed' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'fail' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'failed' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'refused' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-20',
+			name: 'Skip refused on a failed task',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'failed' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'skip' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'failed' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'refused' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-21',
+			name: 'Stop refused on a failed task',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'failed' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'stop' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'failed' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'refused' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-22',
+			name: 'Start refused on a skipped task',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'skipped' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'start' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'skipped' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'refused' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-23',
+			name: 'Completion refused on a skipped task',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'skipped' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'complete' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'skipped' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'refused' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-24',
+			name: 'Failure refused on a skipped task',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'skipped' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'fail' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'skipped' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'refused' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-25',
+			name: 'Skip refused on a skipped task',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'skipped' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'skip' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'skipped' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'refused' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-26',
+			name: 'Stop refused on a skipped task',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'skipped' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'stop' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'skipped' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'refused' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-27',
+			name: 'Start refused on a stopped task',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'stopped' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'start' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'stopped' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'refused' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-28',
+			name: 'Completion refused on a stopped task',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'stopped' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'complete' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'stopped' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'refused' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-29',
+			name: 'Failure refused on a stopped task',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'stopped' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'fail' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'stopped' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'refused' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-30',
+			name: 'Skip refused on a stopped task',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'stopped' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'skip' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'stopped' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'refused' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'taskLifecycle-31',
+			name: 'Stop refused on a stopped task',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'from', operator: 'equals', value: 'stopped' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'event', operator: 'equals', value: 'stop' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'to', operator: 'equals', value: 'stopped' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'decision', operator: 'equals', value: 'refused' }),
+					}),
+				]),
+			}),
+		}),
+	]),
+})
+
+/**
+ * Holds the status derivation table: which status a phase or a workflow derives from its
+ * presence flags.
+ *
+ * @remarks
+ * Reads a {@link PhasePresence} or a {@link WorkflowPresence}. Each rule's `id` is its row id in
+ * the `statusDerivation` matrix, and its conclusion asserts the row's `status`.
+ */
+export const STATUS_DERIVATIONS: LogicalDefinition = Object.freeze({
+	reasoning: 'logical',
+	id: 'statusDerivation',
+	name: 'Status derivation',
+	description: 'Derives the status of a phase or a workflow from which statuses its children hold.',
+	strategy: 'forward',
+	rules: Object.freeze([
+		Object.freeze({
+			id: 'statusDerivation-1',
+			name: 'Pending phase',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'level', operator: 'equals', value: 'phase' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'started', operator: 'equals', value: false }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'atom',
+				check: Object.freeze({ field: 'status', operator: 'equals', value: 'pending' }),
+			}),
+		}),
+		Object.freeze({
+			id: 'statusDerivation-2',
+			name: 'Running phase',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'level', operator: 'equals', value: 'phase' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'started', operator: 'equals', value: true }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'open', operator: 'equals', value: true }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'atom',
+				check: Object.freeze({ field: 'status', operator: 'equals', value: 'running' }),
+			}),
+		}),
+		Object.freeze({
+			id: 'statusDerivation-3',
+			name: 'Failed phase',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'level', operator: 'equals', value: 'phase' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'started', operator: 'equals', value: true }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'open', operator: 'equals', value: false }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'failed', operator: 'equals', value: true }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'atom',
+				check: Object.freeze({ field: 'status', operator: 'equals', value: 'failed' }),
+			}),
+		}),
+		Object.freeze({
+			id: 'statusDerivation-4',
+			name: 'Stopped phase',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'level', operator: 'equals', value: 'phase' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'started', operator: 'equals', value: true }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'open', operator: 'equals', value: false }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'failed', operator: 'equals', value: false }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'stopped', operator: 'equals', value: true }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'atom',
+				check: Object.freeze({ field: 'status', operator: 'equals', value: 'stopped' }),
+			}),
+		}),
+		Object.freeze({
+			id: 'statusDerivation-5',
+			name: 'Completed phase',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'level', operator: 'equals', value: 'phase' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'started', operator: 'equals', value: true }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'open', operator: 'equals', value: false }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'failed', operator: 'equals', value: false }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'stopped', operator: 'equals', value: false }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'completed', operator: 'equals', value: true }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'atom',
+				check: Object.freeze({ field: 'status', operator: 'equals', value: 'completed' }),
+			}),
+		}),
+		Object.freeze({
+			id: 'statusDerivation-6',
+			name: 'Skipped phase',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'level', operator: 'equals', value: 'phase' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'started', operator: 'equals', value: true }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'open', operator: 'equals', value: false }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'failed', operator: 'equals', value: false }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'stopped', operator: 'equals', value: false }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'completed', operator: 'equals', value: false }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'atom',
+				check: Object.freeze({ field: 'status', operator: 'equals', value: 'skipped' }),
+			}),
+		}),
+		Object.freeze({
+			id: 'statusDerivation-7',
+			name: 'Halted workflow',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'level', operator: 'equals', value: 'workflow' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'halted', operator: 'equals', value: true }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'atom',
+				check: Object.freeze({ field: 'status', operator: 'equals', value: 'failed' }),
+			}),
+		}),
+		Object.freeze({
+			id: 'statusDerivation-8',
+			name: 'Pending workflow',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'level', operator: 'equals', value: 'workflow' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'halted', operator: 'equals', value: false }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'started', operator: 'equals', value: false }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'atom',
+				check: Object.freeze({ field: 'status', operator: 'equals', value: 'pending' }),
+			}),
+		}),
+		Object.freeze({
+			id: 'statusDerivation-9',
+			name: 'Running workflow',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'level', operator: 'equals', value: 'workflow' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'halted', operator: 'equals', value: false }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'started', operator: 'equals', value: true }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'open', operator: 'equals', value: true }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'atom',
+				check: Object.freeze({ field: 'status', operator: 'equals', value: 'running' }),
+			}),
+		}),
+		Object.freeze({
+			id: 'statusDerivation-10',
+			name: 'Stopped workflow',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'level', operator: 'equals', value: 'workflow' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'halted', operator: 'equals', value: false }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'started', operator: 'equals', value: true }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'open', operator: 'equals', value: false }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'stopped', operator: 'equals', value: true }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'atom',
+				check: Object.freeze({ field: 'status', operator: 'equals', value: 'stopped' }),
+			}),
+		}),
+		Object.freeze({
+			id: 'statusDerivation-11',
+			name: 'Completed workflow',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'level', operator: 'equals', value: 'workflow' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'halted', operator: 'equals', value: false }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'started', operator: 'equals', value: true }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'open', operator: 'equals', value: false }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'stopped', operator: 'equals', value: false }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'completed', operator: 'equals', value: true }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'atom',
+				check: Object.freeze({ field: 'status', operator: 'equals', value: 'completed' }),
+			}),
+		}),
+		Object.freeze({
+			id: 'statusDerivation-12',
+			name: 'Skipped workflow',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'level', operator: 'equals', value: 'workflow' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'halted', operator: 'equals', value: false }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'started', operator: 'equals', value: true }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'open', operator: 'equals', value: false }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'stopped', operator: 'equals', value: false }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'completed', operator: 'equals', value: false }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'atom',
+				check: Object.freeze({ field: 'status', operator: 'equals', value: 'skipped' }),
+			}),
+		}),
+	]),
+})
+
+/**
+ * Holds the run admission table: whether a run enters, whether it stops before its first
+ * dispatch, and the code a refusal carries.
+ *
+ * @remarks
+ * Reads an {@link AdmissionSubject}. Each rule's `id` is its row id in the `runAdmission` matrix,
+ * and its conclusion asserts the row's `admitted` and `stopped` answers, `yes` or `no`, and the
+ * `code` of a refusal.
+ */
+export const RUN_ADMISSIONS: LogicalDefinition = Object.freeze({
+	reasoning: 'logical',
+	id: 'runAdmission',
+	name: 'Run admission',
+	description: 'Decides whether a run enters and whether it stops before its first dispatch.',
+	strategy: 'forward',
+	rules: Object.freeze([
+		Object.freeze({
+			id: 'runAdmission-1',
+			name: 'Refusal of a tree with an unresolved behavior',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'tree', operator: 'equals', value: 'unresolved' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'admitted', operator: 'equals', value: 'no' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'stopped', operator: 'equals', value: 'no' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'code', operator: 'equals', value: 'TRANSITION' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'runAdmission-2',
+			name: 'Refusal of a running tree',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'tree', operator: 'equals', value: 'running' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'admitted', operator: 'equals', value: 'no' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'stopped', operator: 'equals', value: 'no' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'code', operator: 'equals', value: 'TRANSITION' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'runAdmission-3',
+			name: 'Refusal of a settled tree',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'tree', operator: 'equals', value: 'terminal' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'admitted', operator: 'equals', value: 'no' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'stopped', operator: 'equals', value: 'no' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'code', operator: 'equals', value: 'TRANSITION' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'runAdmission-4',
+			name: 'Refusal of a destroyed tree',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'tree', operator: 'equals', value: 'destroyed' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'admitted', operator: 'equals', value: 'no' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'stopped', operator: 'equals', value: 'no' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'code', operator: 'equals', value: 'TRANSITION' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'runAdmission-5',
+			name: 'Refusal of a tree with no task',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'tree', operator: 'equals', value: 'empty' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'admitted', operator: 'equals', value: 'no' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'stopped', operator: 'equals', value: 'no' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'code', operator: 'equals', value: 'SCHEDULE' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'runAdmission-6',
+			name: 'Refusal of a bound out of range',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'tree', operator: 'equals', value: 'ready' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'valid', operator: 'equals', value: false }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'admitted', operator: 'equals', value: 'no' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'stopped', operator: 'equals', value: 'no' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'code', operator: 'equals', value: 'SCHEDULE' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'runAdmission-7',
+			name: 'Refusal of a lost claim',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'tree', operator: 'equals', value: 'ready' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'valid', operator: 'equals', value: true }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'claim', operator: 'equals', value: 'lost' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'admitted', operator: 'equals', value: 'no' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'stopped', operator: 'equals', value: 'no' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'code', operator: 'equals', value: 'CLAIM' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'runAdmission-8',
+			name: 'Stop on an unknown claim',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'tree', operator: 'equals', value: 'ready' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'valid', operator: 'equals', value: true }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'claim', operator: 'equals', value: 'unknown' }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'admitted', operator: 'equals', value: 'yes' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'stopped', operator: 'equals', value: 'yes' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'runAdmission-9',
+			name: 'Stop on an abort before dispatch',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'tree', operator: 'equals', value: 'ready' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'valid', operator: 'equals', value: true }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'claim', operator: 'equals', value: 'claimed' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'aborted', operator: 'equals', value: true }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'admitted', operator: 'equals', value: 'yes' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'stopped', operator: 'equals', value: 'yes' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'runAdmission-10',
+			name: 'Admission of a ready tree',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'tree', operator: 'equals', value: 'ready' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'valid', operator: 'equals', value: true }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'claim', operator: 'equals', value: 'claimed' }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'aborted', operator: 'equals', value: false }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'admitted', operator: 'equals', value: 'yes' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'stopped', operator: 'equals', value: 'no' }),
+					}),
+				]),
+			}),
+		}),
+	]),
+})
+
+/**
+ * Holds the attempt settlement table: which event a task takes when one attempt ends, and the
+ * origin a `fail` records.
+ *
+ * @remarks
+ * Reads a {@link SettlementSubject}, with abort ahead of expiry ahead of rejection. Each rule's
+ * `id` is its row id in the `attemptSettlement` matrix, and its conclusion asserts the row's
+ * `event` and, on a `fail`, its `origin`.
+ */
+export const ATTEMPT_SETTLEMENTS: LogicalDefinition = Object.freeze({
+	reasoning: 'logical',
+	id: 'attemptSettlement',
+	name: 'Attempt settlement',
+	description: 'Decides which event a task takes when one attempt ends.',
+	strategy: 'forward',
+	rules: Object.freeze([
+		Object.freeze({
+			id: 'attemptSettlement-1',
+			name: 'Stop of an aborted attempt',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'aborted', operator: 'equals', value: true }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'atom',
+				check: Object.freeze({ field: 'event', operator: 'equals', value: 'stop' }),
+			}),
+		}),
+		Object.freeze({
+			id: 'attemptSettlement-2',
+			name: 'Retry of an expired attempt',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'aborted', operator: 'equals', value: false }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'expired', operator: 'equals', value: true }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'retryable', operator: 'equals', value: true }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'atom',
+				check: Object.freeze({ field: 'event', operator: 'equals', value: 'start' }),
+			}),
+		}),
+		Object.freeze({
+			id: 'attemptSettlement-3',
+			name: 'Failure of an expired attempt',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'aborted', operator: 'equals', value: false }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'expired', operator: 'equals', value: true }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'retryable', operator: 'equals', value: false }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'event', operator: 'equals', value: 'fail' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'origin', operator: 'equals', value: 'timeout' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'attemptSettlement-4',
+			name: 'Retry of a rejected attempt',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'aborted', operator: 'equals', value: false }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'expired', operator: 'equals', value: false }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'rejected', operator: 'equals', value: true }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'retryable', operator: 'equals', value: true }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'atom',
+				check: Object.freeze({ field: 'event', operator: 'equals', value: 'start' }),
+			}),
+		}),
+		Object.freeze({
+			id: 'attemptSettlement-5',
+			name: 'Failure of a rejected attempt',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'aborted', operator: 'equals', value: false }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'expired', operator: 'equals', value: false }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'rejected', operator: 'equals', value: true }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'retryable', operator: 'equals', value: false }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'compound',
+				operator: 'and',
+				operands: Object.freeze([
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'event', operator: 'equals', value: 'fail' }),
+					}),
+					Object.freeze({
+						form: 'atom',
+						check: Object.freeze({ field: 'origin', operator: 'equals', value: 'handler' }),
+					}),
+				]),
+			}),
+		}),
+		Object.freeze({
+			id: 'attemptSettlement-6',
+			name: 'Completion of an attempt',
+			premises: Object.freeze([
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'aborted', operator: 'equals', value: false }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'expired', operator: 'equals', value: false }),
+				}),
+				Object.freeze({
+					form: 'atom',
+					check: Object.freeze({ field: 'rejected', operator: 'equals', value: false }),
+				}),
+			]),
+			conclusion: Object.freeze({
+				form: 'atom',
+				check: Object.freeze({ field: 'event', operator: 'equals', value: 'complete' }),
+			}),
+		}),
+	]),
+})
