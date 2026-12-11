@@ -7,27 +7,22 @@ import {
 	createWorkflow,
 	isWorkflowError,
 	JOURNAL_RETRIES,
-	WorkflowError,
 	WorkflowPersistence,
 } from '@src/core'
 import { describe, expect, it } from 'vitest'
-import { RefusingSnapshotStore, ScriptedJournalStore } from '../../setup.js'
+import {
+	BUSY_ERROR,
+	FULL_DISK_ERROR,
+	RefusingSnapshotStore,
+	ScriptedJournalStore,
+} from '../../setup.js'
 
-const RELEASE: WorkflowDefinition = Object.freeze({
+const RELEASE_DEFINITION: WorkflowDefinition = Object.freeze({
 	id: 'release',
 	name: 'Release',
 	phases: [{ id: 'build', name: 'Build', tasks: [{ id: 'compile', name: 'Compile' }] }],
 })
-// A retryable refusal carries the `DRIVER` context the database store wraps in its cause.
-const BUSY = new WorkflowError('Journal store save failed for a busy database', {
-	code: 'STORAGE',
-	cause: { code: 'DRIVER', context: { retryable: true } },
-})
-const BROKEN = new WorkflowError('Journal store save failed on a full disk', {
-	code: 'STORAGE',
-	cause: new Error('disk full'),
-})
-const START: WorkflowEntryInput = Object.freeze({
+const START_ENTRY: WorkflowEntryInput = Object.freeze({
 	event: 'start',
 	path: ['build', 'compile'],
 	attempt: 1,
@@ -35,7 +30,7 @@ const START: WorkflowEntryInput = Object.freeze({
 
 describe('WorkflowPersistence', () => {
 	it('appends each entry at the next sequence under its owner token and the injected clock', async () => {
-		const workflow = createWorkflow(RELEASE)
+		const workflow = createWorkflow(RELEASE_DEFINITION)
 		const storage = createInMemoryWorkflowStorage()
 		const persistence = new WorkflowPersistence({
 			workflow,
@@ -72,7 +67,7 @@ describe('WorkflowPersistence', () => {
 	it('resumes after the sequence a recovered run passes', async () => {
 		const storage = createInMemoryWorkflowStorage()
 		const persistence = new WorkflowPersistence({
-			workflow: createWorkflow(RELEASE),
+			workflow: createWorkflow(RELEASE_DEFINITION),
 			storage,
 			owner: 'runner-a',
 			now: () => 1,
@@ -87,12 +82,13 @@ describe('WorkflowPersistence', () => {
 		])
 	})
 
-	it('stores one entry for one sequence when two writers of one run race, and rejects the loser with a `CLAIM` code', async () => {
+	it('stores the entry of the writer that wins a race for one sequence, and rejects the loser with a `CLAIM` code and an `initial` fault', async () => {
 		const storage = createInMemoryWorkflowStorage()
-		const writers = ['runner-a', 'runner-b'].map(
+		const owners = ['runner-a', 'runner-b']
+		const writers = owners.map(
 			(owner) =>
 				new WorkflowPersistence({
-					workflow: createWorkflow(RELEASE),
+					workflow: createWorkflow(RELEASE_DEFINITION),
 					storage,
 					owner,
 					now: () => 1,
@@ -100,19 +96,29 @@ describe('WorkflowPersistence', () => {
 		)
 		const outcomes = await Promise.allSettled(
 			writers.map((writer) =>
-				writer.record({ event: 'execute', path: [], snapshot: createWorkflow(RELEASE).snapshot() }),
+				writer.record({
+					event: 'execute',
+					path: [],
+					snapshot: createWorkflow(RELEASE_DEFINITION).snapshot(),
+				}),
 			),
 		)
 		const rejected = outcomes.flatMap((outcome) =>
 			outcome.status === 'rejected' ? [outcome.reason] : [],
 		)
+		const winners = owners.filter((_owner, index) => outcomes[index]?.status === 'fulfilled')
 		expect(outcomes.map((outcome) => outcome.status).toSorted()).toStrictEqual([
 			'fulfilled',
 			'rejected',
 		])
 		expect(rejected.map((error) => isWorkflowError(error) && error.code)).toStrictEqual(['CLAIM'])
-		expect((await storage.journal.load('release')).map((entry) => entry.owner)).toHaveLength(1)
-		expect(writers.map((writer) => writer.fault?.checkpoint)).toContain('initial')
+		expect((await storage.journal.load('release')).map((entry) => entry.owner)).toStrictEqual(
+			winners,
+		)
+		expect(writers.map((writer) => writer.fault?.checkpoint).toSorted()).toStrictEqual([
+			'initial',
+			undefined,
+		])
 	})
 
 	it("rejects with the store's own `CLAIM` error and reads nothing when the store refuses the claim", async () => {
@@ -120,7 +126,7 @@ describe('WorkflowPersistence', () => {
 		const inner = createInMemoryWorkflowStorage()
 		const journal = new ScriptedJournalStore(inner.journal, { refusal: claim })
 		const persistence = new WorkflowPersistence({
-			workflow: createWorkflow(RELEASE),
+			workflow: createWorkflow(RELEASE_DEFINITION),
 			storage: { ...inner, journal },
 			owner: 'runner-a',
 			now: () => 1,
@@ -129,61 +135,96 @@ describe('WorkflowPersistence', () => {
 			persistence.record({
 				event: 'execute',
 				path: [],
-				snapshot: createWorkflow(RELEASE).snapshot(),
+				snapshot: createWorkflow(RELEASE_DEFINITION).snapshot(),
 			}),
 		).rejects.toBe(claim)
 		expect([journal.loads.count, persistence.fault?.checkpoint]).toStrictEqual([0, 'initial'])
 	})
 
-	it('reads a write the journal stored before it rejected as stored through the owner read', async () => {
+	it('reads a write the journal stored before it rejected as stored through one read of the whole run', async () => {
 		const inner = createInMemoryWorkflowStorage()
-		const journal = new ScriptedJournalStore(inner.journal, { refusal: BROKEN, stored: true })
+		const journal = new ScriptedJournalStore(inner.journal, {
+			refusal: FULL_DISK_ERROR,
+			stored: true,
+		})
 		const persistence = new WorkflowPersistence({
-			workflow: createWorkflow(RELEASE),
+			workflow: createWorkflow(RELEASE_DEFINITION),
 			storage: { ...inner, journal },
 			owner: 'runner-a',
 			now: () => 1,
 		})
-		expect(await persistence.record(START)).toBe(true)
-		expect([persistence.sequence, persistence.fault]).toStrictEqual([0, undefined])
+		expect(await persistence.record(START_ENTRY)).toBe(true)
+		expect([persistence.sequence, persistence.fault, journal.loads.calls]).toStrictEqual([
+			0,
+			undefined,
+			[['release', undefined]],
+		])
+	})
+
+	it('reads the run past the last stored sequence when a later write rejects after it stored', async () => {
+		const inner = createInMemoryWorkflowStorage()
+		const journal = new ScriptedJournalStore(inner.journal, {
+			refusal: FULL_DISK_ERROR,
+			event: 'start',
+			stored: true,
+		})
+		const workflow = createWorkflow(RELEASE_DEFINITION)
+		const persistence = new WorkflowPersistence({
+			workflow,
+			storage: { ...inner, journal },
+			owner: 'runner-a',
+			now: () => 1,
+		})
+		const stored = [
+			await persistence.record({ event: 'execute', path: [], snapshot: workflow.snapshot() }),
+			await persistence.record(START_ENTRY),
+		]
+		expect([stored, persistence.sequence, journal.loads.calls]).toStrictEqual([
+			[true, true],
+			1,
+			[['release', 0]],
+		])
 	})
 
 	it('rejects with a `CLAIM` code when the owner read finds another writer at the written sequence', async () => {
 		const inner = createInMemoryWorkflowStorage()
 		const journal = new ScriptedJournalStore(inner.journal, {
-			refusal: BROKEN,
+			refusal: FULL_DISK_ERROR,
 			stored: true,
 			owner: 'runner-b',
 		})
 		const persistence = new WorkflowPersistence({
-			workflow: createWorkflow(RELEASE),
+			workflow: createWorkflow(RELEASE_DEFINITION),
 			storage: { ...inner, journal },
 			owner: 'runner-a',
 			now: () => 1,
 		})
-		await expect(persistence.record(START)).rejects.toMatchObject({ code: 'CLAIM', cause: BROKEN })
-		expect(persistence.fault?.checkpoint).toBe('attempt')
+		await expect(persistence.record(START_ENTRY)).rejects.toMatchObject({
+			code: 'CLAIM',
+			cause: FULL_DISK_ERROR,
+		})
+		expect([persistence.fault?.checkpoint, journal.loads.count]).toStrictEqual(['attempt', 1])
 	})
 
 	it.for([
-		['an unstored non-retryable refusal', BROKEN, undefined],
-		['a failed owner read', BUSY, BROKEN],
+		['an unstored non-retryable refusal', FULL_DISK_ERROR, undefined],
+		['a failed owner read', BUSY_ERROR, FULL_DISK_ERROR],
 	] as const)(
 		'keeps the first failed write as an `attempt` fault and writes nothing after %s',
-		async ([, refusal, unreadable]) => {
+		async ([, refusal, loadRefusal]) => {
 			const inner = createInMemoryWorkflowStorage()
 			const journal = new ScriptedJournalStore(inner.journal, {
 				refusal,
-				...pickDefined({ unreadable }),
+				...pickDefined({ loadRefusal }),
 			})
 			const persistence = new WorkflowPersistence({
-				workflow: createWorkflow(RELEASE),
+				workflow: createWorkflow(RELEASE_DEFINITION),
 				storage: { ...inner, journal },
 				owner: 'runner-a',
 				now: () => 1,
 			})
 			const outcomes = [
-				await persistence.record(START),
+				await persistence.record(START_ENTRY),
 				await persistence.record({ event: 'pause', path: [] }),
 			]
 			expect({
@@ -202,30 +243,30 @@ describe('WorkflowPersistence', () => {
 	)
 
 	it.for([
-		[JOURNAL_RETRIES, true, undefined],
-		[JOURNAL_RETRIES + 1, false, 'attempt'],
+		[JOURNAL_RETRIES, true, undefined, 4, 3],
+		[JOURNAL_RETRIES + 1, false, 'attempt', 4, 4],
 	] as const)(
-		'writes again up to the retry bound after %i retryable refusals and answers %s',
-		async ([refusals, stored, checkpoint]) => {
+		'writes again up to the retry bound after %s retryable refusals and answers %s',
+		async ([limit, stored, checkpoint, saves, loads]) => {
 			const inner = createInMemoryWorkflowStorage()
-			const journal = new ScriptedJournalStore(inner.journal, { refusal: BUSY, refusals })
+			const journal = new ScriptedJournalStore(inner.journal, { refusal: BUSY_ERROR, limit })
 			const persistence = new WorkflowPersistence({
-				workflow: createWorkflow(RELEASE),
+				workflow: createWorkflow(RELEASE_DEFINITION),
 				storage: { ...inner, journal },
 				owner: 'runner-a',
 				now: () => 1,
 			})
-			expect(await persistence.record(START)).toBe(stored)
+			expect(await persistence.record(START_ENTRY)).toBe(stored)
 			expect([
 				journal.saves.count,
 				journal.loads.count,
 				persistence.fault?.checkpoint,
-			]).toStrictEqual([JOURNAL_RETRIES + 1, Math.min(refusals, JOURNAL_RETRIES + 1), checkpoint])
+			]).toStrictEqual([saves, loads, checkpoint])
 		},
 	)
 
 	it('caches the snapshot at the last stored sequence after every earlier write settles', async () => {
-		const workflow = createWorkflow(RELEASE)
+		const workflow = createWorkflow(RELEASE_DEFINITION)
 		const storage = createInMemoryWorkflowStorage()
 		const persistence = new WorkflowPersistence({
 			workflow,
@@ -241,23 +282,41 @@ describe('WorkflowPersistence', () => {
 		expect(entries).toHaveLength(2)
 	})
 
+	it('caches no snapshot and keeps no fault when the `finalize` method runs before any entry stored', async () => {
+		const storage = createInMemoryWorkflowStorage()
+		const persistence = new WorkflowPersistence({
+			workflow: createWorkflow(RELEASE_DEFINITION),
+			storage,
+			owner: 'runner-a',
+			now: () => 1,
+		})
+		expect([
+			await persistence.finalize(),
+			persistence.fault,
+			await storage.snapshots.get('release'),
+		]).toStrictEqual([false, undefined, undefined])
+	})
+
 	it('keeps a `final` fault when the snapshot write fails', async () => {
 		const inner = createInMemoryWorkflowStorage()
 		const persistence = new WorkflowPersistence({
-			workflow: createWorkflow(RELEASE),
-			storage: { ...inner, snapshots: new RefusingSnapshotStore(inner.snapshots, BROKEN) },
+			workflow: createWorkflow(RELEASE_DEFINITION),
+			storage: {
+				...inner,
+				snapshots: new RefusingSnapshotStore(inner.snapshots, FULL_DISK_ERROR),
+			},
 			owner: 'runner-a',
 			now: () => 1,
 		})
 		await persistence.record({ event: 'restore', path: [] })
 		expect([await persistence.finalize(), persistence.fault]).toStrictEqual([
 			false,
-			{ checkpoint: 'final', message: BROKEN.message },
+			{ checkpoint: 'final', message: FULL_DISK_ERROR.message },
 		])
 	})
 
 	it('records the caller edits of the workflow and of each phase with a phase path or a task path until it detaches', async () => {
-		const workflow = createWorkflow(RELEASE)
+		const workflow = createWorkflow(RELEASE_DEFINITION)
 		const storage = createInMemoryWorkflowStorage()
 		const persistence = new WorkflowPersistence({
 			workflow,
@@ -349,11 +408,58 @@ describe('WorkflowPersistence', () => {
 		])
 	})
 
-	it('throws a `SCHEDULE` error for a malformed option', () => {
+	it('records the caller edits of a phase the workflow held when the writer was built', async () => {
+		const workflow = createWorkflow(RELEASE_DEFINITION)
 		const storage = createInMemoryWorkflowStorage()
-		const workflow = createWorkflow(RELEASE)
+		const persistence = new WorkflowPersistence({
+			workflow,
+			storage,
+			owner: 'runner-a',
+			now: () => 1,
+		})
+		workflow.phase('build')?.add({ id: 'lint', name: 'Lint' })
+		await persistence.finalize()
+		expect(
+			(await storage.journal.load('release')).map((entry) => [entry.event, entry.path.join('/')]),
+		).toStrictEqual([['add', 'build/lint']])
+	})
+
+	it('keeps a failed caller-edit write as a `change` fault and stores no later entry', async () => {
+		const inner = createInMemoryWorkflowStorage()
+		const journal = new ScriptedJournalStore(inner.journal, {
+			refusal: FULL_DISK_ERROR,
+			event: 'add',
+		})
+		const workflow = createWorkflow(RELEASE_DEFINITION)
+		const persistence = new WorkflowPersistence({
+			workflow,
+			storage: { ...inner, journal },
+			owner: 'runner-a',
+			now: () => 1,
+		})
+		workflow.add({ id: 'ship', name: 'Ship', tasks: [] })
+		expect([
+			await persistence.record(START_ENTRY),
+			persistence.fault,
+			journal.saves.calls.map(([entry]) => entry.event),
+			await inner.journal.load('release'),
+		]).toStrictEqual([
+			false,
+			{ checkpoint: 'change', message: FULL_DISK_ERROR.message },
+			['add'],
+			[],
+		])
+	})
+
+	it('throws a `SCHEDULE` error naming the class door for an empty `owner` token and for a negative `sequence` field', () => {
+		const storage = createInMemoryWorkflowStorage()
+		const workflow = createWorkflow(RELEASE_DEFINITION)
+		const refusal = expect.objectContaining({
+			code: 'SCHEDULE',
+			context: { door: 'new WorkflowPersistence' },
+		})
 		expect(() => new WorkflowPersistence({ workflow, storage, owner: '', now: () => 1 })).toThrow(
-			expect.objectContaining({ code: 'SCHEDULE' }),
+			refusal,
 		)
 		expect(
 			() =>
@@ -364,6 +470,6 @@ describe('WorkflowPersistence', () => {
 					now: () => 1,
 					sequence: -1,
 				}),
-		).toThrow(expect.objectContaining({ code: 'SCHEDULE' }))
+		).toThrow(refusal)
 	})
 })

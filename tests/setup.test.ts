@@ -1,9 +1,11 @@
 import type { WorkflowEntry } from '@src/core'
 import {
 	buildCollectionEntry,
+	BUSY_ERROR,
 	createSubstitutedReason,
 	DEFINITION_FIXTURE,
 	ENTRY_FIXTURE,
+	FULL_DISK_ERROR,
 	LIFECYCLE_FIXTURE,
 	PACER_PRIORITIES,
 	recordSignalListeners,
@@ -27,11 +29,12 @@ import {
 	isLifecycle,
 	isWorkflowEntry,
 	Lifecycle,
+	matchesRetryableRefusal,
 	phaseDefinitionContract,
 	taskDefinitionContract,
 	workflowDefinitionContract,
 } from '@src/core'
-import { createRecorder } from '@orkestrel/test'
+import { createRecorder, waitForDelay } from '@orkestrel/test'
 import { afterEach, describe, expect, it } from 'vitest'
 
 describe('createSubstitutedReason', () => {
@@ -155,14 +158,14 @@ describe('ENTRY_FIXTURE', () => {
 })
 
 describe('ScriptedJournalStore', () => {
-	const RESUME: WorkflowEntry = Object.freeze({
+	const RESUME_ENTRY: WorkflowEntry = Object.freeze({
 		...ENTRY_FIXTURE,
 		id: buildEntryId(ENTRY_FIXTURE.run, 10),
 		sequence: 10,
 		event: 'resume',
 	})
 	const REFUSAL = new Error('Journal store save failed for a busy database')
-	const UNREADABLE = new Error('Journal store load failed on a closed database')
+	const LOAD_REFUSAL = new Error('Journal store load failed on a closed database')
 
 	it('passes every call through without a script and records each save and load', async () => {
 		const inner = createInMemoryWorkflowStorage()
@@ -171,36 +174,85 @@ describe('ScriptedJournalStore', () => {
 		// The store returns admitted copies, so the read compares values, not prototypes.
 		expect(await journal.load(ENTRY_FIXTURE.run)).toEqual([ENTRY_FIXTURE])
 		await journal.remove(ENTRY_FIXTURE.run)
-		await journal.save(RESUME)
+		await journal.save(RESUME_ENTRY)
 		await journal.clear()
 		expect([
 			journal.saves.calls,
 			journal.loads.calls,
 			await inner.journal.load(ENTRY_FIXTURE.run),
-		]).toStrictEqual([[[ENTRY_FIXTURE], [RESUME]], [[ENTRY_FIXTURE.run]], []])
+		]).toStrictEqual([[[ENTRY_FIXTURE], [RESUME_ENTRY]], [[ENTRY_FIXTURE.run, undefined]], []])
 	})
 
-	it('rejects only the saves of the scripted event, up to the scripted count, and stores every other save', async () => {
+	it('rejects only the saves of the scripted event, up to the scripted limit, and stores every other save', async () => {
 		const inner = createInMemoryWorkflowStorage()
 		const journal = new ScriptedJournalStore(inner.journal, {
 			refusal: REFUSAL,
 			event: 'pause',
-			refusals: 1,
+			limit: 1,
 		})
 		await expect(journal.save(ENTRY_FIXTURE)).rejects.toBe(REFUSAL)
 		expect(await inner.journal.load(ENTRY_FIXTURE.run)).toStrictEqual([])
-		await journal.save(RESUME)
+		await journal.save(RESUME_ENTRY)
 		await journal.save(ENTRY_FIXTURE)
 		expect((await inner.journal.load(ENTRY_FIXTURE.run)).map((entry) => entry.event)).toStrictEqual(
 			['pause', 'resume'],
 		)
 	})
 
+	it('counts only the saves of the scripted event toward the limit, so a save of another event before it leaves the refusal in place', async () => {
+		const inner = createInMemoryWorkflowStorage()
+		const journal = new ScriptedJournalStore(inner.journal, {
+			refusal: REFUSAL,
+			event: 'pause',
+			limit: 1,
+		})
+		await journal.save(RESUME_ENTRY)
+		await expect(journal.save(ENTRY_FIXTURE)).rejects.toBe(REFUSAL)
+		expect((await inner.journal.load(ENTRY_FIXTURE.run)).map((entry) => entry.event)).toStrictEqual(
+			['resume'],
+		)
+	})
+
+	it('stores a refused entry under its own owner when the script names no owner', async () => {
+		const inner = createInMemoryWorkflowStorage()
+		const journal = new ScriptedJournalStore(inner.journal, { refusal: REFUSAL, stored: true })
+		await expect(journal.save(ENTRY_FIXTURE)).rejects.toBe(REFUSAL)
+		expect((await inner.journal.load(ENTRY_FIXTURE.run)).map((entry) => entry.owner)).toStrictEqual(
+			[ENTRY_FIXTURE.owner],
+		)
+	})
+
+	it('forwards the `after` argument of a load to the inner store and records it', async () => {
+		const inner = createInMemoryWorkflowStorage()
+		const journal = new ScriptedJournalStore(inner.journal, {})
+		await journal.save(ENTRY_FIXTURE)
+		await journal.save(RESUME_ENTRY)
+		expect(
+			(await journal.load(ENTRY_FIXTURE.run, ENTRY_FIXTURE.sequence)).map((entry) => entry.event),
+		).toStrictEqual(['resume'])
+		expect(journal.loads.calls).toStrictEqual([[ENTRY_FIXTURE.run, ENTRY_FIXTURE.sequence]])
+	})
+
+	it('ends the wait of a refusal scripted with both a delay and a gate when the gate aborts first', async () => {
+		const gate = new AbortController()
+		gate.abort()
+		const journal = new ScriptedJournalStore(createInMemoryWorkflowStorage().journal, {
+			refusal: REFUSAL,
+			delay: 1_000,
+			gate: gate.signal,
+		})
+		const settled = createRecorder<[unknown]>()
+		void journal.save(ENTRY_FIXTURE).catch(settled.handler)
+		// delay-control: one host turn flushes the gated refusal while the scripted delay still holds a refusal that waits out the delay.
+		await waitForDelay()
+		expect(settled.calls).toStrictEqual([[REFUSAL]])
+	})
+
 	it.for([
 		['without a delay', undefined, 1],
 		['after a host timer delay', 0, 0],
 	] as const)(
-		'rejects a scripted save %s, so one microtask turn reads %i rejections',
+		'rejects a scripted save %s, so one microtask turn reads %s rejections',
 		async ([, delay, early]) => {
 			const journal = new ScriptedJournalStore(createInMemoryWorkflowStorage().journal, {
 				refusal: REFUSAL,
@@ -230,19 +282,34 @@ describe('ScriptedJournalStore', () => {
 		expect([before, settled.calls]).toStrictEqual([0, [[REFUSAL]]])
 	})
 
-	it('stores a refused entry under the scripted owner before it rejects, and rejects each load with the unreadable error', async () => {
+	it('stores a refused entry under the scripted owner before it rejects, and rejects each load with the load refusal', async () => {
 		const inner = createInMemoryWorkflowStorage()
 		const journal = new ScriptedJournalStore(inner.journal, {
 			refusal: REFUSAL,
 			stored: true,
 			owner: 'writer-b',
-			unreadable: UNREADABLE,
+			loadRefusal: LOAD_REFUSAL,
 		})
 		await expect(journal.save(ENTRY_FIXTURE)).rejects.toBe(REFUSAL)
-		await expect(journal.load(ENTRY_FIXTURE.run)).rejects.toBe(UNREADABLE)
+		await expect(journal.load(ENTRY_FIXTURE.run)).rejects.toBe(LOAD_REFUSAL)
 		expect((await inner.journal.load(ENTRY_FIXTURE.run)).map((entry) => entry.owner)).toStrictEqual(
 			['writer-b'],
 		)
+	})
+})
+
+describe('BUSY_ERROR', () => {
+	it('holds a `STORAGE` error that the retryable-refusal predicate admits', () => {
+		expect([BUSY_ERROR.code, matchesRetryableRefusal(BUSY_ERROR)]).toStrictEqual(['STORAGE', true])
+	})
+})
+
+describe('FULL_DISK_ERROR', () => {
+	it('holds a `STORAGE` error that the retryable-refusal predicate refuses', () => {
+		expect([FULL_DISK_ERROR.code, matchesRetryableRefusal(FULL_DISK_ERROR)]).toStrictEqual([
+			'STORAGE',
+			false,
+		])
 	})
 })
 

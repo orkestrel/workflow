@@ -17,7 +17,7 @@ import type {
 } from '@src/core'
 import { createLogicalReasoner, createReason } from '@orkestrel/reason'
 import { createRecorder, waitForAbort, waitForDelay } from '@orkestrel/test'
-import { createLifecycle } from '@src/core'
+import { createLifecycle, WorkflowError } from '@src/core'
 
 /**
  * Creates a reason engine whose one logical reasoner answers the definition with the given id
@@ -211,41 +211,70 @@ export const ENTRY_FIXTURE: WorkflowEntry = Object.freeze({
 })
 
 /**
- * Scripts how a {@link ScriptedJournalStore} refuses the saves it receives.
+ * Holds a retryable journal refusal: a `STORAGE` workflow error whose cause carries the `DRIVER`
+ * code and the `retryable` context a database store wraps around a busy driver.
+ *
+ * @example
+ * ```ts
+ * matchesRetryableRefusal(BUSY_ERROR) // true
+ * ```
+ */
+export const BUSY_ERROR: WorkflowError = new WorkflowError(
+	'Journal store save failed for a busy database',
+	{ code: 'STORAGE', cause: { code: 'DRIVER', context: { retryable: true } } },
+)
+
+/**
+ * Holds a non-retryable storage refusal: a `STORAGE` workflow error whose cause is a plain error
+ * that reports a full disk.
+ *
+ * @example
+ * ```ts
+ * matchesRetryableRefusal(FULL_DISK_ERROR) // false
+ * ```
+ */
+export const FULL_DISK_ERROR: WorkflowError = new WorkflowError(
+	'Journal store save failed on a full disk',
+	{ code: 'STORAGE', cause: new Error('disk full') },
+)
+
+/**
+ * Scripts how a {@link ScriptedJournalStore} refuses the saves and the loads it receives.
  *
  * @remarks
  * - `refusal` is the error a scripted save rejects with; omit it to pass every save through.
  * - `event` scripts only the saves of entries with that event. Default: every save.
- * - `refusals` bounds how many scripted saves reject, counted in arrival order. Default: every one.
+ * - `limit` bounds how many scripted saves reject, counted in arrival order among the saves of
+ *   the scripted event. Default: every one.
  * - `stored` writes the entry through the inner store before the refusal, so the outcome reads as
  *   unknown to the writer. Default: false.
  * - `owner` replaces the owner of that stored copy, so another writer holds the sequence.
- * - `unreadable` is the error every `load` call rejects with.
+ *   Default: the owner of the entry.
+ * - `loadRefusal` is the error every `load` call rejects with.
  * - `delay` is the host timer delay, in milliseconds, a scripted save waits before it refuses.
  *   Default: no wait.
- * - `gate` ends that wait early when it aborts, so a case refuses the write at the moment work
- *   the writer runs without waiting on the write proceeds.
+ * - `gate` ends that wait early when it aborts. A case aborts it from the work it expects the
+ *   writer to hold back. The refusal then lands at the moment that work proceeds.
  */
-export interface JournalScript {
+export interface ScriptedJournalStoreOptions {
 	readonly refusal?: Error
 	readonly event?: WorkflowEntryEvent
-	readonly refusals?: number
+	readonly limit?: number
 	readonly stored?: boolean
 	readonly owner?: string
-	readonly unreadable?: Error
+	readonly loadRefusal?: Error
 	readonly delay?: number
 	readonly gate?: AbortSignal
 }
 
 /**
- * Wraps a journal store so a case scripts refused saves and unreadable loads, and records each
+ * Wraps a journal store so a case scripts refused saves and refused loads, and records each
  * `save` and `load` call.
  *
  * @example
  * ```ts
- * // BUSY_ERROR: a `STORAGE` workflow error whose cause marks the refusal as retryable
  * const inner = createInMemoryWorkflowStorage()
- * const journal = new ScriptedJournalStore(inner.journal, { refusal: BUSY_ERROR, refusals: 1 })
+ * const journal = new ScriptedJournalStore(inner.journal, { refusal: BUSY_ERROR, limit: 1 })
  * const storage = { ...inner, journal } // the first save rejects, every later save stores
  * journal.saves.count // 0
  * ```
@@ -253,14 +282,15 @@ export interface JournalScript {
 export class ScriptedJournalStore implements WorkflowJournalStoreInterface {
 	/** Records the entry of each `save` call, refused or not. */
 	readonly saves: RecorderInterface<[WorkflowEntry]> = createRecorder<[WorkflowEntry]>()
-	/** Records the run id of each `load` call. */
-	readonly loads: RecorderInterface<[string]> = createRecorder<[string]>()
+	/** Records the run id and the `after` argument of each `load` call. */
+	readonly loads: RecorderInterface<[string, number | undefined]> =
+		createRecorder<[string, number | undefined]>()
 	readonly #inner: WorkflowJournalStoreInterface
-	readonly #script: JournalScript
+	readonly #options: ScriptedJournalStoreOptions
 
-	constructor(inner: WorkflowJournalStoreInterface, script: JournalScript) {
+	constructor(inner: WorkflowJournalStoreInterface, options: ScriptedJournalStoreOptions) {
 		this.#inner = inner
-		this.#script = script
+		this.#options = options
 	}
 
 	async save(entry: WorkflowEntry): Promise<void> {
@@ -268,19 +298,19 @@ export class ScriptedJournalStore implements WorkflowJournalStoreInterface {
 		const {
 			refusal,
 			event,
-			refusals = Number.POSITIVE_INFINITY,
+			limit = Number.POSITIVE_INFINITY,
 			stored,
 			owner,
 			delay,
 			gate,
-		} = this.#script
-		const scripted = this.saves.calls.filter(
+		} = this.#options
+		const matching = this.saves.calls.filter(
 			([saved]) => event === undefined || saved.event === event,
 		)
 		const matched = event === undefined || entry.event === event
-		if (refusal === undefined || !matched || scripted.length > refusals)
-			return this.#inner.save(entry)
+		if (refusal === undefined || !matched || matching.length > limit) return this.#inner.save(entry)
 		const waits = [
+			// delay-control: the delay bounds the refusal's arrival when no gate event marks the work the refusal must follow.
 			...(delay === undefined ? [] : [waitForDelay(delay)]),
 			...(gate === undefined ? [] : [waitForAbort(gate)]),
 		]
@@ -290,9 +320,9 @@ export class ScriptedJournalStore implements WorkflowJournalStoreInterface {
 	}
 
 	load(run: string, after?: number): Promise<readonly WorkflowEntry[]> {
-		this.loads.handler(run)
-		const { unreadable } = this.#script
-		return unreadable === undefined ? this.#inner.load(run, after) : Promise.reject(unreadable)
+		this.loads.handler(run, after)
+		const { loadRefusal } = this.#options
+		return loadRefusal === undefined ? this.#inner.load(run, after) : Promise.reject(loadRefusal)
 	}
 
 	remove(run: string): Promise<void> {
@@ -310,7 +340,6 @@ export class ScriptedJournalStore implements WorkflowJournalStoreInterface {
  *
  * @example
  * ```ts
- * // FULL_DISK_ERROR: the error each snapshot write rejects with
  * const inner = createInMemoryWorkflowStorage()
  * const storage = { ...inner, snapshots: new RefusingSnapshotStore(inner.snapshots, FULL_DISK_ERROR) }
  * ```

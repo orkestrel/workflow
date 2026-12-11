@@ -1463,13 +1463,24 @@ describe('isWorkflowRegistry', () => {
 })
 
 describe('isWorkflowStorage', () => {
-	it('accepts the in-memory storage the factory builds', () => {
-		expect(isWorkflowStorage(createInMemoryWorkflowStorage())).toBe(true)
+	const JOURNAL_MEMBERS = { save: Math.abs, load: Math.abs, remove: Math.abs, clear: Math.abs }
+	const STORAGE_MEMBERS = {
+		journal: JOURNAL_MEMBERS,
+		snapshots: STORE_MEMBERS,
+		jobs: JOURNAL_MEMBERS,
+	}
+
+	it('accepts the in-memory storage the factory builds, a bag of three member records, and a bag whose stores sit on a prototype', () => {
+		expect([
+			isWorkflowStorage(createInMemoryWorkflowStorage()),
+			isWorkflowStorage(STORAGE_MEMBERS),
+			isWorkflowStorage(Object.create(STORAGE_MEMBERS)),
+		]).toStrictEqual([true, true, true])
 	})
 
 	it.for<[string, unknown]>([
 		[
-			'a bag whose jobs store lacks `clear`',
+			'a bag whose jobs store is a snapshot store',
 			{ ...createInMemoryWorkflowStorage(), jobs: createInMemoryWorkflowSnapshotStore() },
 		],
 		[
@@ -1477,6 +1488,35 @@ describe('isWorkflowStorage', () => {
 			{ ...createInMemoryWorkflowStorage(), journal: { load: () => [] } },
 		],
 		['a bag without a snapshot store', { journal: createInMemoryWorkflowJournalStore() }],
+		[
+			'a bag whose journal lacks a `remove` member',
+			{ ...STORAGE_MEMBERS, journal: { save: Math.abs, load: Math.abs, clear: Math.abs } },
+		],
+		[
+			'a bag whose journal lacks a `clear` member',
+			{ ...STORAGE_MEMBERS, journal: { save: Math.abs, load: Math.abs, remove: Math.abs } },
+		],
+		[
+			'a bag whose snapshot store lacks a `delete` member',
+			{ ...STORAGE_MEMBERS, snapshots: { get: Math.abs, set: Math.abs } },
+		],
+		[
+			'a bag whose jobs store lacks a `remove` member',
+			{ ...STORAGE_MEMBERS, jobs: { save: Math.abs, load: Math.abs, clear: Math.abs } },
+		],
+		[
+			'a bag whose jobs store lacks a `clear` member',
+			{ ...STORAGE_MEMBERS, jobs: { save: Math.abs, load: Math.abs, remove: Math.abs } },
+		],
+		['an array carrying the three stores', Object.assign([], STORAGE_MEMBERS)],
+		[
+			'a bag whose `jobs` accessor throws',
+			Object.defineProperty(
+				{ journal: JOURNAL_MEMBERS, snapshots: STORE_MEMBERS },
+				'jobs',
+				UNREADABLE,
+			),
+		],
 		['a null value', null],
 	])('rejects %s', ([, value]) => {
 		expect(isWorkflowStorage(value)).toBe(false)

@@ -587,6 +587,35 @@ describe('createWorkflowRunner', () => {
 		await runner.destroy()
 	})
 
+	it('draws a distinct non-empty `owner` token for each durable runner it mounts without one, and journals every entry of a run under that token', async () => {
+		const storages = [createInMemoryWorkflowStorage(), createInMemoryWorkflowStorage()]
+		const runners = storages.map((storage) =>
+			createWorkflowRunner({ storage, functions: { compile: () => null } }),
+		)
+		const definition = {
+			id: 'release',
+			name: 'Release',
+			phases: [
+				{
+					id: 'build',
+					name: 'Build',
+					tasks: [{ id: 'compile', name: 'Compile', behavior: 'compile' }],
+				},
+			],
+		}
+		const results = await Promise.all(runners.map((runner) => runner.execute(definition)))
+		const owners = await Promise.all(
+			storages.map(async (storage) => [
+				...new Set((await storage.journal.load('release')).map((entry) => entry.owner)),
+			]),
+		)
+		expect(results.map((result) => result.durable)).toStrictEqual([true, true])
+		expect(owners.map((tokens) => tokens.length)).toStrictEqual([1, 1])
+		expect(owners.flat().every((token) => token.length > 0)).toBe(true)
+		expect(new Set(owners.flat()).size).toBe(2)
+		await Promise.all(runners.map((runner) => runner.destroy()))
+	})
+
 	it('passes the supplied clock to the runner it mounts', async () => {
 		const runner = createWorkflowRunner({ now: () => 7, functions: { compile: () => null } })
 		const result = await runner.execute({
