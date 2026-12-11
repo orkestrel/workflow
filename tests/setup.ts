@@ -1,6 +1,7 @@
 import type { LogicalDefinition, ReasonInterface } from '@orkestrel/reason'
 import type {
 	CollectionEntryInterface,
+	LifecycleInterface,
 	LifecycleStatus,
 	PhaseDefinition,
 	TaskDefinition,
@@ -8,6 +9,7 @@ import type {
 	WorkflowDefinition,
 } from '@src/core'
 import { createLogicalReasoner, createReason } from '@orkestrel/reason'
+import { createLifecycle } from '@src/core'
 
 /**
  * Creates a reason engine whose one logical reasoner answers the definition with the given id
@@ -74,6 +76,54 @@ export const DEFINITION_FIXTURE: {
 		phases: Object.freeze([PHASE_DEFINITION]),
 	}),
 })
+
+/**
+ * Holds the one built evaluator every entity test passes as its `lifecycle` option, so each tree
+ * a test builds decides through the settled tables.
+ *
+ * @example
+ * ```ts
+ * createWorkflow(definition, { lifecycle: LIFECYCLE_FIXTURE }).status // 'pending'
+ * ```
+ */
+export const LIFECYCLE_FIXTURE: LifecycleInterface = createLifecycle()
+
+/**
+ * Represents a settable clock a test owns, whose `now` method answers the held time, so a tree
+ * under test stamps each value the test chose without reading the host clock.
+ *
+ * @param value - The time in milliseconds the clock holds at construction
+ *
+ * @example
+ * ```ts
+ * const clock = new TestClock(1_000)
+ * const workflow = createWorkflow(definition, { now: () => clock.now() })
+ * clock.advance(500)
+ * clock.now() // 1_500
+ * ```
+ */
+export class TestClock {
+	#value: number
+
+	constructor(value: number) {
+		this.#value = value
+	}
+
+	/** Returns the held time in milliseconds. */
+	now(): number {
+		return this.#value
+	}
+
+	/** Replaces the held time, which can move it backward. */
+	set(value: number): void {
+		this.#value = value
+	}
+
+	/** Moves the held time forward by a span in milliseconds. */
+	advance(span: number): void {
+		this.#value += span
+	}
+}
 
 /**
  * Builds a collection entry whose `patch` method hands each applied patch to an optional handler.

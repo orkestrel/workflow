@@ -1,4 +1,10 @@
-import { buildCollectionEntry, createSubstitutedReason, DEFINITION_FIXTURE } from './setup.js'
+import {
+	buildCollectionEntry,
+	createSubstitutedReason,
+	DEFINITION_FIXTURE,
+	LIFECYCLE_FIXTURE,
+	TestClock,
+} from './setup.js'
 import {
 	createAtom,
 	createLogicalDefinition,
@@ -7,6 +13,9 @@ import {
 	createRule,
 } from '@orkestrel/reason'
 import {
+	createWorkflow,
+	isLifecycle,
+	Lifecycle,
 	phaseDefinitionContract,
 	taskDefinitionContract,
 	workflowDefinitionContract,
@@ -107,6 +116,50 @@ describe('DEFINITION_FIXTURE', () => {
 			false,
 			false,
 		])
+	})
+})
+
+describe('LIFECYCLE_FIXTURE', () => {
+	it('holds one built `Lifecycle` evaluator that answers a task transition and that every tree reads', () => {
+		expect(LIFECYCLE_FIXTURE).toBeInstanceOf(Lifecycle)
+		expect(isLifecycle(LIFECYCLE_FIXTURE)).toBe(true)
+		expect(
+			LIFECYCLE_FIXTURE.transition({ from: 'pending', event: 'start', retryable: true }),
+		).toStrictEqual({ accepted: true, to: 'running', rule: 'taskLifecycle-1' })
+		const workflow = createWorkflow(DEFINITION_FIXTURE.workflow, { lifecycle: LIFECYCLE_FIXTURE })
+		workflow.phase('build')?.task('compile')?.start()
+		expect(workflow.status).toBe('running')
+	})
+})
+
+describe('TestClock', () => {
+	it('reads the held time, replaces it through the `set` method, and moves it forward through the `advance` method', () => {
+		const clock = new TestClock(1_000)
+		expect(clock.now()).toBe(1_000)
+		clock.advance(250)
+		expect(clock.now()).toBe(1_250)
+		clock.set(500)
+		expect(clock.now()).toBe(500)
+		clock.advance(0)
+		expect(clock.now()).toBe(500)
+	})
+
+	it('keeps the time of each clock apart', () => {
+		const first = new TestClock(10)
+		const second = new TestClock(10)
+		first.advance(5)
+		expect([first.now(), second.now()]).toStrictEqual([15, 10])
+	})
+
+	it('stamps a tree with each time the test sets through the `now` option', () => {
+		const clock = new TestClock(2_000)
+		const workflow = createWorkflow(DEFINITION_FIXTURE.workflow, {
+			lifecycle: LIFECYCLE_FIXTURE,
+			now: () => clock.now(),
+		})
+		clock.advance(1_000)
+		workflow.phase('build')?.task('compile')?.start()
+		expect(workflow.snapshot()).toMatchObject({ created: 2_000, updated: 3_000 })
 	})
 })
 
