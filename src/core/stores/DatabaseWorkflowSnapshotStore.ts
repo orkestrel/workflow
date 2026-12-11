@@ -22,7 +22,7 @@ import { isWorkflowSnapshot } from '../validators.js'
  *
  * @remarks
  * - **Reads.** The `get` method reads 1 row by primary key and admits the stored snapshot before
- *   it returns it; `set` and `delete` read no row. A row that fails admission, or whose snapshot
+ *   it returns it; the `set` and `delete` methods read no row. A row that fails admission, or whose snapshot
  *   names another workflow than its key, rejects with a `RESTORE`
  *   {@link import('../errors.js').WorkflowError}, so a corrupt row stays distinct from an absent one.
  *   The database binds the `id` column to the key, so the store checks the snapshot alone.

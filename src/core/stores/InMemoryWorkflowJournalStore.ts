@@ -11,10 +11,10 @@ import { isSequence, isWorkflowEntry } from '../validators.js'
  * - **Claim.** The `save` method checks and stores an entry id in one synchronous step, so of
  *   any number of concurrent saves of one id exactly one fulfils and every other rejects with a
  *   `CLAIM` {@link import('../errors.js').WorkflowError}.
- * - **Copies.** An entry is read one time into an owned, deeply frozen JSON copy on `save`, and
- *   admitted again on `load`, so no caller shares an object with the store.
- * - **Reads.** The `load` method reads the entries of the named run and no other; `save`,
- *   `remove`, and `clear` read no entry.
+ * - **Copies.** An entry is read one time into an owned, deeply frozen JSON copy on a `save` call,
+ *   and admitted again on a `load` call, so no caller shares an object with the store.
+ * - **Reads.** The `load` method reads the entries of the named run and no other; the `save`,
+ *   `remove`, and `clear` methods read no entry.
  * - **Arguments.** A malformed entry, run id, or `after` bound rejects with an `INVARIANT`
  *   {@link import('../errors.js').WorkflowError} before the store changes.
  *

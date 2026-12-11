@@ -9,9 +9,9 @@ import { isWorkflowSnapshot } from '../validators.js'
  * life of the instance.
  *
  * @remarks
- * - **Copies.** A snapshot is read one time into an owned, deeply frozen JSON copy on `set`, and
- *   admitted again on `get`, so no caller shares an object with the store.
- * - **Reads.** The `get` method reads 1 snapshot; `set` and `delete` read none.
+ * - **Copies.** A snapshot is read one time into an owned, deeply frozen JSON copy on a `set`
+ *   call, and admitted again on a `get` call, so no caller shares an object with the store.
+ * - **Reads.** The `get` method reads 1 snapshot; the `set` and `delete` methods read none.
  * - **Arguments.** A malformed snapshot or id rejects with an `INVARIANT` {@link import('../errors.js').WorkflowError}
  *   before the store changes.
  *

@@ -23,7 +23,7 @@ const ABSOLUTE_GROWTH_BAR = 2.5
 // Large enough that the planted quadratic control reads past the bar on both drivers.
 const BASE_COUNT = 200
 // An odd count of kept rounds, so each median is one sample.
-const ROUNDS = 7
+const BENCH_ROUNDS = 7
 const scratch = createScratch({ prefix: 'wf-journal-bench-' })
 afterAll(() => scratch.destroy())
 
@@ -68,7 +68,7 @@ it.for(BENCH_DRIVERS)(
 		const samples = new Map<string, number[]>(BENCH_SIDES.map((side) => [side.name, []]))
 		// Sides run interleaved, one sample each per round and in a rotated order, so host drift and
 		// position reach every side alike; the first round warms the driver and is discarded.
-		for (const round of Array(ROUNDS + 1).keys()) {
+		for (const round of Array(BENCH_ROUNDS + 1).keys()) {
 			const shift = round % BENCH_SIDES.length
 			for (const side of [...BENCH_SIDES.slice(shift), ...BENCH_SIDES.slice(0, shift)]) {
 				const result = await bench(`${name} ${side.name}`, {}, async () => {
@@ -99,7 +99,8 @@ it.for(BENCH_DRIVERS)(
 		const readings = new Map(
 			[...samples].map(([side, list]) => [
 				side,
-				list.toSorted((left, right) => left - right)[Math.floor((ROUNDS - 1) / 2)] ?? Number.NaN,
+				list.toSorted((left, right) => left - right)[Math.floor((BENCH_ROUNDS - 1) / 2)] ??
+					Number.NaN,
 			]),
 		)
 		const [
@@ -120,7 +121,7 @@ it.for(BENCH_DRIVERS)(
 			`journal ${name} ${JSON.stringify({ medians: Object.fromEntries(readings), kept, spread, growth, driverGrowth, control })}`,
 			'reading',
 		)
-		expect(kept).toStrictEqual(BENCH_SIDES.map(() => ROUNDS))
+		expect(kept).toStrictEqual(BENCH_SIDES.map(() => BENCH_ROUNDS))
 		expect({
 			growthUnderBar: matchesGrowthBar(growth, driverGrowth, spread),
 			controlOverBar: !matchesGrowthBar(control, driverGrowth, spread),

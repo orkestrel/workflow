@@ -11,18 +11,18 @@ import { registerHooks } from 'node:module'
 import { createInterface } from 'node:readline'
 
 // Core sources import each other by their emitted `.js` names; the child runs the `.ts` sources.
-const SOURCES = new URL('../../src/', import.meta.url).href
+const SOURCE_ROOT = new URL('../../src/', import.meta.url).href
 registerHooks({
 	resolve: (specifier, context, nextResolve) =>
 		specifier.startsWith('.') &&
 		specifier.endsWith('.js') &&
-		context.parentURL?.startsWith(SOURCES) === true
+		context.parentURL?.startsWith(SOURCE_ROOT) === true
 			? nextResolve(`${specifier.slice(0, -3)}.ts`, context)
 			: nextResolve(specifier, context),
 })
 
 // Bounds the repeats of one write, so a write that never settles reports `exhausted`.
-const ATTEMPTS = 100_000
+const CLAIM_ATTEMPTS = 100_000
 const BUDGET_MS = 60_000
 const [path = '', owner = '', count = '0', mode = 'add'] = process.argv.slice(2)
 const { createDatabase, isDatabaseError } = await import('@orkestrel/database')
@@ -89,7 +89,7 @@ for (const key of Array(Number(count)).keys()) {
 			return record.outcome
 		},
 		(settled) => settled !== 'retry',
-		{ attempts: ATTEMPTS, budget: BUDGET_MS, interval: 0 },
+		{ attempts: CLAIM_ATTEMPTS, budget: BUDGET_MS, interval: 0 },
 	).catch(() => 'exhausted')
 	outcomes.push(outcome)
 }

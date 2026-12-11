@@ -26,13 +26,11 @@ import { isSequence, isWorkflowEntry } from '../validators.js'
  * - **Reads.** The `load` method makes one ranged read of the run's rows past the `after` bound,
  *   in ascending id order, and admits every row before it returns any. The in-memory and JSON
  *   drivers answer that read by scanning every row of the table (on database 0.0.35, a read
- *   returning 7 of 49 rows scans all 49). The SQLite driver returns the run's rows and no other,
- *   and its engine searches the primary-key index from the lower `id` bound to the end of the
- *   table, because the database compiles the upper bound with an `IS NULL` alternative that the
- *   planner does not use to stop. The `remove` method reads every key of the table and no row
- *   value. The `save` and `clear` methods read no row.
+ *   returning 7 of 49 rows scans all 49). The SQLite driver returns the run's rows and no other.
+ *   The `remove` method reads every key of the table and no row value. The `save` and `clear`
+ *   methods read no row.
  * - **Corruption.** A row that fails admission, or whose key columns disagree with its entry,
- *   rejects `load` with a `RESTORE` {@link import('../errors.js').WorkflowError}; no row is skipped. The `remove` method
+ *   rejects a `load` call with a `RESTORE` {@link import('../errors.js').WorkflowError}; no row is skipped. The `remove` method
  *   reads keys alone, so it drops a run holding a corrupt row.
  * - **Faults.** Every other database refusal rejects with a `STORAGE` {@link import('../errors.js').WorkflowError}
  *   that keeps the refusal, and its `context.retryable` field, as `cause`.
@@ -84,9 +82,8 @@ export class DatabaseWorkflowJournalStore implements WorkflowJournalStoreInterfa
 	 *
 	 * @remarks
 	 * Reads the run's rows past the `after` bound in one ranged read: every row of the table on the
-	 * in-memory and JSON drivers, and the returned rows alone on the SQLite driver, whose engine
-	 * searches the primary-key index from the lower `id` bound. Admits every row before it returns
-	 * any.
+	 * in-memory and JSON drivers, and the returned rows alone on the SQLite driver. Admits every
+	 * row before it returns any.
 	 *
 	 * @param run - The run id to read
 	 * @param after - The `after` bound: the last sequence the caller holds. Default: every entry

@@ -11,10 +11,10 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it, onTestFinished } from 'vitest'
 
-const CLAIMANT = fileURLToPath(new URL('../../fixtures/claimant.ts', import.meta.url))
+const CLAIMANT_PATH = fileURLToPath(new URL('../../fixtures/claimant.ts', import.meta.url))
 // Enough processes to contend on every key, and enough keys that one lost claim surfaces.
-const WRITERS = 4
-const KEYS = 300
+const WRITER_COUNT = 4
+const KEY_COUNT = 300
 const READY_BUDGET_MS = 30_000
 const EXIT_BUDGET_MS = 170_000
 
@@ -45,17 +45,17 @@ describe('cross-process journal claim', { timeout: 180_000 }, () => {
 				child: ChildProcessByStdio<Writable, Readable, null>
 				exit: Promise<{ code: number | null; text: string }>
 			}> = []
-			for (const index of Array(WRITERS).keys()) {
+			for (const index of Array(WRITER_COUNT).keys()) {
 				const child = spawn(
 					process.execPath,
-					[CLAIMANT, path, `writer-${index}`, String(KEYS), mode],
+					[CLAIMANT_PATH, path, `writer-${index}`, String(KEY_COUNT), mode],
 					{ stdio: ['pipe', 'pipe', 'inherit'] },
 				)
 				onTestFinished(() => terminateChild(child))
 				child.stdout.setEncoding('utf8')
 				const chunks = createRecorder<[string]>()
 				child.stdout.on('data', chunks.handler)
-				// A writer that exits before the start line refuses that write; its exit code reports it.
+				// A writer that exits before its ready line closes its input; the ready wait then fails on its budget and names that writer.
 				child.stdin.on('error', () => undefined)
 				const exit = waitForEvent(
 					(listener: (code: number | null) => void) => {
@@ -90,7 +90,7 @@ describe('cross-process journal claim', { timeout: 180_000 }, () => {
 			onTestFinished(() => reader.close())
 			const rows = await reader.table('entries').records()
 			const patterns = new Set(
-				[...Array(KEYS).keys()].map((key) =>
+				[...Array(KEY_COUNT).keys()].map((key) =>
 					reports
 						.map((report) => report.outcomes[key])
 						.toSorted()
@@ -98,7 +98,7 @@ describe('cross-process journal claim', { timeout: 180_000 }, () => {
 				),
 			)
 			const winners = new Map(
-				[...Array(KEYS).keys()].map((key) => [
+				[...Array(KEY_COUNT).keys()].map((key) => [
 					`run-${key}`,
 					reports.flatMap((report) => (report.outcomes[key] === 'won' ? [report.owner] : [])),
 				]),
@@ -108,14 +108,14 @@ describe('cross-process journal claim', { timeout: 180_000 }, () => {
 				(row) =>
 					!isWorkflowEntry(row.entry) || !(winners.get(row.run) ?? []).includes(row.entry.owner),
 			).length
-			expect(reports.map((report) => report.escaped)).toStrictEqual(Array(WRITERS).fill([]))
+			expect(reports.map((report) => report.escaped)).toStrictEqual(Array(WRITER_COUNT).fill([]))
 			expect({ mode, patterns: [...patterns], shared: sharedKeys > 0, strays }).toStrictEqual({
 				mode,
 				patterns: [pattern],
 				shared,
 				strays: 0,
 			})
-			expect(rows).toHaveLength(KEYS)
+			expect(rows).toHaveLength(KEY_COUNT)
 		},
 	)
 })
