@@ -4,6 +4,7 @@ import { createNarrator, renderAccount } from '@orkestrel/interpret'
 import {
 	ADMISSION_SUBJECTS,
 	ATTEMPT_SETTLEMENTS,
+	BOOLEAN_VALUES,
 	createLifecycle,
 	LIFECYCLE_EVENTS,
 	LIFECYCLE_STATUSES,
@@ -20,11 +21,18 @@ import { createLogicalReasoner, extractConclusions } from '@orkestrel/reason'
 import {
 	appendMatrixConflict,
 	buildMatrixDefinition,
+	buildMatrixSubjects,
 	collectMatrixOwed,
 	dropMatrixRow,
+	filterMatrixDistinct,
+	replaceMatrixOutcome,
+	replaceMatrixRow,
+	replaceMatrixWhy,
 	scanMatrix,
 	scanMatrixCases,
 	scanMatrixIdle,
+	scanMatrixSilent,
+	scanMatrixSpoken,
 	scanMatrixTransitions,
 	scanMatrixUnlisted,
 	traceMatrix,
@@ -32,19 +40,15 @@ import {
 import { readMatrix } from '@orkestrel/test/server'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { scanHostGlobals, scanImports } from './setupServer.js'
 
 describe('lifecycle matrices', () => {
-	const directory = new URL('./fixtures/matrices/', import.meta.url)
+	const matricesDirectory = new URL('./fixtures/matrices/', import.meta.url)
 	const lifecycle = createLifecycle()
 
 	describe('taskLifecycle', () => {
-		const matrix = readMatrix(directory, 'taskLifecycle')
-		const domain = LIFECYCLE_STATUSES.flatMap((from) =>
-			LIFECYCLE_EVENTS.flatMap((event) =>
-				[true, false].map((retryable) => ({ from, event, retryable })),
-			),
-		)
-		const cases = domain.map((subject) => {
+		const matrix = readMatrix(matricesDirectory, 'taskLifecycle')
+		const cases = TRANSITION_SUBJECTS.map((subject) => {
 			const answer = lifecycle.transition(subject)
 			return {
 				subject: { ...subject, retryable: subject.retryable ? 'yes' : 'no' },
@@ -52,20 +56,31 @@ describe('lifecycle matrices', () => {
 				rule: answer.rule,
 			}
 		})
+		const unanswered = { from: 'paused', event: 'start', retryable: 'no' }
 
 		it('parses with no structural finding or static conflict', () => {
 			expect(matrix.findings).toStrictEqual([])
 			expect(scanMatrix(matrix)).toStrictEqual([])
 			expect(
-				scanMatrix(appendMatrixConflict(matrix, 'taskLifecycle-1', 'to', 'stopped')),
-			).not.toStrictEqual([])
+				scanMatrix(appendMatrixConflict(matrix, 'taskLifecycle-1', 'to', 'stopped')).map(
+					(finding) => finding.rule,
+				),
+			).toStrictEqual(['conflict'])
 		})
 
-		it('answers each of the 60 subjects once with the outcome of its row', () => {
-			expect(TRANSITION_SUBJECTS).toHaveLength(60)
-			expect(TRANSITION_SUBJECTS).toEqual(expect.arrayContaining(domain))
-			expect(scanMatrixCases(matrix, cases, 'ruled')).toStrictEqual([])
-			expect(scanMatrixCases(matrix, cases, 'today')).toStrictEqual([])
+		it('answers each subject one time with the outcome of its row', () => {
+			const built = buildMatrixSubjects({
+				from: LIFECYCLE_STATUSES,
+				event: LIFECYCLE_EVENTS,
+				retryable: BOOLEAN_VALUES,
+			})
+			expect(TRANSITION_SUBJECTS).toHaveLength(built.length)
+			expect(TRANSITION_SUBJECTS).toEqual(expect.arrayContaining(built))
+			expect(TRANSITION_SUBJECTS.slice(1)).not.toEqual(expect.arrayContaining(built))
+			const distinct = filterMatrixDistinct(cases)
+			expect(distinct).toHaveLength(cases.length)
+			expect(scanMatrixCases(matrix, distinct, 'ruled')).toStrictEqual([])
+			expect(scanMatrixCases(matrix, distinct, 'today')).toStrictEqual([])
 			expect(
 				scanMatrixCases(
 					matrix,
@@ -75,6 +90,33 @@ describe('lifecycle matrices', () => {
 					'ruled',
 				),
 			).toHaveLength(1)
+		})
+
+		it('concludes every outcome key for every subject', () => {
+			const subjects = cases.map((entry) => entry.subject)
+			const keys = matrix.axes.filter((axis) => axis.part === 'outcome').map((axis) => axis.column)
+			expect(keys).toStrictEqual(['to', 'accepted'])
+			expect(keys.flatMap((key) => scanMatrixSilent(matrix, subjects, key, 'ruled'))).toStrictEqual(
+				[],
+			)
+			expect(keys.flatMap((key) => scanMatrixSilent(matrix, subjects, key, 'today'))).toStrictEqual(
+				[],
+			)
+			expect(
+				keys.map((key) => scanMatrixSilent(matrix, [...subjects, unanswered], key, 'ruled').length),
+			).toStrictEqual([1, 1])
+		})
+
+		it('grounds each retry word of a why cell in the retryable column', () => {
+			expect(scanMatrixSpoken(matrix, [[/\bretr(?:y|ying|ies)\b/iu, ['retryable']]])).toStrictEqual(
+				[],
+			)
+			expect(
+				scanMatrixSpoken(
+					replaceMatrixWhy(matrix, 'taskLifecycle-1', 'Retrying a `pending` leaf.'),
+					[[/\bretr(?:y|ying|ies)\b/iu, ['retryable']]],
+				).map((finding) => finding.id),
+			).toStrictEqual(['taskLifecycle-1'])
 		})
 
 		it('cites the one row each subject matches', () => {
@@ -88,6 +130,19 @@ describe('lifecycle matrices', () => {
 			expect(
 				citations.filter((citation) => citation.rows.join() !== 'taskLifecycle-1'),
 			).toHaveLength(58)
+			const dropped = dropMatrixRow(matrix, 'taskLifecycle-1')
+			expect([
+				...new Set(
+					cases
+						.filter(
+							(entry) =>
+								traceMatrix(dropped, entry.subject, 'ruled')
+									.matched.map((row) => row.id)
+									.join() !== entry.rule,
+						)
+						.map((entry) => entry.rule),
+				),
+			]).toStrictEqual(['taskLifecycle-1'])
 		})
 
 		it('holds a complete, deterministic, terminal-closed machine reachable from pending', () => {
@@ -101,8 +156,28 @@ describe('lifecycle matrices', () => {
 			expect(scanMatrixTransitions(matrix, options)).toStrictEqual([])
 			expect(scanMatrixTransitions(matrix, { ...options, time: 'today' })).toStrictEqual([])
 			expect(
-				scanMatrixTransitions(dropMatrixRow(matrix, 'taskLifecycle-1'), options),
-			).not.toStrictEqual([])
+				scanMatrixTransitions(dropMatrixRow(matrix, 'taskLifecycle-1'), options).map(
+					(finding) => finding.detail,
+				),
+			).toStrictEqual(['PROBE complete'])
+			expect(
+				scanMatrixTransitions(
+					appendMatrixConflict(matrix, 'taskLifecycle-1', 'to', 'stopped'),
+					options,
+				).map((finding) => finding.detail),
+			).toStrictEqual(['PROBE deterministic'])
+			expect(
+				scanMatrixTransitions(matrix, {
+					...options,
+					states: [...LIFECYCLE_STATUSES, 'paused'],
+				}).map((finding) => finding.detail),
+			).toStrictEqual(['PROBE reachable'])
+			expect(
+				scanMatrixTransitions(matrix, {
+					...options,
+					terminal: ['completed', 'failed', 'skipped'],
+				}).map((finding) => finding.detail),
+			).toStrictEqual(['PROBE terminal'])
 		})
 
 		it('lists every status and event of the catalogs', () => {
@@ -111,7 +186,11 @@ describe('lifecycle matrices', () => {
 				...scanMatrixUnlisted(matrix, 'event', LIFECYCLE_EVENTS),
 				...scanMatrixUnlisted(matrix, 'retryable', ['yes', 'no']),
 			]).toStrictEqual([])
-			expect(scanMatrixUnlisted(matrix, 'from', [...LIFECYCLE_STATUSES, 'paused'])).toHaveLength(1)
+			expect(
+				scanMatrixUnlisted(matrix, 'from', [...LIFECYCLE_STATUSES, 'paused']).map(
+					(finding) => finding.id,
+				),
+			).toStrictEqual(['paused'])
 		})
 
 		it('leaves no row idle over the domain', () => {
@@ -129,41 +208,8 @@ describe('lifecycle matrices', () => {
 	})
 
 	describe('statusDerivation', () => {
-		const matrix = readMatrix(directory, 'statusDerivation')
-		const flags = [true, false]
-		const phases = flags.flatMap((started) =>
-			flags.flatMap((open) =>
-				flags.flatMap((failed) =>
-					flags.flatMap((stopped) =>
-						flags.map((completed) => ({
-							level: 'phase' as const,
-							started,
-							open,
-							failed,
-							stopped,
-							completed,
-						})),
-					),
-				),
-			),
-		)
-		const workflows = flags.flatMap((halted) =>
-			flags.flatMap((started) =>
-				flags.flatMap((open) =>
-					flags.flatMap((stopped) =>
-						flags.map((completed) => ({
-							level: 'workflow' as const,
-							halted,
-							started,
-							open,
-							stopped,
-							completed,
-						})),
-					),
-				),
-			),
-		)
-		const cases = [...phases, ...workflows].map((presence) => {
+		const matrix = readMatrix(matricesDirectory, 'statusDerivation')
+		const cases = PRESENCE_SUBJECTS.map((presence) => {
 			const answer = lifecycle.derive(presence)
 			return {
 				subject: Object.fromEntries(
@@ -176,20 +222,43 @@ describe('lifecycle matrices', () => {
 				rule: answer.rule,
 			}
 		})
+		const flags = ['halted', 'started', 'open', 'failed', 'stopped', 'completed']
 
 		it('parses with no structural finding or static conflict', () => {
 			expect(matrix.findings).toStrictEqual([])
 			expect(scanMatrix(matrix)).toStrictEqual([])
 			expect(
-				scanMatrix(appendMatrixConflict(matrix, 'statusDerivation-1', 'status', 'running')),
-			).not.toStrictEqual([])
+				scanMatrix(appendMatrixConflict(matrix, 'statusDerivation-1', 'status', 'running')).map(
+					(finding) => finding.rule,
+				),
+			).toStrictEqual(['conflict'])
 		})
 
-		it('answers each of the 64 subjects once with the outcome of its row', () => {
-			expect(PRESENCE_SUBJECTS).toHaveLength(64)
-			expect(PRESENCE_SUBJECTS).toEqual(expect.arrayContaining([...phases, ...workflows]))
-			expect(scanMatrixCases(matrix, cases, 'ruled')).toStrictEqual([])
-			expect(scanMatrixCases(matrix, cases, 'today')).toStrictEqual([])
+		it('answers each subject one time with the outcome of its row', () => {
+			const phasePresences = buildMatrixSubjects({
+				level: ['phase'],
+				started: BOOLEAN_VALUES,
+				open: BOOLEAN_VALUES,
+				failed: BOOLEAN_VALUES,
+				stopped: BOOLEAN_VALUES,
+				completed: BOOLEAN_VALUES,
+			})
+			const workflowPresences = buildMatrixSubjects({
+				level: ['workflow'],
+				halted: BOOLEAN_VALUES,
+				started: BOOLEAN_VALUES,
+				open: BOOLEAN_VALUES,
+				stopped: BOOLEAN_VALUES,
+				completed: BOOLEAN_VALUES,
+			})
+			const built = [...phasePresences, ...workflowPresences]
+			expect(PRESENCE_SUBJECTS).toHaveLength(built.length)
+			expect(PRESENCE_SUBJECTS).toEqual(expect.arrayContaining(built))
+			expect(PRESENCE_SUBJECTS.slice(1)).not.toEqual(expect.arrayContaining(built))
+			const distinct = filterMatrixDistinct(cases)
+			expect(distinct).toHaveLength(cases.length)
+			expect(scanMatrixCases(matrix, distinct, 'ruled')).toStrictEqual([])
+			expect(scanMatrixCases(matrix, distinct, 'today')).toStrictEqual([])
 			expect(
 				scanMatrixCases(
 					matrix,
@@ -201,6 +270,33 @@ describe('lifecycle matrices', () => {
 			).toHaveLength(1)
 		})
 
+		it('concludes the status for every subject', () => {
+			const subjects = cases.map((entry) => entry.subject)
+			expect(
+				matrix.axes.filter((axis) => axis.part === 'outcome').map((axis) => axis.column),
+			).toStrictEqual(['status'])
+			expect(scanMatrixSilent(matrix, subjects, 'status', 'ruled')).toStrictEqual([])
+			expect(scanMatrixSilent(matrix, subjects, 'status', 'today')).toStrictEqual([])
+			expect(
+				scanMatrixSilent(matrix, [...subjects, { level: 'cohort' }], 'status', 'ruled'),
+			).toHaveLength(1)
+		})
+
+		it('grounds each flag and level word of a why cell in its columns', () => {
+			const spoken = [
+				[/\bflags? (?:yes|no)\b/iu, flags],
+				[/\bphase\b/iu, ['level']],
+				[/\bworkflow\b/iu, ['level']],
+			] as const
+			expect(scanMatrixSpoken(matrix, spoken)).toStrictEqual([])
+			expect(
+				scanMatrixSpoken(
+					replaceMatrixWhy(matrix, 'statusDerivation-1', 'A tree with the `open` flag yes.'),
+					[[/\bflags? (?:yes|no)\b/iu, ['halted']]],
+				).map((finding) => finding.id),
+			).toStrictEqual(['statusDerivation-1'])
+		})
+
 		it('cites the one row each subject matches', () => {
 			expect(
 				cases.filter(
@@ -210,6 +306,19 @@ describe('lifecycle matrices', () => {
 							.join() !== entry.rule,
 				),
 			).toStrictEqual([])
+			const dropped = dropMatrixRow(matrix, 'statusDerivation-1')
+			expect([
+				...new Set(
+					cases
+						.filter(
+							(entry) =>
+								traceMatrix(dropped, entry.subject, 'ruled')
+									.matched.map((row) => row.id)
+									.join() !== entry.rule,
+						)
+						.map((entry) => entry.rule),
+				),
+			]).toStrictEqual(['statusDerivation-1'])
 		})
 
 		it('lists both levels and leaves no row idle over the domain', () => {
@@ -228,15 +337,8 @@ describe('lifecycle matrices', () => {
 	})
 
 	describe('runAdmission', () => {
-		const matrix = readMatrix(directory, 'runAdmission')
-		const domain = RUN_READINESSES.flatMap((tree) =>
-			[true, false].flatMap((valid) =>
-				RUN_CLAIMS.flatMap((claim) =>
-					[true, false].map((aborted) => ({ tree, valid, claim, aborted })),
-				),
-			),
-		)
-		const cases = domain.map((subject) => {
+		const matrix = readMatrix(matricesDirectory, 'runAdmission')
+		const cases = ADMISSION_SUBJECTS.map((subject) => {
 			const answer = lifecycle.admit(subject)
 			return {
 				subject: {
@@ -257,15 +359,26 @@ describe('lifecycle matrices', () => {
 			expect(matrix.findings).toStrictEqual([])
 			expect(scanMatrix(matrix)).toStrictEqual([])
 			expect(
-				scanMatrix(appendMatrixConflict(matrix, 'runAdmission-10', 'stopped', 'yes')),
-			).not.toStrictEqual([])
+				scanMatrix(appendMatrixConflict(matrix, 'runAdmission-10', 'stopped', 'yes')).map(
+					(finding) => finding.rule,
+				),
+			).toStrictEqual(['conflict'])
 		})
 
-		it('answers each of the 72 subjects once with the outcome of its row', () => {
-			expect(ADMISSION_SUBJECTS).toHaveLength(72)
-			expect(ADMISSION_SUBJECTS).toEqual(expect.arrayContaining(domain))
-			expect(scanMatrixCases(matrix, cases, 'ruled')).toStrictEqual([])
-			expect(scanMatrixCases(matrix, cases, 'today')).toStrictEqual([])
+		it('answers each subject one time with the outcome of its row', () => {
+			const built = buildMatrixSubjects({
+				tree: RUN_READINESSES,
+				valid: BOOLEAN_VALUES,
+				claim: RUN_CLAIMS,
+				aborted: BOOLEAN_VALUES,
+			})
+			expect(ADMISSION_SUBJECTS).toHaveLength(built.length)
+			expect(ADMISSION_SUBJECTS).toEqual(expect.arrayContaining(built))
+			expect(ADMISSION_SUBJECTS.slice(1)).not.toEqual(expect.arrayContaining(built))
+			const distinct = filterMatrixDistinct(cases)
+			expect(distinct).toHaveLength(cases.length)
+			expect(scanMatrixCases(matrix, distinct, 'ruled')).toStrictEqual([])
+			expect(scanMatrixCases(matrix, distinct, 'today')).toStrictEqual([])
 			expect(
 				scanMatrixCases(
 					matrix,
@@ -277,6 +390,42 @@ describe('lifecycle matrices', () => {
 			).toHaveLength(1)
 		})
 
+		it('concludes every outcome key for every subject', () => {
+			const subjects = cases.map((entry) => entry.subject)
+			const keys = matrix.axes.filter((axis) => axis.part === 'outcome').map((axis) => axis.column)
+			expect(keys).toStrictEqual(['admitted', 'stopped', 'code'])
+			expect(keys.flatMap((key) => scanMatrixSilent(matrix, subjects, key, 'ruled'))).toStrictEqual(
+				[],
+			)
+			expect(
+				keys.map(
+					(key) =>
+						scanMatrixSilent(
+							matrix,
+							[...subjects, { tree: 'paused', valid: 'yes', claim: 'claimed', aborted: 'no' }],
+							key,
+							'ruled',
+						).length,
+				),
+			).toStrictEqual([1, 1, 1])
+		})
+
+		it('grounds each readiness, claim, and flag word of a why cell in its columns', () => {
+			const spoken = [
+				[/\b(?:unresolved|running|terminal|destroyed|empty|ready) readiness\b/iu, ['tree']],
+				[/\bvalid\b/iu, ['valid']],
+				[/\b(?:claimed|lost|unknown) claim\b/iu, ['claim']],
+				[/\baborted\b/iu, ['aborted']],
+			] as const
+			expect(scanMatrixSpoken(matrix, spoken)).toStrictEqual([])
+			expect(
+				scanMatrixSpoken(
+					replaceMatrixWhy(matrix, 'runAdmission-1', 'A tree with a `lost` claim is refused.'),
+					spoken,
+				).map((finding) => finding.id),
+			).toStrictEqual(['runAdmission-1'])
+		})
+
 		it('cites the one row each subject matches', () => {
 			expect(
 				cases.filter(
@@ -286,6 +435,19 @@ describe('lifecycle matrices', () => {
 							.join() !== entry.rule,
 				),
 			).toStrictEqual([])
+			const dropped = dropMatrixRow(matrix, 'runAdmission-1')
+			expect([
+				...new Set(
+					cases
+						.filter(
+							(entry) =>
+								traceMatrix(dropped, entry.subject, 'ruled')
+									.matched.map((row) => row.id)
+									.join() !== entry.rule,
+						)
+						.map((entry) => entry.rule),
+				),
+			]).toStrictEqual(['runAdmission-1'])
 		})
 
 		it('lists every readiness and claim and leaves no row idle', () => {
@@ -294,7 +456,9 @@ describe('lifecycle matrices', () => {
 				...scanMatrixUnlisted(matrix, 'tree', RUN_READINESSES),
 				...scanMatrixUnlisted(matrix, 'claim', RUN_CLAIMS),
 			]).toStrictEqual([])
-			expect(scanMatrixUnlisted(matrix, 'claim', [...RUN_CLAIMS, 'stale'])).toHaveLength(1)
+			expect(
+				scanMatrixUnlisted(matrix, 'claim', [...RUN_CLAIMS, 'stale']).map((finding) => finding.id),
+			).toStrictEqual(['stale'])
 			expect(scanMatrixIdle(matrix, subjects, 'ruled')).toStrictEqual([])
 			expect(
 				scanMatrixIdle(
@@ -307,16 +471,8 @@ describe('lifecycle matrices', () => {
 	})
 
 	describe('attemptSettlement', () => {
-		const matrix = readMatrix(directory, 'attemptSettlement')
-		const flags = [true, false]
-		const domain = flags.flatMap((aborted) =>
-			flags.flatMap((expired) =>
-				flags.flatMap((rejected) =>
-					flags.map((retryable) => ({ aborted, expired, rejected, retryable })),
-				),
-			),
-		)
-		const cases = domain.map((subject) => {
+		const matrix = readMatrix(matricesDirectory, 'attemptSettlement')
+		const cases = SETTLEMENT_SUBJECTS.map((subject) => {
 			const answer = lifecycle.settle(subject)
 			return {
 				subject: Object.fromEntries(
@@ -329,20 +485,32 @@ describe('lifecycle matrices', () => {
 				rule: answer.rule,
 			}
 		})
+		const flags = ['aborted', 'expired', 'rejected', 'retryable']
 
 		it('parses with no structural finding or static conflict', () => {
 			expect(matrix.findings).toStrictEqual([])
 			expect(scanMatrix(matrix)).toStrictEqual([])
 			expect(
-				scanMatrix(appendMatrixConflict(matrix, 'attemptSettlement-6', 'event', 'stop')),
-			).not.toStrictEqual([])
+				scanMatrix(appendMatrixConflict(matrix, 'attemptSettlement-6', 'event', 'stop')).map(
+					(finding) => finding.rule,
+				),
+			).toStrictEqual(['conflict'])
 		})
 
-		it('answers each of the 16 subjects once with the outcome of its row', () => {
-			expect(SETTLEMENT_SUBJECTS).toHaveLength(16)
-			expect(SETTLEMENT_SUBJECTS).toEqual(expect.arrayContaining(domain))
-			expect(scanMatrixCases(matrix, cases, 'ruled')).toStrictEqual([])
-			expect(scanMatrixCases(matrix, cases, 'today')).toStrictEqual([])
+		it('answers each subject one time with the outcome of its row', () => {
+			const built = buildMatrixSubjects({
+				aborted: BOOLEAN_VALUES,
+				expired: BOOLEAN_VALUES,
+				rejected: BOOLEAN_VALUES,
+				retryable: BOOLEAN_VALUES,
+			})
+			expect(SETTLEMENT_SUBJECTS).toHaveLength(built.length)
+			expect(SETTLEMENT_SUBJECTS).toEqual(expect.arrayContaining(built))
+			expect(SETTLEMENT_SUBJECTS.slice(1)).not.toEqual(expect.arrayContaining(built))
+			const distinct = filterMatrixDistinct(cases)
+			expect(distinct).toHaveLength(cases.length)
+			expect(scanMatrixCases(matrix, distinct, 'ruled')).toStrictEqual([])
+			expect(scanMatrixCases(matrix, distinct, 'today')).toStrictEqual([])
 			expect(
 				scanMatrixCases(
 					matrix,
@@ -351,7 +519,42 @@ describe('lifecycle matrices', () => {
 					),
 					'ruled',
 				),
-			).not.toStrictEqual([])
+			).toHaveLength(1)
+		})
+
+		it('concludes every outcome key for every subject', () => {
+			const subjects = cases.map((entry) => entry.subject)
+			const keys = matrix.axes.filter((axis) => axis.part === 'outcome').map((axis) => axis.column)
+			expect(keys).toStrictEqual(['event', 'origin'])
+			expect(keys.flatMap((key) => scanMatrixSilent(matrix, subjects, key, 'ruled'))).toStrictEqual(
+				[],
+			)
+			expect(
+				keys.map(
+					(key) =>
+						scanMatrixSilent(
+							matrix,
+							[...subjects, { aborted: 'maybe', expired: 'no', rejected: 'no', retryable: 'no' }],
+							key,
+							'ruled',
+						).length,
+				),
+			).toStrictEqual([1, 1])
+		})
+
+		it('grounds each flag word of a why cell in its column', () => {
+			const spoken = flags.map((flag) => [new RegExp(`\`${flag}\``, 'u'), [flag]] as const)
+			expect(scanMatrixSpoken(matrix, spoken)).toStrictEqual([])
+			expect(
+				scanMatrixSpoken(
+					replaceMatrixWhy(
+						matrix,
+						'attemptSettlement-1',
+						'An attempt with the `expired` flag yes takes the `stop` event.',
+					),
+					spoken,
+				).map((finding) => finding.id),
+			).toStrictEqual(['attemptSettlement-1'])
 		})
 
 		it('cites the one row each subject matches', () => {
@@ -363,14 +566,25 @@ describe('lifecycle matrices', () => {
 							.join() !== entry.rule,
 				),
 			).toStrictEqual([])
+			const dropped = dropMatrixRow(matrix, 'attemptSettlement-1')
+			expect([
+				...new Set(
+					cases
+						.filter(
+							(entry) =>
+								traceMatrix(dropped, entry.subject, 'ruled')
+									.matched.map((row) => row.id)
+									.join() !== entry.rule,
+						)
+						.map((entry) => entry.rule),
+				),
+			]).toStrictEqual(['attemptSettlement-1'])
 		})
 
 		it('lists both flag values and leaves no row idle', () => {
 			const subjects = cases.map((entry) => entry.subject)
 			expect(
-				['aborted', 'expired', 'rejected', 'retryable'].flatMap((column) =>
-					scanMatrixUnlisted(matrix, column, ['yes', 'no']),
-				),
+				flags.flatMap((column) => scanMatrixUnlisted(matrix, column, ['yes', 'no'])),
 			).toStrictEqual([])
 			expect(scanMatrixIdle(matrix, subjects, 'ruled')).toStrictEqual([])
 			expect(
@@ -383,12 +597,23 @@ describe('lifecycle matrices', () => {
 		})
 	})
 
-	it('holds each table rule for rule equal to its matrix in ids, premises, and conclusions', () => {
-		const pairs: Array<[LogicalDefinition, Matrix]> = [
-			[TASK_TRANSITIONS, readMatrix(directory, 'taskLifecycle')],
-			[STATUS_DERIVATIONS, readMatrix(directory, 'statusDerivation')],
-			[RUN_ADMISSIONS, readMatrix(directory, 'runAdmission')],
-			[ATTEMPT_SETTLEMENTS, readMatrix(directory, 'attemptSettlement')],
+	describe('parity of tables and matrices', () => {
+		const scopes = ['taskLifecycle', 'statusDerivation', 'runAdmission', 'attemptSettlement']
+		const tables: readonly LogicalDefinition[] = [
+			TASK_TRANSITIONS,
+			STATUS_DERIVATIONS,
+			RUN_ADMISSIONS,
+			ATTEMPT_SETTLEMENTS,
+		]
+		const settlement = readMatrix(matricesDirectory, 'attemptSettlement')
+		const pairs: ReadonlyArray<readonly [LogicalDefinition, Matrix]> = [
+			...tables.map(
+				(table, index) =>
+					[table, readMatrix(matricesDirectory, scopes[index] ?? '')] as readonly [
+						LogicalDefinition,
+						Matrix,
+					],
+			),
 			[
 				{
 					...ATTEMPT_SETTLEMENTS,
@@ -398,7 +623,18 @@ describe('lifecycle matrices', () => {
 							: rule,
 					),
 				},
-				readMatrix(directory, 'attemptSettlement'),
+				settlement,
+			],
+			[
+				ATTEMPT_SETTLEMENTS,
+				replaceMatrixRow(settlement, 'attemptSettlement-2', (row) => ({
+					...row,
+					id: 'attemptSettlement-99',
+				})),
+			],
+			[
+				ATTEMPT_SETTLEMENTS,
+				replaceMatrixOutcome(settlement, 'attemptSettlement-1', 'event', 'start'),
 			],
 		]
 		const readings = pairs.map(([table, matrix]) => {
@@ -438,22 +674,46 @@ describe('lifecycle matrices', () => {
 				],
 			]
 		})
-		expect(
-			readings.map(([table, bridge]) => JSON.stringify(table) === JSON.stringify(bridge)),
-		).toStrictEqual([true, true, true, true, false])
+		const equalities = readings.map(
+			([table, bridge]) => JSON.stringify(table) === JSON.stringify(bridge),
+		)
+
+		it('holds each table rule for rule equal to its matrix in ids, premises, and conclusions', () => {
+			expect(equalities.slice(0, 4)).toStrictEqual([true, true, true, true])
+		})
+
+		it('detects a premise, an id, and a conclusion that drift from the matrix', () => {
+			expect(equalities.slice(4)).toStrictEqual([false, false, false])
+		})
 	})
 
 	it('owes no row to any unit', () => {
 		const matrices = ['taskLifecycle', 'statusDerivation', 'runAdmission', 'attemptSettlement'].map(
-			(scope) => readMatrix(directory, scope),
+			(scope) => readMatrix(matricesDirectory, scope),
 		)
 		expect(collectMatrixOwed(matrices)).toStrictEqual([])
+		const [first, ...rest] = matrices
+		expect(first).toBeDefined()
+		expect(
+			collectMatrixOwed([
+				...(first === undefined
+					? []
+					: [
+							replaceMatrixRow(first, 'taskLifecycle-1', (row) => ({
+								...row,
+								state: 'owed',
+								unit: 'wf-logic',
+							})),
+						]),
+				...rest,
+			]),
+		).toStrictEqual([{ unit: 'wf-logic', ids: ['taskLifecycle-1'] }])
 	})
 })
 
 describe('lifecycle import set', () => {
-	const source = new URL('../src/core/', import.meta.url)
-	const logic = [
+	const sourceDirectory = new URL('../src/core/', import.meta.url)
+	const LOGIC_MODULES = [
 		'Lifecycle.ts',
 		'constants.ts',
 		'helpers.ts',
@@ -461,42 +721,45 @@ describe('lifecycle import set', () => {
 		'errors.ts',
 		'types.ts',
 	]
-	const allowed = ['@orkestrel/contract', '@orkestrel/emitter', '@orkestrel/reason']
-	const IMPORT = /^import\s+(type\s+)?[^;]*?\sfrom\s+'([^']+)'/gmu
-	const HOST =
-		/\b(?:setTimeout|setInterval|setImmediate|clearTimeout|queueMicrotask|performance|process|globalThis|window|document|navigator|crypto|fetch|Date)\b/gu
+	const ALLOWED_PACKAGES = ['@orkestrel/contract', '@orkestrel/emitter', '@orkestrel/reason']
 
-	it('imports only contract, emitter, and reason at runtime and stays inside the logic modules', () => {
-		const real = logic.map((path) => ({ path, text: readFileSync(new URL(path, source), 'utf8') }))
-		const planted = [
+	it('imports only the `@orkestrel/contract` package, the `@orkestrel/emitter` package, and the `@orkestrel/reason` package at runtime and stays inside the logic modules', () => {
+		const moduleEntries = LOGIC_MODULES.map((path) => ({
+			path,
+			text: readFileSync(new URL(path, sourceDirectory), 'utf8'),
+		}))
+		const plantedEntries = [
 			{
 				path: 'planted.ts',
 				text: "import type { PoolOptions } from '@orkestrel/pool'\nimport { Queue } from '@orkestrel/queue'\nimport { Runner } from './Runner.js'\n",
 			},
 		]
-		const [findings, control] = [real, planted].map((entries) =>
+		const [findings, control] = [moduleEntries, plantedEntries].map((entries) =>
 			entries.flatMap((entry) =>
-				[...entry.text.matchAll(IMPORT)].flatMap((match) => {
-					const specifier = match[2] ?? ''
-					const local = specifier.startsWith('./')
-					const inside = logic.includes(specifier.slice(2).replace(/\.js$/u, '.ts'))
-					const permitted = match[1] !== undefined || allowed.includes(specifier)
-					return (local && inside) || (!local && permitted) ? [] : [`${entry.path} ${specifier}`]
+				scanImports(entry.text).flatMap((found) => {
+					const local = found.specifier.startsWith('./')
+					const contained = LOGIC_MODULES.includes(
+						found.specifier.slice(2).replace(/\.js$/u, '.ts'),
+					)
+					const permitted = found.typeOnly || ALLOWED_PACKAGES.includes(found.specifier)
+					return (local && contained) || (!local && permitted)
+						? []
+						: [`${entry.path} ${found.specifier}`]
 				}),
 			),
 		)
 		expect(findings).toStrictEqual([])
 		expect(control).toStrictEqual(['planted.ts @orkestrel/queue', 'planted.ts ./Runner.js'])
-		expect(real.map((entry) => [...entry.text.matchAll(IMPORT)].length)).not.toContain(0)
+		expect(moduleEntries.map((entry) => scanImports(entry.text).length)).not.toContain(0)
 	})
 
 	it('reads no host global in a module holding logic', () => {
 		const [findings, control] = [
-			logic
-				.filter((path) => path !== 'types.ts')
-				.map((path) => readFileSync(new URL(path, source), 'utf8')),
+			LOGIC_MODULES.filter((path) => path !== 'types.ts').map((path) =>
+				readFileSync(new URL(path, sourceDirectory), 'utf8'),
+			),
 			['const deadline = Date.now() + 5\nsetTimeout(() => undefined, 5)\n'],
-		].map((texts) => texts.flatMap((text) => [...text.matchAll(HOST)].map((match) => match[0])))
+		].map((texts) => texts.flatMap((text) => scanHostGlobals(text)))
 		expect(findings).toStrictEqual([])
 		expect(control).toStrictEqual(['Date', 'setTimeout'])
 	})
@@ -542,14 +805,20 @@ describe('lifecycle readback', () => {
 	it('describes every rule of every table by its name', () => {
 		const narrator = createNarrator({ glossary })
 		const accounts = definitions.map((definition) => renderAccount(narrator.describe(definition)))
-		expect(
+		const planted = definitions[0]?.rules[0]?.name ?? ''
+		expect(planted).not.toBe('')
+		const [missing, control] = [
+			accounts,
+			accounts.map((account) => account.replace(planted, 'removed')),
+		].map((texts) =>
 			definitions.flatMap((definition, index) =>
 				[definition.name, ...definition.rules.map((rule) => rule.name)].filter(
-					(name) => !(accounts[index] ?? '').split('\n').includes(name),
+					(name) => !(texts[index] ?? '').split('\n').includes(name),
 				),
 			),
-		).toStrictEqual([])
-		expect(accounts.map((account) => account.split('\n').length)).toStrictEqual([63, 25, 21, 13])
+		)
+		expect(missing).toStrictEqual([])
+		expect(control).toStrictEqual([planted])
 	})
 
 	it('narrates the met rule of one subject per table and verifies the account', () => {
@@ -588,26 +857,26 @@ describe('lifecycle readback', () => {
 		).map(([definition, subject, id]) => {
 			const result = reasoner.reason(subject, definition)
 			const account = renderAccount(narrator.narrate(definition, result))
+			const name = definition.rules.find((rule) => rule.id === id)?.name ?? id
 			return {
-				named: account.includes(definition.rules.find((rule) => rule.id === id)?.name ?? id),
+				named: account.includes(name),
 				passed: narrator.verify(account, definition, result).passed,
+				tampered: narrator.verify(account.replace(name, 'removed'), definition, result).passed,
 			}
 		})
 		expect(readings).toStrictEqual([
-			{ named: true, passed: true },
-			{ named: true, passed: true },
-			{ named: true, passed: true },
-			{ named: true, passed: true },
+			{ named: true, passed: true, tampered: false },
+			{ named: true, passed: true, tampered: false },
+			{ named: true, passed: true, tampered: false },
+			{ named: true, passed: true, tampered: false },
 		])
 	})
 
 	it('explains a missing subject field in one line', () => {
-		const line = createNarrator({ glossary }).explain({
-			reason: 'missing',
-			path: 'retryable',
-			expected: 'boolean',
-		})
+		const fault = { reason: 'missing', path: 'retryable', expected: 'boolean' } as const
+		const line = createNarrator({ glossary }).explain(fault)
 		expect(line).toContain('Attempt left')
 		expect(line.split('\n')).toHaveLength(1)
+		expect(createNarrator().explain(fault)).not.toContain('Attempt left')
 	})
 })

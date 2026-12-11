@@ -1,9 +1,9 @@
 import { createLifecycle, Lifecycle, TASK_TRANSITIONS } from '@src/core'
-import { createLogicalReasoner, createReason } from '@orkestrel/reason'
+import { createLogicalReasoner, createReason, isReasonError } from '@orkestrel/reason'
 import { describe, expect, it } from 'vitest'
 
 describe('createLifecycle', () => {
-	it('returns a settled Lifecycle answering every decision', () => {
+	it('returns a settled `Lifecycle` instance answering every decision', () => {
 		const lifecycle = createLifecycle()
 		expect(lifecycle).toBeInstanceOf(Lifecycle)
 		expect([
@@ -38,7 +38,21 @@ describe('createLifecycle', () => {
 		reason.destroy()
 	})
 
-	it('throws an INVARIANT error for an option it does not know', () => {
+	it('throws an `INVARIANT` error with the engine error as cause when the borrowed engine is destroyed', () => {
+		const reason = createReason({ reasoners: [createLogicalReasoner()] })
+		reason.destroy()
+		expect(() => createLifecycle({ reason })).toThrow(
+			expect.objectContaining({
+				name: 'WorkflowError',
+				code: 'INVARIANT',
+				cause: expect.toSatisfy(
+					(cause: unknown) => isReasonError(cause) && cause.code === 'DESTROYED',
+				),
+			}),
+		)
+	})
+
+	it('throws an `INVARIANT` error for an option it does not know', () => {
 		expect(() => Reflect.apply(createLifecycle, undefined, [{ tables: [] }])).toThrow(
 			expect.objectContaining({ name: 'WorkflowError', code: 'INVARIANT' }),
 		)

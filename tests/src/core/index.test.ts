@@ -2,7 +2,7 @@ import * as entry from '@src/core'
 import { describe, expect, it } from 'vitest'
 
 describe('src core entry', () => {
-	it('exports the lifecycle logic and the workflow error', () => {
+	it('exports the constants, helpers, errors, factory, and class of the core entry', () => {
 		expect(Object.keys(entry).toSorted()).toStrictEqual(
 			[
 				'ADMISSION_SUBJECTS',

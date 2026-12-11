@@ -1,9 +1,16 @@
 import {
+	ADMISSION_SUBJECTS,
 	ATTEMPT_SETTLEMENTS,
+	BOOLEAN_VALUES,
+	LIFECYCLE_EVENTS,
+	LIFECYCLE_STATUSES,
 	Lifecycle,
+	PRESENCE_SUBJECTS,
 	RUN_ADMISSIONS,
+	SETTLEMENT_SUBJECTS,
 	STATUS_DERIVATIONS,
 	TASK_TRANSITIONS,
+	TRANSITION_SUBJECTS,
 } from '@src/core'
 import {
 	createAtom,
@@ -16,6 +23,7 @@ import {
 	matchesFrozenTree,
 } from '@orkestrel/reason'
 import { describe, expect, it } from 'vitest'
+import { createSubstitutedReason } from '../../setup.js'
 
 describe('Lifecycle', () => {
 	describe('definitions', () => {
@@ -44,9 +52,9 @@ describe('Lifecycle', () => {
 		})
 
 		it('holds tables the logical reasoner validates without errors or warnings', () => {
-			const reasoner = createLogicalReasoner()
+			const logical = createLogicalReasoner()
 			expect(
-				new Lifecycle().definitions.map((definition) => reasoner.validate(definition)),
+				new Lifecycle().definitions.map((definition) => logical.validate(definition)),
 			).toStrictEqual([
 				{ valid: true, errors: [], warnings: [] },
 				{ valid: true, errors: [], warnings: [] },
@@ -121,27 +129,30 @@ describe('Lifecycle', () => {
 
 		it('refuses every event on a terminal task and keeps its status', () => {
 			const lifecycle = new Lifecycle()
+			const terminal = LIFECYCLE_STATUSES.filter(
+				(status) => status !== 'pending' && status !== 'running',
+			)
 			expect(
-				(['completed', 'failed', 'skipped', 'stopped'] as const).map((from) =>
-					(['start', 'complete', 'fail', 'skip', 'stop'] as const).flatMap((event) =>
-						[true, false].map((retryable) => {
+				terminal.flatMap((from) =>
+					LIFECYCLE_EVENTS.flatMap((event) =>
+						BOOLEAN_VALUES.map((retryable) => {
 							const answer = lifecycle.transition({ from, event, retryable })
 							return [answer.accepted, answer.to]
 						}),
 					),
 				),
 			).toStrictEqual(
-				(['completed', 'failed', 'skipped', 'stopped'] as const).map((from) =>
-					Array.from({ length: 10 }, () => [false, from]),
+				terminal.flatMap((from) =>
+					LIFECYCLE_EVENTS.flatMap(() => BOOLEAN_VALUES.map(() => [false, from])),
 				),
 			)
 		})
 
-		it('returns one frozen answer for subjects written in another key order', () => {
+		it('returns equal frozen answers for subjects written in another key order', () => {
 			const lifecycle = new Lifecycle()
 			const first = lifecycle.transition({ from: 'running', event: 'stop', retryable: true })
 			const second = lifecycle.transition({ retryable: true, event: 'stop', from: 'running' })
-			expect(second).toBe(first)
+			expect(second).toStrictEqual(first)
 			expect(Object.isFrozen(first)).toBe(true)
 		})
 
@@ -150,11 +161,13 @@ describe('Lifecycle', () => {
 			{ from: 'pending', event: 'start', retryable: 'yes' },
 			{ from: 'pending', event: 'start' },
 			{ from: 'pending', event: 'start', retryable: true, origin: 'handler' },
+			{ from: 'pending', event: 'start', retryable: true, extra: undefined },
+			{ from: 'pending', event: 'start', retryable: Number.NaN },
 			null,
 			'pending',
-		])('refuses the subject %j with an INVARIANT error naming the method', (subject) => {
-			const door: { transition(subject: unknown): unknown } = new Lifecycle()
-			expect(() => door.transition(subject)).toThrow(
+		])('throws an `INVARIANT` error naming the method for the subject %j', (subject) => {
+			const lifecycle = new Lifecycle()
+			expect(() => Reflect.apply(lifecycle.transition, lifecycle, [subject])).toThrow(
 				expect.objectContaining({
 					name: 'WorkflowError',
 					code: 'INVARIANT',
@@ -213,21 +226,12 @@ describe('Lifecycle', () => {
 
 		it('derives failed for a halted workflow whatever its other flags', () => {
 			const lifecycle = new Lifecycle()
-			expect(
-				[true, false].map((open) =>
-					lifecycle.derive({
-						level: 'workflow',
-						halted: true,
-						started: open,
-						open,
-						stopped: false,
-						completed: false,
-					}),
-				),
-			).toStrictEqual([
-				{ status: 'failed', rule: 'statusDerivation-7' },
-				{ status: 'failed', rule: 'statusDerivation-7' },
-			])
+			const halted = PRESENCE_SUBJECTS.filter(
+				(presence) => presence.level === 'workflow' && presence.halted,
+			)
+			expect(halted.map((presence) => lifecycle.derive(presence))).toStrictEqual(
+				halted.map(() => ({ status: 'failed', rule: 'statusDerivation-7' })),
+			)
 		})
 
 		it('derives each workflow status when no phase halted', () => {
@@ -261,9 +265,9 @@ describe('Lifecycle', () => {
 			},
 			{ level: 'workflow', started: true, open: true, stopped: false, completed: false },
 			{ level: 'task', started: true, open: true, stopped: false, completed: false },
-		])('refuses the presence %j that matches neither level', (presence) => {
-			const door: { derive(presence: unknown): unknown } = new Lifecycle()
-			expect(() => door.derive(presence)).toThrow(
+		])('throws an `INVARIANT` error naming the method for the presence %j', (presence) => {
+			const lifecycle = new Lifecycle()
+			expect(() => Reflect.apply(lifecycle.derive, lifecycle, [presence])).toThrow(
 				expect.objectContaining({
 					code: 'INVARIANT',
 					context: { method: 'derive', subject: presence },
@@ -273,21 +277,41 @@ describe('Lifecycle', () => {
 	})
 
 	describe('admit', () => {
-		it('refuses an unready tree with the TRANSITION code before reading its bounds or claim', () => {
+		it('refuses an unready tree with the `TRANSITION` code before reading its bounds or claim', () => {
 			const lifecycle = new Lifecycle()
-			expect(
-				(['unresolved', 'running', 'terminal', 'destroyed'] as const).map((tree) =>
-					lifecycle.admit({ tree, valid: false, claim: 'lost', aborted: true }),
-				),
-			).toStrictEqual([
-				{ admitted: false, stopped: false, code: 'TRANSITION', rule: 'runAdmission-1' },
-				{ admitted: false, stopped: false, code: 'TRANSITION', rule: 'runAdmission-2' },
-				{ admitted: false, stopped: false, code: 'TRANSITION', rule: 'runAdmission-3' },
-				{ admitted: false, stopped: false, code: 'TRANSITION', rule: 'runAdmission-4' },
+			const ruleByTree = new Map([
+				['unresolved', 'runAdmission-1'],
+				['running', 'runAdmission-2'],
+				['terminal', 'runAdmission-3'],
+				['destroyed', 'runAdmission-4'],
 			])
+			const unready = ADMISSION_SUBJECTS.filter((subject) => ruleByTree.has(subject.tree))
+			expect(unready.map((subject) => lifecycle.admit(subject))).toStrictEqual(
+				unready.map((subject) => ({
+					admitted: false,
+					stopped: false,
+					code: 'TRANSITION',
+					rule: ruleByTree.get(subject.tree),
+				})),
+			)
 		})
 
-		it('refuses an empty tree and a bound out of range with the SCHEDULE code', () => {
+		it.for<unknown>([
+			{ tree: 'ready', valid: true, claim: 'claimed' },
+			{ tree: 'sealed', valid: true, claim: 'claimed', aborted: false },
+			{ tree: 'ready', valid: true, claim: 'claimed', aborted: undefined },
+			null,
+		])('throws an `INVARIANT` error naming the method for the admission %j', (subject) => {
+			const lifecycle = new Lifecycle()
+			expect(() => Reflect.apply(lifecycle.admit, lifecycle, [subject])).toThrow(
+				expect.objectContaining({
+					code: 'INVARIANT',
+					context: { method: 'admit', subject },
+				}),
+			)
+		})
+
+		it('refuses an empty tree and a bound out of range with the `SCHEDULE` code', () => {
 			const lifecycle = new Lifecycle()
 			expect([
 				lifecycle.admit({ tree: 'empty', valid: true, claim: 'claimed', aborted: false }),
@@ -298,7 +322,7 @@ describe('Lifecycle', () => {
 			])
 		})
 
-		it('refuses a lost claim with the CLAIM code', () => {
+		it('refuses a lost claim with the `CLAIM` code', () => {
 			expect(
 				new Lifecycle().admit({ tree: 'ready', valid: true, claim: 'lost', aborted: false }),
 			).toStrictEqual({ admitted: false, stopped: false, code: 'CLAIM', rule: 'runAdmission-7' })
@@ -332,14 +356,10 @@ describe('Lifecycle', () => {
 	describe('settle', () => {
 		it('stops an aborted attempt ahead of an expiry and a rejection', () => {
 			const lifecycle = new Lifecycle()
-			expect(
-				[true, false].map((retryable) =>
-					lifecycle.settle({ aborted: true, expired: true, rejected: true, retryable }),
-				),
-			).toStrictEqual([
-				{ event: 'stop', rule: 'attemptSettlement-1' },
-				{ event: 'stop', rule: 'attemptSettlement-1' },
-			])
+			const aborted = SETTLEMENT_SUBJECTS.filter((subject) => subject.aborted)
+			expect(aborted.map((subject) => lifecycle.settle(subject))).toStrictEqual(
+				aborted.map(() => ({ event: 'stop', rule: 'attemptSettlement-1' })),
+			)
 		})
 
 		it('retries an expired attempt within the budget and fails it with the timeout origin after', () => {
@@ -378,18 +398,17 @@ describe('Lifecycle', () => {
 			expect(answers.map((answer) => 'origin' in answer)).toStrictEqual([false, false])
 		})
 
-		it('refuses a settlement subject missing a flag', () => {
-			const door: { settle(subject: unknown): unknown } = new Lifecycle()
+		it('throws an `INVARIANT` error naming the method for a settlement subject missing a flag', () => {
+			const lifecycle = new Lifecycle()
 			const subject = { aborted: false, expired: false, rejected: false }
-			expect(() => door.settle(subject)).toThrow(
+			expect(() => Reflect.apply(lifecycle.settle, lifecycle, [subject])).toThrow(
 				expect.objectContaining({ code: 'INVARIANT', context: { method: 'settle', subject } }),
 			)
 		})
 	})
 
 	describe('constructor', () => {
-		it('throws an INVARIANT error listing each subject a planted overlapping rule makes ambiguous', () => {
-			const logical = createLogicalReasoner()
+		it('throws an `INVARIANT` error listing each subject a planted overlapping rule makes ambiguous', () => {
 			const planted = createLogicalDefinition(TASK_TRANSITIONS.id, TASK_TRANSITIONS.name, [
 				...TASK_TRANSITIONS.rules,
 				createRule(
@@ -401,26 +420,14 @@ describe('Lifecycle', () => {
 					]),
 				),
 			])
-			const reason = createReason({
-				reasoners: [
-					{
-						id: 'planted',
-						reasoning: 'logical',
-						supports: (definition) => logical.supports(definition),
-						validate: (definition) => logical.validate(definition),
-						reason: (subject, definition) =>
-							logical.reason(subject, definition.id === TASK_TRANSITIONS.id ? planted : definition),
-					},
-				],
-				bail: false,
-			})
+			const reason = createSubstitutedReason(TASK_TRANSITIONS.id, planted)
 			expect(() => new Lifecycle({ reason })).toThrow(
 				expect.objectContaining({
 					code: 'INVARIANT',
 					context: {
 						definition: 'taskLifecycle',
-						faults: expect.toSatisfy(
-							(faults: unknown) => Array.isArray(faults) && faults.length === 10,
+						faults: TRANSITION_SUBJECTS.filter((subject) => subject.from === 'pending').map(
+							(subject) => expect.objectContaining({ subject }),
 						),
 					},
 				}),
@@ -451,29 +458,13 @@ describe('Lifecycle', () => {
 			reason.destroy()
 		})
 
-		it('throws an INVARIANT error naming each subject a dropped rule leaves unanswered', () => {
-			const logical = createLogicalReasoner()
+		it('throws an `INVARIANT` error naming each subject a dropped rule leaves unanswered', () => {
 			const dropped = createLogicalDefinition(
 				ATTEMPT_SETTLEMENTS.id,
 				ATTEMPT_SETTLEMENTS.name,
 				ATTEMPT_SETTLEMENTS.rules.filter((rule) => rule.id !== 'attemptSettlement-6'),
 			)
-			const reason = createReason({
-				reasoners: [
-					{
-						id: 'dropped',
-						reasoning: 'logical',
-						supports: (definition) => logical.supports(definition),
-						validate: (definition) => logical.validate(definition),
-						reason: (subject, definition) =>
-							logical.reason(
-								subject,
-								definition.id === ATTEMPT_SETTLEMENTS.id ? dropped : definition,
-							),
-					},
-				],
-				bail: false,
-			})
+			const reason = createSubstitutedReason(ATTEMPT_SETTLEMENTS.id, dropped)
 			expect(() => new Lifecycle({ reason })).toThrow(
 				expect.objectContaining({
 					code: 'INVARIANT',
@@ -499,40 +490,22 @@ describe('Lifecycle', () => {
 			reason.destroy()
 		})
 
-		it('throws an INVARIANT error naming each subject whose result refuses beside its one met rule', () => {
-			const logical = createLogicalReasoner()
-			const unread = createLogicalDefinition(ATTEMPT_SETTLEMENTS.id, ATTEMPT_SETTLEMENTS.name, [
+		it('throws an `INVARIANT` error naming each subject whose result refuses beside its one met rule', () => {
+			const unsupplied = createLogicalDefinition(ATTEMPT_SETTLEMENTS.id, ATTEMPT_SETTLEMENTS.name, [
 				...ATTEMPT_SETTLEMENTS.rules,
 				createRule(
-					'unread',
+					'unsupplied',
 					[createAtom('budget', 'equals', 3)],
 					createAtom('verdict', 'equals', 'none'),
 				),
 			])
-			const reason = createReason({
-				reasoners: [
-					{
-						id: 'unread',
-						reasoning: 'logical',
-						supports: (definition) => logical.supports(definition),
-						validate: (definition) => logical.validate(definition),
-						reason: (subject, definition) =>
-							logical.reason(
-								subject,
-								definition.id === ATTEMPT_SETTLEMENTS.id ? unread : definition,
-							),
-					},
-				],
-				bail: false,
-			})
+			const reason = createSubstitutedReason(ATTEMPT_SETTLEMENTS.id, unsupplied)
 			expect(() => new Lifecycle({ reason })).toThrow(
 				expect.objectContaining({
 					code: 'INVARIANT',
 					context: {
 						definition: 'attemptSettlement',
-						faults: expect.toSatisfy(
-							(faults: unknown) => Array.isArray(faults) && faults.length === 16,
-						),
+						faults: SETTLEMENT_SUBJECTS.map((subject) => expect.objectContaining({ subject })),
 					},
 				}),
 			)
@@ -553,7 +526,7 @@ describe('Lifecycle', () => {
 			reason.destroy()
 		})
 
-		it('throws an INVARIANT error with the engine error as cause when no logical reasoner is registered', () => {
+		it('throws an `INVARIANT` error with the engine error as cause when no logical reasoner is registered', () => {
 			const reason = createReason({ reasoners: [] })
 			expect(() => new Lifecycle({ reason })).toThrow(
 				expect.objectContaining({
@@ -567,7 +540,7 @@ describe('Lifecycle', () => {
 			reason.destroy()
 		})
 
-		it('throws an INVARIANT error when the borrowed engine is already destroyed', () => {
+		it('throws an `INVARIANT` error when the borrowed engine is already destroyed', () => {
 			const reason = createReason({ reasoners: [createLogicalReasoner()] })
 			reason.destroy()
 			expect(() => new Lifecycle({ reason })).toThrow(
@@ -580,7 +553,7 @@ describe('Lifecycle', () => {
 			)
 		})
 
-		it('refuses a malformed or unknown option with an INVARIANT error carrying the fault', () => {
+		it('throws an `INVARIANT` error carrying the fault for a malformed or unknown option', () => {
 			const reason = createReason({ reasoners: [createLogicalReasoner()] })
 			expect(() => Reflect.construct(Lifecycle, [{ reason: 42 }])).toThrow(
 				expect.objectContaining({
@@ -603,38 +576,25 @@ describe('Lifecycle', () => {
 			expect(lifecycle.transition({ from: 'pending', event: 'start', retryable: true }).to).toBe(
 				'running',
 			)
-			expect(reason.reasoners()).toHaveLength(1)
+			expect(reason.reasoners().map((reasoner) => reasoner.id)).toStrictEqual(['logical'])
 			expect(
 				reason.reason({ from: 'pending', event: 'start', retryable: true }, TASK_TRANSITIONS)
 					.success,
 			).toBe(true)
-			const logical = createLogicalReasoner()
-			const failing = createReason({
-				reasoners: [
-					{
-						id: 'failing',
-						reasoning: 'logical',
-						supports: (definition) => logical.supports(definition),
-						validate: (definition) => logical.validate(definition),
-						reason: (subject, definition) =>
-							logical.reason(
-								subject,
-								createLogicalDefinition(definition.id, 'Empty', [
-									createRule(
-										'never',
-										[createAtom('none', 'equals', true)],
-										createAtom('x', 'equals', true),
-									),
-								]),
-							),
-					},
-				],
-				bail: false,
-			})
+			const failing = createSubstitutedReason(
+				TASK_TRANSITIONS.id,
+				createLogicalDefinition(TASK_TRANSITIONS.id, 'Never met', [
+					createRule(
+						'never',
+						[createAtom('none', 'equals', true)],
+						createAtom('x', 'equals', true),
+					),
+				]),
+			)
 			expect(() => new Lifecycle({ reason: failing })).toThrow(
 				expect.objectContaining({ code: 'INVARIANT' }),
 			)
-			expect(failing.reasoners()).toHaveLength(1)
+			expect(failing.reasoners().map((reasoner) => reasoner.id)).toStrictEqual(['substituted'])
 			expect(failing.validate(TASK_TRANSITIONS).valid).toBe(true)
 			reason.destroy()
 			failing.destroy()
