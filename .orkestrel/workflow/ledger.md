@@ -10,3 +10,5 @@
 | 2026-12-11 | Probes: matrix parity, presence-form derivation, database claim semantics | Orchestrator | `plan.md` § Claims |
 | 2026-12-11 | Ruling: R7 pause persisted, R8 main untouched until stable | user | `plan.md` § Rulings |
 | 2026-12-11 | wf-types: the contract in `types.ts` and the three barrels | `opus`, Claude Opus 5.5 | `plan.md` § State |
+| 2026-12-11 | Checkpoint A ratification: NOT RATIFIED with 15 findings | `reviewer`, Claude Opus 5.5 | `plan.md` § Decisions K5, K13 to K15 |
+| 2026-12-11 | Ruling on the 15 ratifier findings | Orchestrator | `plan.md` § Decisions |

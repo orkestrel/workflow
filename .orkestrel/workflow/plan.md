@@ -38,16 +38,17 @@ Rebuild `@orkestrel/workflow` as a member of the reason package family. Hold eve
 | K2 | Tables are authored `LogicalDefinition` data with `reasoning: 'logical'` and `strategy: 'forward'`. `Lifecycle` evaluates each table one time over its finite reachable domain at construction and answers by lookup. | matrix parity on all three shipped matrices; presence-form derivation parity; settled lookup reading |
 | K3 | Derivation reads presence flags, never counts or a `shape` label, so each subject domain is finite and settles. The domain generator walks reachable status sets and never the raw flag product. | the raw flag product holds subjects that raise `conflict` |
 | K4 | Workflow owns each attempt: the logic decides retry, and the runner starts attempts with `retries: 0` and `timeout: 0` on `queue`. A settlement table decides precedence among abort, expiry, and a thrown error. | removes the second owner of retry; the outcome stops depending on error identity |
-| K5 | `queue` owns concurrency, order, `pause`, `resume`, `stop`, and `drain`. `pool` owns resources. `worker` pairs one job with one resource when the caller passes a `pool`. | the request; each package's guide |
+| K5 | `queue` owns concurrency, order, `pause`, `resume`, `stop`, and `drain`. `pool` owns resources: the runner owns one `Pool` built from `PoolOptions`, and each attempt acquires a lease inside its per-phase queue attempt over the attempt signal and releases on settle, so `max` bounds the runner and not one phase. `worker` stays the seam for thread-hosted backends (D8). | `worker` builds its own pool per facade, which would bound one phase of one run |
 | K6 | The journal is the record of truth: an append-only table keyed by one string column `${run}:${sequence}`, written with `Table.add`. A `CONFLICT` means the claim is lost; a `DRIVER` refusal means the claim is unknown and the writer retries after a read. Each entry carries an `owner` token. | database semantics reading on each driver |
 | K7 | The snapshot is a cache named by `sequence`. The run queue's `QueueStoreInterface` is the pending-work index. Each store keeps one access shape: the journal is bulk restore, the snapshot is point access. | `.claude/rules/architecture.md` § Stores |
 | K8 | Recovery runs one time, at `restore()`, and never polls. Delivery is at-least-once. A recovered running task takes the `fail` event with origin `recovery` through the lifecycle table. Attempts never replenish. | no polling law; 0.0.37 semantics as table data |
 | K9 | A caller injects the storage driver and the execution backend. `src/server` and `src/browser` hold scheduler host adapters only. A core adapter must use only the host globals that the `src:core` row of `.claude/rules/configuration.md` § Typechecking admits and none of its restricted worker globals. | environment law |
 | K10 | The generic `Runner`, `Scheduler`, and `Controller` keep their names and contracts. `@orkestrel/agent` imports `createRunner`, `createScheduler`, `RunnerInterface`, `ControllerInterface`, `SchedulerInterface`, and `SchedulerOptions`. | consumer census; no shims |
-| K11 | `createWorkflowStores` binds the journal, snapshot, and run-queue job stores to one injected `DatabaseInterface` with the exported `WORKFLOW_TABLES` schema. | storage through one call without a face-owned driver |
+| K11 | `createWorkflowStorage` binds the journal, snapshot, and run-queue job stores to one injected `DatabaseInterface` with the exported `WORKFLOW_TABLES` schema. | storage through one call without a face-owned driver |
 | K12 | A `WorkflowError` code `CLAIM` joins the closed code union with its guard and its distribution proof. The database journal store reads `CONFLICT` through `isDatabaseError` and rejects with `CLAIM`, so every journal store signals a lost claim the same way; the runner reads queue codes through the queue guard. | `.claude/rules/typescript.md` § Errors |
-| K13 | `pause` and `resume` are journal entries; the snapshot carries `paused`; recovery restores the gate closed when the fold ends paused. | R7 |
-| K14 | `errors.ts` carries the 0.0.37 `WorkflowError` class and `isWorkflowError` guard with `CLAIM` admitted, because the contract returns `Result<…, WorkflowError>`. | Checkpoint A deviation of `wf-types` |
+| K13 | `pause` and `resume` are journal entries at `path: []` only; the snapshot carries `paused`; recovery restores the gate closed when the fold ends paused. Phase and task gates stay runtime-only. | R7; ratifier F2 |
+| K14 | `errors.ts` carries the 0.0.37 `WorkflowError` class and `isWorkflowError` guard with `CLAIM` admitted, because the contract returns `Result<…, WorkflowError>`; the constructor takes the message first and one options object. | Checkpoint A deviation of `wf-types`; `.claude/rules/patterns.md` |
+| K15 | The run id is the workflow id. A settled run's journal and snapshot rows stay as history; a second `execute` of a stored id rejects `CLAIM`; a caller reuses an id after removing the journal and snapshot rows. | ratifier F1 |
 
 ## Supported hosts
 
@@ -104,7 +105,8 @@ Every other host is unclaimed. Record a reading that could not run as a limit na
 
 - 2026-12-11: package scaffolded fresh, dependency guide mirrors and lockfile committed, probes of matrix parity, presence-form derivation, and database claim semantics recorded, three design reports reconciled into this plan. User ruled R7 and R8.
 - 2026-12-11: `wf-types` returned the contract (94 candidate names, 0 `scaffold surface` collisions); `errors.ts` carried over; `npm run check` exits 0.
-- Next action: a non-author ratifies the names and divergences at Checkpoint A; then dispatch `wf-matrix`.
+- 2026-12-11: the first Checkpoint A ratification returned NOT RATIFIED (15 findings, 8 blocking); the Orchestrator ruled on each and sent the rulings to the writer.
+- Next action: re-ratify the corrected contract with the same non-author, then dispatch `wf-matrix`.
 
 ## Sequence
 
