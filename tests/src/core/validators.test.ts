@@ -50,6 +50,7 @@ import {
 import { createAbort } from '@orkestrel/abort'
 import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
 import { createLogicalReasoner, createReason } from '@orkestrel/reason'
+import { MAX_TIMEOUT_MS } from '@orkestrel/timeout'
 import { describe, expect, it } from 'vitest'
 import { ENTRY_FIXTURE } from '../../setup.js'
 
@@ -1110,12 +1111,6 @@ const PARITY_CASES: ReadonlyArray<readonly [string, unknown]> = [
 	['a string', 'lint'],
 	['a number', 7],
 ]
-const PARITY_GUARDS = [
-	{ name: 'isTaskDefinition', guard: isTaskDefinition, contract: taskDefinitionContract },
-	{ name: 'isPhaseDefinition', guard: isPhaseDefinition, contract: phaseDefinitionContract },
-	{ name: 'isTaskUpdate', guard: isTaskUpdate, contract: taskUpdateContract },
-	{ name: 'isPhaseUpdate', guard: isPhaseUpdate, contract: phaseUpdateContract },
-]
 
 describe('isSequence', () => {
 	it.each([0, -0, 9, Number.MAX_SAFE_INTEGER])('accepts %s', (value) => {
@@ -1130,19 +1125,72 @@ describe('isSequence', () => {
 	)
 })
 
-describe.each(PARITY_GUARDS)('$name', ({ guard, contract }) => {
-	it.for(PARITY_CASES)('agrees with its contract on %s', ([, value]) => {
-		expect(guard(value)).toBe(contract.is(value))
+describe('isTaskDefinition', () => {
+	it.for(PARITY_CASES)('agrees with the `taskDefinitionContract` contract on %s', ([, value]) => {
+		expect(isTaskDefinition(value)).toBe(taskDefinitionContract.is(value))
 	})
 
-	it('meets both an accepted and a refused case of its contract in the shared table', () => {
+	it('meets both an accepted and a refused case of the `taskDefinitionContract` contract in the shared table', () => {
 		expect(
-			[...new Set(PARITY_CASES.map(([, value]) => contract.is(value)))].toSorted(),
+			[...new Set(PARITY_CASES.map(([, value]) => taskDefinitionContract.is(value)))].toSorted(),
+		).toStrictEqual([false, true])
+	})
+
+	it('admits a `timeout` setting past the `MAX_TIMEOUT_MS` constant that the contract refuses', () => {
+		const past = { ...LINT_TASK, timeout: MAX_TIMEOUT_MS + 1 }
+		expect([isTaskDefinition(past), taskDefinitionContract.is(past)]).toStrictEqual([true, false])
+	})
+
+	it('returns false when reading a member throws', () => {
+		expect(isTaskDefinition(Object.defineProperty({}, 'name', UNREADABLE))).toBe(false)
+	})
+})
+
+describe('isPhaseDefinition', () => {
+	it.for(PARITY_CASES)('agrees with the `phaseDefinitionContract` contract on %s', ([, value]) => {
+		expect(isPhaseDefinition(value)).toBe(phaseDefinitionContract.is(value))
+	})
+
+	it('meets both an accepted and a refused case of the `phaseDefinitionContract` contract in the shared table', () => {
+		expect(
+			[...new Set(PARITY_CASES.map(([, value]) => phaseDefinitionContract.is(value)))].toSorted(),
 		).toStrictEqual([false, true])
 	})
 
 	it('returns false when reading a member throws', () => {
-		expect(guard(Object.defineProperty({}, 'name', UNREADABLE))).toBe(false)
+		expect(isPhaseDefinition(Object.defineProperty({}, 'name', UNREADABLE))).toBe(false)
+	})
+})
+
+describe('isTaskUpdate', () => {
+	it.for(PARITY_CASES)('agrees with the `taskUpdateContract` contract on %s', ([, value]) => {
+		expect(isTaskUpdate(value)).toBe(taskUpdateContract.is(value))
+	})
+
+	it('meets both an accepted and a refused case of the `taskUpdateContract` contract in the shared table', () => {
+		expect(
+			[...new Set(PARITY_CASES.map(([, value]) => taskUpdateContract.is(value)))].toSorted(),
+		).toStrictEqual([false, true])
+	})
+
+	it('returns false when reading a member throws', () => {
+		expect(isTaskUpdate(Object.defineProperty({}, 'name', UNREADABLE))).toBe(false)
+	})
+})
+
+describe('isPhaseUpdate', () => {
+	it.for(PARITY_CASES)('agrees with the `phaseUpdateContract` contract on %s', ([, value]) => {
+		expect(isPhaseUpdate(value)).toBe(phaseUpdateContract.is(value))
+	})
+
+	it('meets both an accepted and a refused case of the `phaseUpdateContract` contract in the shared table', () => {
+		expect(
+			[...new Set(PARITY_CASES.map(([, value]) => phaseUpdateContract.is(value)))].toSorted(),
+		).toStrictEqual([false, true])
+	})
+
+	it('returns false when reading a member throws', () => {
+		expect(isPhaseUpdate(Object.defineProperty({}, 'name', UNREADABLE))).toBe(false)
 	})
 })
 

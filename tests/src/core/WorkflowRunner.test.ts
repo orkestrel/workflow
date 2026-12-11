@@ -987,13 +987,17 @@ describe('WorkflowRunner', () => {
 		['stop', ['stopped', 'stopped', 'completed']],
 		['skip', ['completed', 'skipped', 'completed']],
 	])(
-		'settles one running task alone on a task `%s` call and completes its sibling',
+		'aborts the handler of one running task on a task `%s` call while its sibling runs',
 		async ([verb, statuses]) => {
 			const gate = createAbort()
+			const entered = createRecorder<readonly [string]>()
+			const aborted = createRecorder<readonly [string]>()
 			const runner = createWorkflowRunner({
 				functions: {
 					hang: async (controller) => {
+						entered.handler(controller.task.id)
 						await waitForAbort(controller.signal)
+						aborted.handler(controller.task.id)
 						return 'never'
 					},
 					pass: async () => {
@@ -1020,15 +1024,14 @@ describe('WorkflowRunner', () => {
 				{ lifecycle: LIFECYCLE_FIXTURE },
 			)
 			const task = requireValue(workflow.phase('one')?.task('a'))
-			const started = waitForEvent(
-				(listener) => task.emitter.once('start', listener),
-				'the task started',
-			)
 			const run = runner.execute(workflow)
-			await started
+			await waitForCondition('the hanging handler began', () => entered.count === 1)
 			task[verb]()
+			await waitForCondition('the hanging handler aborted', () => aborted.count === 1)
+			const sibling = requireValue(workflow.phase('one')?.task('b')).status
 			gate.abort()
 			const result = await run
+			expect(sibling).toBe('running')
 			expect([
 				result.status,
 				...requireValue(result.workflow.phase('one'))

@@ -579,6 +579,95 @@ describe('createWorkflowRunner', () => {
 		await runner.destroy()
 	})
 
+	it('stamps each result from the `Date.now` function when no clock is passed', async () => {
+		const runner = createWorkflowRunner({ functions: { compile: () => null } })
+		const before = Date.now()
+		const result = await runner.execute({
+			id: 'release',
+			name: 'Release',
+			phases: [
+				{
+					id: 'build',
+					name: 'Build',
+					tasks: [{ id: 'compile', name: 'Compile', behavior: 'compile' }],
+				},
+			],
+		})
+		const stamp = requireValue(result.results[0]).timestamp
+		expect(stamp).toBeGreaterThanOrEqual(before)
+		expect(stamp).toBeLessThanOrEqual(Date.now())
+		await runner.destroy()
+	})
+
+	it('decides every run through the `lifecycle` option it is passed', async () => {
+		const decisions = createRecorder<readonly [string]>()
+		const runner = createWorkflowRunner({
+			lifecycle: {
+				definitions: LIFECYCLE_FIXTURE.definitions,
+				transition: (subject) => {
+					decisions.handler('transition')
+					return LIFECYCLE_FIXTURE.transition(subject)
+				},
+				derive: (presence) => {
+					decisions.handler('derive')
+					return LIFECYCLE_FIXTURE.derive(presence)
+				},
+				admit: (subject) => {
+					decisions.handler('admit')
+					return LIFECYCLE_FIXTURE.admit(subject)
+				},
+				settle: (subject) => {
+					decisions.handler('settle')
+					return LIFECYCLE_FIXTURE.settle(subject)
+				},
+			},
+			functions: { compile: () => null },
+		})
+		const result = await runner.execute({
+			id: 'release',
+			name: 'Release',
+			phases: [
+				{
+					id: 'build',
+					name: 'Build',
+					tasks: [{ id: 'compile', name: 'Compile', behavior: 'compile' }],
+				},
+			],
+		})
+		expect(result.status).toBe('completed')
+		expect(
+			Array.from(new Set(decisions.calls.map(([decision]) => decision))).toSorted(),
+		).toStrictEqual(['admit', 'derive', 'settle', 'transition'])
+		await runner.destroy()
+	})
+
+	it('passes the `error` hook to the runner emitter', async () => {
+		const errors = createRecorder<readonly [unknown, string]>()
+		const runner = createWorkflowRunner({
+			on: {
+				finish: () => {
+					throw new Error('listener broke')
+				},
+			},
+			error: errors.handler,
+			functions: { compile: () => null },
+		})
+		const result = await runner.execute({
+			id: 'release',
+			name: 'Release',
+			phases: [
+				{
+					id: 'build',
+					name: 'Build',
+					tasks: [{ id: 'compile', name: 'Compile', behavior: 'compile' }],
+				},
+			],
+		})
+		expect(result.status).toBe('completed')
+		expect(errors.calls).toMatchObject([[{ message: 'listener broke' }, 'finish']])
+		await runner.destroy()
+	})
+
 	it('mounts the runner on resolved fields, so the constructor refuses a bag without a pacer', () => {
 		expect(() => Reflect.construct(WorkflowRunner, [{}])).toThrow(
 			expect.objectContaining({ code: 'SCHEDULE', context: { door: 'new WorkflowRunner' } }),

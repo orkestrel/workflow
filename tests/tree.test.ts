@@ -1143,15 +1143,8 @@ describe('runner import set', () => {
 		'errors.ts',
 		'helpers.ts',
 		'validators.ts',
-		'shapers.ts',
 		'contracts.ts',
-		'cloners.ts',
-		'Task.ts',
-		'TaskManager.ts',
-		'Phase.ts',
-		'PhaseManager.ts',
 		'Workflow.ts',
-		'WorkflowManager.ts',
 	]
 	const ALLOWED_PACKAGES = [
 		'@orkestrel/abort',
@@ -1177,7 +1170,7 @@ describe('runner import set', () => {
 		'validators.ts',
 	]
 
-	it('imports only the substrate, contract, and emitter packages, the kind and entity files, and its own modules', () => {
+	it('imports only the abort, budget, contract, emitter, pool, queue, and timeout packages, the kind files, the `Workflow` entity file, and its own modules', () => {
 		const moduleEntries = RUNNER_MODULES.map((path) => ({
 			path,
 			text: readFileSync(new URL(path, sourceDirectory), 'utf8'),
@@ -1185,7 +1178,7 @@ describe('runner import set', () => {
 		const plantedEntries = [
 			{
 				path: 'planted.ts',
-				text: "import { createPool } from '@orkestrel/pool'\nimport { createDatabase } from '@orkestrel/database'\nimport { createWorker } from '@orkestrel/worker'\nimport { Workflow } from './Workflow.js'\nimport { createWorkflow } from './factories.js'\nimport { FlowRunner } from './FlowRunner.js'\nimport { TaskController } from './TaskController.js'\n",
+				text: "import { createPool } from '@orkestrel/pool'\nimport { createDatabase } from '@orkestrel/database'\nimport { createWorker } from '@orkestrel/worker'\nimport { Workflow } from './Workflow.js'\nimport { Phase } from './Phase.js'\nimport { createWorkflow } from './factories.js'\nimport { FlowRunner } from './FlowRunner.js'\nimport { TaskController } from './TaskController.js'\n",
 			},
 		]
 		const [findings, control] = [moduleEntries, plantedEntries].map((entries) =>
@@ -1204,6 +1197,7 @@ describe('runner import set', () => {
 		expect(control).toStrictEqual([
 			'planted.ts @orkestrel/database',
 			'planted.ts @orkestrel/worker',
+			'planted.ts ./Phase.js',
 			'planted.ts ./factories.js',
 			'planted.ts ./FlowRunner.js',
 		])

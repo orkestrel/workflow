@@ -1864,6 +1864,26 @@ describe('computeRunReadiness', () => {
 			computeRunReadiness(stopped.snapshot(), false, ['compile']),
 		]).toStrictEqual(['running', 'terminal'])
 	})
+
+	it('reads a destroyed flag over a running tree as destroyed', () => {
+		const started = createWorkflow(RUNNER_DEFINITION)
+		started.phase('build')?.task('compile')?.start()
+		expect(computeRunReadiness(started.snapshot(), true, ['compile'])).toBe('destroyed')
+	})
+
+	it('reads a pending tree whose terminal task names an absent behavior as ready', () => {
+		const snapshot = createWorkflow(RUNNER_DEFINITION).snapshot()
+		const phase = requireValue(snapshot.phases[0])
+		const skipped: PhaseSnapshot = {
+			...phase,
+			tasks: phase.tasks.map((task) => ({ ...task, status: 'skipped' })),
+		}
+		const settled = { ...snapshot, phases: [skipped] }
+		expect([
+			computeRunReadiness(settled, false, []),
+			computeRunReadiness(snapshot, false, []),
+		]).toStrictEqual(['ready', 'unresolved'])
+	})
 })
 
 describe('matchesRunBounds', () => {
@@ -1905,6 +1925,18 @@ describe('matchesRunBounds', () => {
 		const task = requireValue(phase.tasks[0])
 		const settled = { ...snapshot, phases: [{ ...phase, tasks: [{ ...task, timeout: 0 }] }] }
 		expect(matchesRunBounds(settled, undefined, 100)).toBe(true)
+	})
+
+	it('skips the bounds of a terminal phase', () => {
+		const workflow = createWorkflow(RUNNER_DEFINITION)
+		workflow.phase('build')?.skip()
+		const snapshot = workflow.snapshot()
+		const phase = requireValue(snapshot.phases[0])
+		const capped = { ...snapshot, phases: [{ ...phase, concurrency: 0 }] }
+		expect([phase.status, matchesRunBounds(capped, undefined, 100)]).toStrictEqual([
+			'skipped',
+			true,
+		])
 	})
 })
 
