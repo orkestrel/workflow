@@ -29,6 +29,7 @@ Rebuild `@orkestrel/workflow` as a member of the reason package family. Hold eve
   - **R6 fresh package:** build the package fresh on a branch of this repository, pushed to `origin`, and bring over only the files a unit needs.
   - **R7 pause:** persist `pause` and `resume` as journal entries so a recovered run restores paused.
   - **R8 main:** never overwrite `main` until the package is stable and production ready; this branch is a trial.
+  - **R9 audit staffing:** audit strict compliance with `AGENTS.md`, the agents, the skills, and the rules, above all naming, wording, and structure. Opus audits `types.ts` and `constants.ts`. Each implementation unit takes scoped Sonnet compliance audits that read the full law for their scope before judging, with many Sonnet auditors across narrow scopes in place of one broad pass.
 
 ## Decisions
 
@@ -36,7 +37,7 @@ Rebuild `@orkestrel/workflow` as a member of the reason package family. Hold eve
 | --- | --- | --- |
 | K1 | One package: the logic, runner, and substrate modules share `src/core`. The logic module imports only `@orkestrel/contract`, `@orkestrel/emitter`, and `@orkestrel/reason`. | no second runtime consumer of the logic; extraction is a file move |
 | K2 | Tables are authored `LogicalDefinition` data with `reasoning: 'logical'` and `strategy: 'forward'`. `Lifecycle` evaluates each table one time over its finite reachable domain at construction and answers by lookup. | matrix parity on all three shipped matrices; presence-form derivation parity; settled lookup reading |
-| K3 | Derivation reads presence flags, never counts or a `shape` label, so each subject domain is finite and settles. The domain generator walks reachable status sets and never the raw flag product. | the raw flag product holds subjects that raise `conflict` |
+| K3 | Derivation reads presence flags, never counts or a `shape` label, so each subject domain is finite and settles. Rows are exclusive and total over the full flag product, so the settle domain is that product and no reachable-set generator exists. | a reading of the unguarded rows raised `conflict` on three phase subjects and one workflow subject that no tree reaches; a `started` premise on the settled rows removes them |
 | K4 | Workflow owns each attempt: the logic decides retry, and the runner starts attempts with `retries: 0` and `timeout: 0` on `queue`. A settlement table decides precedence among abort, expiry, and a thrown error. | removes the second owner of retry; the outcome stops depending on error identity |
 | K5 | `queue` owns concurrency, order, `pause`, `resume`, `stop`, and `drain`. `pool` owns resources: the runner owns one `Pool` built from `PoolOptions`, and each attempt acquires a lease inside its per-phase queue attempt over the attempt signal and releases on settle, so `max` bounds the runner and not one phase. `worker` stays the seam for thread-hosted backends (D8). | `worker` builds its own pool per facade, which would bound one phase of one run |
 | K6 | The journal is the record of truth: an append-only table keyed by one string column `${run}:${sequence}`, written with `Table.add`. A `CONFLICT` means the claim is lost; a `DRIVER` refusal means the claim is unknown and the writer retries after a read. Each entry carries an `owner` token. | database semantics reading on each driver |
@@ -122,3 +123,9 @@ Every other host is unclaimed. Record a reading that could not run as a limit na
 9. **wf-consumer:** the packed tarball against `@orkestrel/agent` real inputs, ESM and CJS entries.
 10. **wf-document, wf-audit, wf-verify:** guides, one `orkestrel-falsify` round, `T3` per host, the IndexedDB reading, and the fresh-clone release chain.
 11. **wf-release:** only on the user's word and credentials.
+
+Audit staffing (R9), applied to every unit above:
+
+- After `wf-types`, an Opus reviewer audits `types.ts`, `errors.ts`, and the barrels. After `wf-logic`, an Opus reviewer audits `constants.ts` with the same checklist.
+- After each implementation unit, dispatch scoped Sonnet reviewers in parallel, one per narrow scope (for example one per kind file group, one per entity, one per store, one per test file group). Each brief names the full law for its scope (`names.md`, `typescript.md`, `architecture.md`, `patterns.md`, `writing.md`, `documentation.md`, and `tests.md` for test scopes), orders a full read before any finding, and asks for naming, wording, and structure findings with the rule quoted.
+- A scoped auditor reports; the writer or the Orchestrator applies each finding. No auditor edits source.

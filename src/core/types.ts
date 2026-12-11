@@ -2008,6 +2008,11 @@ export interface WorkflowManagerInterface {
 	/**
 	 * Persists a registered workflow's snapshot to `store`.
 	 *
+	 * @remarks
+	 * Manager trees are not journaled, so `store` is never a runner's journaled `snapshots`
+	 * store: a manager write there would overwrite the cache of a run whose journal holds later
+	 * entries.
+	 *
 	 * @param id - The id of the registered workflow to persist
 	 * @returns True if the snapshot was persisted; false otherwise
 	 */

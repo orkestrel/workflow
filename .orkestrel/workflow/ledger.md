@@ -14,3 +14,4 @@
 | 2026-12-11 | Ruling on the 15 ratifier findings | Orchestrator | `plan.md` § Decisions |
 | 2026-12-11 | wf-types corrections: the 15 rulings applied | `opus`, Claude Opus 5.5 | `5ac6a67` |
 | 2026-12-11 | Checkpoint A re-ratification: RATIFIED WITH CHANGES, Checkpoint A passed | `reviewer`, Claude Opus 5.5 | `plan.md` § State |
+| 2026-12-11 | Ruling: R9 audit staffing (Opus on types and constants; scoped Sonnet compliance auditors per implementation scope) | user | `plan.md` § Rulings |
