@@ -1943,11 +1943,13 @@ export interface WorkflowRunnerInterface {
  *
  * @remarks
  * `store` is the snapshot store `open` hydrates from and `save` writes to; omitted, the manager
- * is registry-only. `lifecycle` is the shared evaluator every minted or hydrated tree decides
- * through; omitted, the manager builds its own.
+ * is registry-only. The store holds manager-owned snapshots: manager trees are not journaled, so
+ * never pass the `snapshots` store of a runner's `WorkflowStorage`, whose rows cache a journaled
+ * run at a named `sequence`. `lifecycle` is the shared evaluator every minted or hydrated tree
+ * decides through; omitted, the manager builds its own.
  */
 export interface WorkflowManagerOptions {
-	/** Holds the snapshot store backing `open` and `save`. */
+	/** Holds the snapshot store backing `open` and `save`; never a runner's journaled snapshots. */
 	readonly store?: WorkflowSnapshotStoreInterface
 	/** Holds the shared evaluator every minted or hydrated tree decides through. */
 	readonly lifecycle?: LifecycleInterface

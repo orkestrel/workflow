@@ -105,8 +105,9 @@ Every other host is unclaimed. Record a reading that could not run as a limit na
 
 - 2026-12-11: package scaffolded fresh, dependency guide mirrors and lockfile committed, probes of matrix parity, presence-form derivation, and database claim semantics recorded, three design reports reconciled into this plan. User ruled R7 and R8.
 - 2026-12-11: `wf-types` returned the contract (94 candidate names, 0 `scaffold surface` collisions); `errors.ts` carried over; `npm run check` exits 0.
-- 2026-12-11: the first Checkpoint A ratification returned NOT RATIFIED (15 findings, 8 blocking); the Orchestrator ruled on each and sent the rulings to the writer.
-- Next action: re-ratify the corrected contract with the same non-author, then dispatch `wf-matrix`.
+- 2026-12-11: the first Checkpoint A ratification returned NOT RATIFIED (15 findings, 8 blocking); the Orchestrator ruled on each and the writer applied them.
+- 2026-12-11: Checkpoint A passed. The non-author re-ratified the contract at `5ac6a67` (RATIFIED WITH CHANGES; the one open finding, N1 on `WorkflowManagerOptions.store`, is a documentation sentence applied after the ratification). `createWorkflowRunner` overloads on the no-pool and pooled option forms belong to the runner unit, in `factories.ts`.
+- Next action: dispatch `wf-matrix`.
 
 ## Sequence
 
