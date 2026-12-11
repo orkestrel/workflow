@@ -1799,7 +1799,7 @@ export function foldEntry(
 	if (phase === undefined) {
 		return buildReplayFailure(
 			entry,
-			`it names no phase; name one of ${preview(snapshot.phases.map((candidate) => candidate.id))}`,
+			`it names no phase; name one of ${renderList(snapshot.phases.map((candidate) => preview(candidate.id)))}`,
 		)
 	}
 	if (taskId === undefined) {
@@ -1816,7 +1816,7 @@ export function foldEntry(
 	if (task === undefined) {
 		return buildReplayFailure(
 			entry,
-			`it names no task; name one of ${preview(phase.tasks.map((candidate) => candidate.id))}`,
+			`it names no task; name one of ${renderList(phase.tasks.map((candidate) => preview(candidate.id)))}`,
 		)
 	}
 	const moved = foldTaskEntry(task, entry, lifecycle)

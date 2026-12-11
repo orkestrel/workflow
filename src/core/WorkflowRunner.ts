@@ -626,7 +626,9 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 						: phase === undefined
 							? buildReplayFailure(
 									entry,
-									`it names no phase; name one of ${preview(tree.phases.phases().map((candidate) => candidate.id))}`,
+									`it names no phase; name one of ${renderList(
+										tree.phases.phases().map((candidate) => preview(candidate.id)),
+									)}`,
 								)
 							: this.#change(phase, taskId, entry)
 			return outcome.success
@@ -802,18 +804,73 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		const pause = this.#pace.bind(this, workflow, 'pause')
 		const resume = this.#pace.bind(this, workflow, 'resume')
 		const stop = this.#stop.bind(this, workflow)
+		const observe = this.#observe.bind(this)
+		const forget = this.#forget.bind(this)
 		workflow.emitter.on('stop', stopped)
 		workflow.emitter.on('skip', skipped)
 		workflow.emitter.on('pause', pause)
 		workflow.emitter.on('resume', resume)
+		workflow.emitter.on('add', observe)
+		workflow.emitter.on('remove', forget)
 		folded.addEventListener('abort', stop, { once: true })
 		this.#subscriptions.set(workflow, () => {
 			workflow.emitter.off('stop', stopped)
 			workflow.emitter.off('skip', skipped)
 			workflow.emitter.off('pause', pause)
 			workflow.emitter.off('resume', resume)
+			workflow.emitter.off('add', observe)
+			workflow.emitter.off('remove', forget)
 			folded.removeEventListener('abort', stop)
 		})
+		for (const phase of workflow.phases.phases()) this.#observe(phase)
+	}
+
+	// Follows a phase's task edits from run start, so a task the caller forces before its phase starts journals its status.
+	#observe(phase: PhaseInterface): void {
+		const follow = this.#follow.bind(this)
+		const forget = this.#forget.bind(this)
+		phase.emitter.on('add', follow)
+		phase.emitter.on('remove', forget)
+		this.#subscribe(phase, () => {
+			phase.emitter.off('add', follow)
+			phase.emitter.off('remove', forget)
+		})
+		for (const task of phase.tasks.tasks()) this.#follow(task)
+	}
+
+	// Journals a task status the caller forces, until the runner's own move or the run's end detaches it.
+	#follow(task: TaskInterface): void {
+		if (matchesTerminal(task.status) || this.#subscriptions.has(task)) return
+		const stopped = this.#force.bind(this, task, 'stop')
+		const skipped = this.#force.bind(this, task, 'skip')
+		task.emitter.on('stop', stopped)
+		task.emitter.on('skip', skipped)
+		this.#subscriptions.set(task, () => {
+			task.emitter.off('stop', stopped)
+			task.emitter.off('skip', skipped)
+		})
+	}
+
+	// Detaches a removed phase or task, and each task a removed phase holds.
+	#forget(node: PhaseInterface | TaskInterface): void {
+		if ('tasks' in node) {
+			for (const task of node.tasks.tasks()) this.#detach(task)
+		}
+		this.#detach(node)
+	}
+
+	// Adds a release beside any the entity already holds, so one detach runs both.
+	#subscribe(entity: PhaseInterface, release: () => void): void {
+		const prior = this.#subscriptions.get(entity)
+		this.#subscriptions.set(
+			entity,
+			prior === undefined
+				? release
+				: () => {
+						prior()
+						release()
+					},
+		)
 	}
 
 	#detach(entity: WorkflowInterface | PhaseInterface | TaskInterface): void {
@@ -923,6 +980,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		if (!this.#signals.has(workflow)) return this.#finals.get(workflow) ?? Promise.resolve()
 		this.#sweep(workflow, workflow.phases.phases())
 		this.#detach(workflow)
+		for (const phase of workflow.phases.phases()) this.#forget(phase)
 		this.#timeouts.get(workflow)?.clear()
 		this.#timeouts.delete(workflow)
 		this.#signals.delete(workflow)
@@ -1035,7 +1093,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		phase.emitter.on('stop', stopped)
 		phase.emitter.on('skip', skipped)
 		phase.emitter.on('add', append)
-		this.#subscriptions.set(phase, () => {
+		this.#subscribe(phase, () => {
 			phase.emitter.off('pause', hold)
 			phase.emitter.off('resume', hold)
 			phase.emitter.off('stop', stopped)
@@ -1083,14 +1141,6 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 				task,
 				createAbort({ id: `${phase.workflow.id}/${phase.id}/${task.id}`, signal: parent.signal }),
 			)
-			const stopped = this.#force.bind(this, task, 'stop')
-			const skipped = this.#force.bind(this, task, 'skip')
-			task.emitter.on('stop', stopped)
-			task.emitter.on('skip', skipped)
-			this.#subscriptions.set(task, () => {
-				task.emitter.off('stop', stopped)
-				task.emitter.off('skip', skipped)
-			})
 		}
 		const chain = rejectFailure(
 			attempt(() => queue.enqueue(task, { id: `${task.id}:${task.attempts + 1}` })),
@@ -1118,7 +1168,6 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 	}
 
 	#drop(task: TaskInterface): void {
-		this.#detach(task)
 		this.#aborts.delete(task)
 		this.#launches.delete(task)
 	}
@@ -1243,7 +1292,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 			return Promise.resolve(
 				failure(
 					new WorkflowError(
-						`Behavior ${preview(behavior)} is not registered in the options.functions registry; register it there or name one of ${preview(Object.keys(this.#functions))}`,
+						`Behavior ${preview(behavior)} is not registered in the options.functions registry; register it there or name one of ${renderList(Object.keys(this.#functions).map((name) => preview(name)))}`,
 						{ code: 'TRANSITION', context: { behavior } },
 					),
 				),

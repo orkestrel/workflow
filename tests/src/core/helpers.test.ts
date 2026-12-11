@@ -2236,12 +2236,17 @@ describe('foldEntry', () => {
 			{ ...FOLD_START, sequence: 2, event: 'fail' },
 			'it carries no result',
 		],
-		['an unknown task', [], { ...FOLD_START, path: ['build', 'deploy'] }, 'it names no task'],
+		[
+			'an unknown task',
+			[],
+			{ ...FOLD_START, path: ['build', 'deploy'] },
+			'it names no task; name one of "lint"',
+		],
 		[
 			'an unknown phase',
 			[],
 			{ ...FOLD_START, event: 'skip', path: ['deploy'] },
-			'it names no phase',
+			'it names no phase; name one of "build", "ship"',
 		],
 		[
 			'a structural edit',
