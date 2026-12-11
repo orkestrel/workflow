@@ -965,13 +965,22 @@ const PARITY_CASES: ReadonlyArray<readonly [string, unknown]> = [
 		{ ...LINT_TASK, description: '', behavior: 'eslint', retries: 0, timeout: 1 },
 	],
 	['a task definition with a `-0` retry count', { ...LINT_TASK, retries: -0 }],
-	['a task definition with the largest safe retry count', { ...LINT_TASK, retries: Number.MAX_SAFE_INTEGER }],
+	[
+		'a task definition with the largest safe retry count',
+		{ ...LINT_TASK, retries: Number.MAX_SAFE_INTEGER },
+	],
 	['a null-prototype task definition', Object.assign(Object.create(null), LINT_TASK)],
-	['a task definition with a present `undefined` description', { ...LINT_TASK, description: undefined }],
+	[
+		'a task definition with a present `undefined` description',
+		{ ...LINT_TASK, description: undefined },
+	],
 	['a task definition with an empty behavior', { ...LINT_TASK, behavior: '' }],
 	['a task definition with a negative retry count', { ...LINT_TASK, retries: -1 }],
 	['a task definition with a fractional retry count', { ...LINT_TASK, retries: 1.5 }],
-	['a task definition with an unsafe retry count', { ...LINT_TASK, retries: Number.MAX_SAFE_INTEGER + 1 }],
+	[
+		'a task definition with an unsafe retry count',
+		{ ...LINT_TASK, retries: Number.MAX_SAFE_INTEGER + 1 },
+	],
 	['a task definition with a `NaN` retry count', { ...LINT_TASK, retries: Number.NaN }],
 	['a task definition with a timeout of 0', { ...LINT_TASK, timeout: 0 }],
 	['a task definition with an empty id', { ...LINT_TASK, id: '' }],
@@ -992,7 +1001,10 @@ const PARITY_CASES: ReadonlyArray<readonly [string, unknown]> = [
 	['a phase definition with no task', { ...VERIFY_PHASE, tasks: [] }],
 	['a phase definition without tasks', { id: 'verify', name: 'Verify' }],
 	['a phase definition whose tasks member is a number', { ...VERIFY_PHASE, tasks: 7 }],
-	['a phase definition holding a malformed task', { ...VERIFY_PHASE, tasks: [{ ...LINT_TASK, timeout: 0 }] }],
+	[
+		'a phase definition holding a malformed task',
+		{ ...VERIFY_PHASE, tasks: [{ ...LINT_TASK, timeout: 0 }] },
+	],
 	['a phase definition holding a sparse task list', { ...VERIFY_PHASE, tasks: [, LINT_TASK] }],
 	['a phase definition holding a phase', { ...VERIFY_PHASE, tasks: [VERIFY_PHASE] }],
 	['a phase definition with a concurrency of 0', { ...VERIFY_PHASE, concurrency: 0 }],
@@ -1003,7 +1015,10 @@ const PARITY_CASES: ReadonlyArray<readonly [string, unknown]> = [
 	['a description update', { description: '' }],
 	['a concurrency update', { concurrency: 2 }],
 	['a bail update', { bail: true }],
-	['a phase update carrying every member', { name: 'Check', description: 'x', concurrency: 3, bail: false }],
+	[
+		'a phase update carrying every member',
+		{ name: 'Check', description: 'x', concurrency: 3, bail: false },
+	],
 	['an empty name update', { name: '' }],
 	['a present `undefined` name update', { name: undefined }],
 	['a concurrency update of 0', { concurrency: 0 }],
@@ -1079,7 +1094,10 @@ describe('isWorkflowEntry', () => {
 				result: COMPLETED_RESULT,
 			},
 		],
-		['a task `fail` entry carrying its failed result', { ...TASK_ENTRY, event: 'fail', result: FAILED_RESULT }],
+		[
+			'a task `fail` entry carrying its failed result',
+			{ ...TASK_ENTRY, event: 'fail', result: FAILED_RESULT },
+		],
 		[
 			'a phase `skip` entry',
 			{ ...ENTRY_AT, id: 'release:0000000000000003', sequence: 3, event: 'skip', path: ['build'] },
@@ -1132,7 +1150,10 @@ describe('isWorkflowEntry', () => {
 		['an empty rule', { ...ENTRY_FIXTURE, rule: '' }],
 		['a negative timestamp', { ...ENTRY_FIXTURE, timestamp: -1 }],
 		['an undeclared member', { ...ENTRY_FIXTURE, region: 'eu' }],
-		['a path of three ids', { ...ENTRY_FIXTURE, event: 'skip', path: ['build', 'compile', 'emit'] }],
+		[
+			'a path of three ids',
+			{ ...ENTRY_FIXTURE, event: 'skip', path: ['build', 'compile', 'emit'] },
+		],
 		['a path holding an empty id', { ...ENTRY_FIXTURE, event: 'skip', path: [''] }],
 		['a `pause` entry on a phase', { ...ENTRY_FIXTURE, path: ['build'] }],
 		['an `execute` entry on a phase', { ...EXECUTE_ENTRY, path: ['build'] }],
@@ -1171,14 +1192,17 @@ describe('isWorkflowEntry', () => {
 		],
 		[
 			'an `execute` entry carrying an incoherent snapshot of its run',
-			{ ...EXECUTE_ENTRY, snapshot: { ...WORKFLOW_SNAPSHOT, status: 'pending' } },
+			{ ...EXECUTE_ENTRY, snapshot: { ...WORKFLOW_SNAPSHOT, updated: 0 } },
 		],
 		['a snapshot on a `pause` entry', { ...ENTRY_FIXTURE, snapshot: WORKFLOW_SNAPSHOT }],
 		['a definition on a `pause` entry', { ...ENTRY_FIXTURE, definition: LINT_TASK }],
 		['an `add` entry without an index', { ...TASK_ADD_ENTRY, index: undefined }],
 		['an `add` entry with an index of -1', { ...TASK_ADD_ENTRY, index: -1 }],
 		['an `add` entry with a fractional index', { ...TASK_ADD_ENTRY, index: 0.5 }],
-		['an `add` entry whose definition has no id', { ...TASK_ADD_ENTRY, definition: { name: 'Lint' } }],
+		[
+			'an `add` entry whose definition has no id',
+			{ ...TASK_ADD_ENTRY, definition: { name: 'Lint' } },
+		],
 		[
 			'an `add` entry whose definition fails the task contract',
 			{ ...TASK_ADD_ENTRY, definition: { ...LINT_TASK, timeout: 0 } },
@@ -1195,12 +1219,12 @@ describe('isWorkflowEntry', () => {
 			'an `add` entry at the workflow path',
 			{ ...TASK_ADD_ENTRY, path: [], definition: VERIFY_PHASE },
 		],
-		['a `move` entry without an index', { ...ENTRY_FIXTURE, event: 'move', path: ['build', 'lint'] }],
-		['an index on a `pause` entry', { ...ENTRY_FIXTURE, index: 0 }],
 		[
-			'an `update` entry with an empty patch',
-			{ ...TASK_ENTRY, event: 'update', patch: {} },
+			'a `move` entry without an index',
+			{ ...ENTRY_FIXTURE, event: 'move', path: ['build', 'lint'] },
 		],
+		['an index on a `pause` entry', { ...ENTRY_FIXTURE, index: 0 }],
+		['an `update` entry with an empty patch', { ...TASK_ENTRY, event: 'update', patch: {} }],
 		[
 			'an `update` entry carrying a phase patch at a task path',
 			{ ...TASK_ENTRY, event: 'update', patch: { concurrency: 2 } },
@@ -1221,9 +1245,9 @@ describe('isWorkflowEntry', () => {
 	})
 
 	it('returns false when reading a member throws', () => {
-		expect(
-			isWorkflowEntry(Object.defineProperty({ ...ENTRY_FIXTURE }, 'owner', UNREADABLE)),
-		).toBe(false)
+		expect(isWorkflowEntry(Object.defineProperty({ ...ENTRY_FIXTURE }, 'owner', UNREADABLE))).toBe(
+			false,
+		)
 	})
 })
 

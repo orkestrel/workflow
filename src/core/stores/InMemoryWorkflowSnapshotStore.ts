@@ -1,7 +1,7 @@
 import type { WorkflowSnapshot, WorkflowSnapshotStoreInterface } from '../types.js'
 import { isNonEmptyString } from '@orkestrel/contract'
 import { cloneWorkflowSnapshot } from '../cloners.js'
-import { admitJSONValue, buildArgumentError } from '../helpers.js'
+import { requireArgument, requireJSONValue } from '../helpers.js'
 import { isWorkflowSnapshot } from '../validators.js'
 
 /**
@@ -11,7 +11,8 @@ import { isWorkflowSnapshot } from '../validators.js'
  * @remarks
  * - **Copies.** A snapshot is read one time into an owned, deeply frozen JSON copy on `set`, and
  *   admitted again on `get`, so no caller shares an object with the store.
- * - **Arguments.** A malformed snapshot or id rejects with an `INVARIANT` {@link WorkflowError}
+ * - **Reads.** The `get` method reads 1 snapshot; `set` and `delete` read none.
+ * - **Arguments.** A malformed snapshot or id rejects with an `INVARIANT` {@link import('../errors.js').WorkflowError}
  *   before the store changes.
  *
  * @example
@@ -25,24 +26,54 @@ import { isWorkflowSnapshot } from '../validators.js'
 export class InMemoryWorkflowSnapshotStore implements WorkflowSnapshotStoreInterface {
 	readonly #snapshots = new Map<string, WorkflowSnapshot>()
 
+	/**
+	 * Resolves an admitted copy of the snapshot stored under an id, or `undefined` when none is
+	 * stored.
+	 *
+	 * @remarks
+	 * Reads 1 snapshot.
+	 *
+	 * @param id - The workflow id to resolve
+	 * @returns The admitted snapshot, deeply frozen, or `undefined` when absent
+	 * @throws Thrown when the id is malformed, as an `INVARIANT` {@link import('../errors.js').WorkflowError}, or when the
+	 * stored snapshot fails admission, as a `RESTORE` {@link import('../errors.js').WorkflowError}
+	 */
 	async get(id: string): Promise<WorkflowSnapshot | undefined> {
-		if (!isNonEmptyString(id)) {
-			throw buildArgumentError('Snapshot store get', 'id', id, 'a non-empty string')
-		}
+		requireArgument(id, isNonEmptyString, 'Snapshot store get', 'id', 'a non-empty string')
 		const stored = this.#snapshots.get(id)
 		return stored === undefined ? undefined : cloneWorkflowSnapshot(stored)
 	}
 
+	/**
+	 * Inserts or replaces a snapshot under its own id.
+	 *
+	 * @remarks
+	 * Reads no snapshot.
+	 *
+	 * @param snapshot - The snapshot to store, admitted into an owned copy
+	 * @throws Thrown when the snapshot is malformed, as an `INVARIANT` {@link import('../errors.js').WorkflowError}
+	 */
 	async set(snapshot: WorkflowSnapshot): Promise<void> {
-		const admitted = admitJSONValue(snapshot, isWorkflowSnapshot, 'INVARIANT', 'Workflow snapshot')
-		if (!admitted.success) throw admitted.error
-		this.#snapshots.set(admitted.value.id, admitted.value)
+		const admitted = requireJSONValue(
+			snapshot,
+			isWorkflowSnapshot,
+			'INVARIANT',
+			'Workflow snapshot',
+		)
+		this.#snapshots.set(admitted.id, admitted)
 	}
 
+	/**
+	 * Drops a snapshot by id; an absent id is a no-op.
+	 *
+	 * @remarks
+	 * Reads no snapshot.
+	 *
+	 * @param id - The workflow id to drop
+	 * @throws Thrown when the id is malformed, as an `INVARIANT` {@link import('../errors.js').WorkflowError}
+	 */
 	async delete(id: string): Promise<void> {
-		if (!isNonEmptyString(id)) {
-			throw buildArgumentError('Snapshot store delete', 'id', id, 'a non-empty string')
-		}
+		requireArgument(id, isNonEmptyString, 'Snapshot store delete', 'id', 'a non-empty string')
 		this.#snapshots.delete(id)
 	}
 }

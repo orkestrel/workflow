@@ -171,20 +171,20 @@ export const PACER_PRIORITIES: readonly FlowPacerPriority[] = Object.freeze([
  * @example
  * ```ts
  * const controller = new AbortController()
- * const listens = recordSignalListeners([controller.signal])
+ * const registrations = recordSignalListeners([controller.signal])
  * controller.signal.addEventListener('abort', () => undefined)
- * listens.count // 1
+ * registrations.count // 1
  * ```
  */
 export function recordSignalListeners(
 	signals: readonly AbortSignal[],
 ): RecorderInterface<readonly unknown[]> {
-	const listens = createRecorder<readonly unknown[]>()
+	const registrations = createRecorder<readonly unknown[]>()
 	for (const signal of signals) {
-		Object.defineProperty(signal, 'addEventListener', { value: listens.handler })
-		Object.defineProperty(signal, 'removeEventListener', { value: listens.handler })
+		Object.defineProperty(signal, 'addEventListener', { value: registrations.handler })
+		Object.defineProperty(signal, 'removeEventListener', { value: registrations.handler })
 	}
-	return listens
+	return registrations
 }
 
 /**

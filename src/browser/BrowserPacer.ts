@@ -8,9 +8,9 @@ import { POST_TASK_PRIORITY } from './constants.js'
  * priority the `priority` option names, and the `delay` method resumes it after a real timer.
  *
  * @remarks
- * - **Host turn.** When the host exposes a `scheduler` object with a `postTask` method, the
- *   `yield` method posts one task at the priority that the `POST_TASK_PRIORITY` constant maps
- *   (`normal` when the option is absent).
+ * - **Host turn.** When the host exposes a `scheduler` object (any object, including a class
+ *   instance) with a `postTask` method, the `yield` method posts one task at the priority that
+ *   the `POST_TASK_PRIORITY` constant maps (the `normal` priority when the option is absent).
  * - **Fallback.** Where the `postTask` method is absent, the `yield` method resumes on a later
  *   host turn through a zero-delay timer, with no priority. The `delay` method always waits on a
  *   real timer.
@@ -44,7 +44,7 @@ export class BrowserPacer implements FlowPacerInterface {
 		return createHostDelay(ms, pickDefined({ signal: options?.signal }))
 	}
 
-	// Narrows the `scheduler` global to its callable `postTask` method, or `undefined` for the fallback.
+	// Narrows the `scheduler` global (any object, so the real class instance passes) to its callable `postTask` method, or `undefined` for the fallback.
 	#detect(): ((callback: () => void, options: Record<string, unknown>) => unknown) | undefined {
 		const candidate: unknown = Reflect.get(globalThis, 'scheduler')
 		if (!isObject(candidate)) return undefined

@@ -12,13 +12,14 @@ import type { WorkflowError } from './errors.js'
 import { isAbortSignal } from '@orkestrel/abort'
 import {
 	isFunction,
-	isObject,
+	isRecord,
 	optionalOption,
 	requiredOption,
 	resolveOptionFields,
 } from '@orkestrel/contract'
+import { GATE_EVENTS } from './constants.js'
 import { buildWorkflowOptionError, matchesTerminal } from './helpers.js'
-import { isAttempt } from './validators.js'
+import { isAttempt, isTask } from './validators.js'
 
 /**
  * Represents the handle one attempt of one workflow task receives: the attempt signal, the task's
@@ -26,15 +27,17 @@ import { isAttempt } from './validators.js'
  * results.
  *
  * @remarks
+ * The handle carries four facts a handler relies on:
  * - **One per attempt.** A `WorkflowRunner` instance builds one `TaskController` instance for each
  *   attempt it launches; the `attempt` field counts from 1.
- * - **Ownership.** The `report`, `pulse`, and `results` methods call runner-owned closures, which
- *   refuse after the attempt signal aborts or a later attempt supersedes this one.
+ * - **Ownership.** The `report` and `pulse` methods call runner-owned closures, which refuse after
+ *   the attempt signal aborts or a later attempt supersedes this one; the `results` method calls
+ *   the runner's read of the settled results.
  * - **Gates.** The `paused` field reads the workflow, phase, and task gates of a node that can
- *   still run; the `wait` method parks on their `resume` events until every gate opens, a node
- *   settles `skipped` or `stopped`, or the signal aborts.
- * - **One read.** The constructor reads each bag field one time and takes the `input` field from
- *   the task snapshot's `metadata` bag.
+ *   still run; the `wait` method parks until every gate opens, waking on each `resume`, `skip`, and
+ *   `stop` event of the workflow, the phase, and the task, and on the `abort` event of the signal.
+ * - **One read.** The constructor copies the bag's own enumerable members one time, resolves the
+ *   copy, and takes the `input` field from the task snapshot's `metadata` bag.
  *
  * @typeParam TResource - The pooled resource the attempt leases; `undefined` without a pool
  * @param options - The {@link TaskControllerOptions} bag
@@ -42,6 +45,7 @@ import { isAttempt } from './validators.js'
  *
  * @example
  * ```ts
+ * // RELEASE_DEFINITION: a workflow definition whose `build` phase holds a `compile` task
  * const workflow = createWorkflow(RELEASE_DEFINITION)
  * const task = workflow.phase('build')?.task('compile')
  * if (task !== undefined) {
@@ -60,7 +64,7 @@ import { isAttempt } from './validators.js'
  */
 export class TaskController<TResource = undefined> implements TaskControllerInterface<TResource> {
 	readonly #signal: AbortSignal
-	readonly #entity: TaskInterface
+	readonly #task: TaskInterface
 	readonly #input: JSONRecord
 	readonly #attempt: number
 	readonly #resource: TResource
@@ -69,12 +73,13 @@ export class TaskController<TResource = undefined> implements TaskControllerInte
 	readonly #pulse: () => boolean
 
 	constructor(options: TaskControllerOptions<TResource>) {
+		// A non-record bag goes to the resolver unchanged, so it refuses with the resolver's message.
+		const owned: TaskControllerOptions<TResource> = isRecord(options) ? { ...options } : options
 		const resolved = resolveOptionFields(
-			options,
+			owned,
 			{
 				signal: requiredOption(isAbortSignal),
-				// A live entity carries no checkable shape beyond an object; its own methods guard each call.
-				task: requiredOption((value): value is TaskInterface => isObject(value)),
+				task: requiredOption(isTask),
 				attempt: requiredOption(isAttempt),
 				// A leased resource is opaque pool data; an absent one reads as `undefined`.
 				resource: optionalOption((value): value is TResource => value !== undefined),
@@ -95,10 +100,10 @@ export class TaskController<TResource = undefined> implements TaskControllerInte
 			},
 		)
 		this.#signal = resolved.signal
-		this.#entity = resolved.task
+		this.#task = resolved.task
 		this.#input = resolved.task.snapshot().metadata
 		this.#attempt = resolved.attempt
-		this.#resource = options.resource
+		this.#resource = owned.resource
 		this.#results = resolved.results
 		this.#report = resolved.report
 		this.#pulse = resolved.pulse
@@ -117,7 +122,7 @@ export class TaskController<TResource = undefined> implements TaskControllerInte
 	}
 
 	get task(): TaskContext {
-		return this.#entity.context
+		return this.#task.context
 	}
 
 	get attempt(): number {
@@ -125,7 +130,7 @@ export class TaskController<TResource = undefined> implements TaskControllerInte
 	}
 
 	get paused(): boolean {
-		const task = this.#entity
+		const task = this.#task
 		if (
 			matchesTerminal(task.status) ||
 			matchesTerminal(task.phase.status) ||
@@ -150,7 +155,7 @@ export class TaskController<TResource = undefined> implements TaskControllerInte
 
 	wait(): Promise<void> {
 		if (!this.paused || this.#signal.aborted) return Promise.resolve()
-		return this.#gate().then(this.wait.bind(this))
+		return this.#park().then(this.wait.bind(this))
 	}
 
 	results(): readonly TaskResult[] {
@@ -158,38 +163,30 @@ export class TaskController<TResource = undefined> implements TaskControllerInte
 	}
 
 	// Resolves on the next event that can open a gate; `wait` re-reads every gate after it.
-	#gate(): Promise<void> {
+	#park(): Promise<void> {
 		const deferred = Promise.withResolvers<void>()
-		const open = this.#open.bind(this, deferred)
-		const { workflow, phase } = this.#entity
-		this.#signal.addEventListener('abort', open, { once: true })
-		workflow.emitter.on('resume', open)
-		workflow.emitter.on('skip', open)
-		workflow.emitter.on('stop', open)
-		phase.emitter.on('resume', open)
-		phase.emitter.on('skip', open)
-		phase.emitter.on('stop', open)
-		this.#entity.emitter.on('resume', open)
-		this.#entity.emitter.on('skip', open)
-		this.#entity.emitter.on('stop', open)
-		return deferred.promise.finally(this.#close.bind(this, open))
+		const wake = this.#wake.bind(this, deferred)
+		const { workflow, phase } = this.#task
+		this.#signal.addEventListener('abort', wake, { once: true })
+		for (const event of GATE_EVENTS) {
+			workflow.emitter.on(event, wake)
+			phase.emitter.on(event, wake)
+			this.#task.emitter.on(event, wake)
+		}
+		return deferred.promise.finally(this.#detach.bind(this, wake))
 	}
 
-	#open(deferred: PromiseWithResolvers<void>): void {
+	#wake(deferred: PromiseWithResolvers<void>): void {
 		deferred.resolve()
 	}
 
-	#close(open: () => void): void {
-		const { workflow, phase } = this.#entity
-		this.#signal.removeEventListener('abort', open)
-		workflow.emitter.off('resume', open)
-		workflow.emitter.off('skip', open)
-		workflow.emitter.off('stop', open)
-		phase.emitter.off('resume', open)
-		phase.emitter.off('skip', open)
-		phase.emitter.off('stop', open)
-		this.#entity.emitter.off('resume', open)
-		this.#entity.emitter.off('skip', open)
-		this.#entity.emitter.off('stop', open)
+	#detach(wake: () => void): void {
+		const { workflow, phase } = this.#task
+		this.#signal.removeEventListener('abort', wake)
+		for (const event of GATE_EVENTS) {
+			workflow.emitter.off(event, wake)
+			phase.emitter.off(event, wake)
+			this.#task.emitter.off(event, wake)
+		}
 	}
 }

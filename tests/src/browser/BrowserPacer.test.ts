@@ -14,7 +14,8 @@ describe('BrowserPacer', () => {
 
 	it('exposes the prioritized task scheduling API in this Chromium', () => {
 		const candidate: unknown = Reflect.get(globalThis, 'scheduler')
-		expect(typeof Reflect.get(Object(candidate), 'postTask')).toBe('function')
+		const post: unknown = Reflect.get(Object(candidate), 'postTask')
+		expect(typeof post).toBe('function')
 	})
 
 	describe('yield', () => {
@@ -112,7 +113,7 @@ describe('BrowserPacer', () => {
 			await expect(new BrowserPacer().yield()).rejects.toBe(failure)
 		})
 
-		it('rejects with a `DOMException` on a bare abort', async () => {
+		it('rejects with a `DOMException` instance on a bare abort', async () => {
 			const controller = new AbortController()
 			controller.abort()
 			await expect(new BrowserPacer().yield({ signal: controller.signal })).rejects.toBeInstanceOf(
@@ -186,7 +187,7 @@ describe('BrowserPacer', () => {
 			controller.abort(reason)
 			globals.restore()
 			await expect(pending).rejects.toBe(reason)
-			const [timer] = issued.calls.filter(([ms]) => ms === 60_000)
+			const timer = issued.calls.find(([ms]) => ms === 60_000)
 			expect(typeof timer?.[1]).toBe('number')
 			expect(clears.calls).toContainEqual([timer?.[1]])
 		})

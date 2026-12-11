@@ -1084,7 +1084,7 @@ describe('store import set', () => {
 	]
 	const ALLOWED_PACKAGES = ['@orkestrel/contract', '@orkestrel/database', '@orkestrel/queue']
 
-	it('imports only the contract, database, and queue packages, the data kind files, and its own modules', () => {
+	it('imports only the contract, database, and queue packages, the kind files, and its own modules', () => {
 		const moduleEntries = STORE_MODULES.map((path) => ({
 			path,
 			text: readFileSync(new URL(path, storeDirectory), 'utf8'),

@@ -1,10 +1,10 @@
 import { isFunction, isObject } from '@orkestrel/contract'
 
 /**
- * Represents the host-global ledger of one test file, which changes a `globalThis` member in
- * exactly one of three ways: a delegating observer wraps it, the `remove` method removes it, or
- * the `stub` method replaces it with one scripted stub, and the `restore` method puts each
- * changed member back.
+ * Represents the host-global ledger of one test file: it records each `globalThis` member that
+ * the `wrap`, `remove`, or `stub` method changes, and the `restore` method puts each changed
+ * member back. A member is wrapped by a delegating observer, removed, or replaced by one
+ * scripted stub.
  *
  * @remarks
  * - **Restore.** The ledger reads `Object.getOwnPropertyDescriptor(globalThis, name)` before the
@@ -50,7 +50,7 @@ export class HostGlobals {
 		const real: unknown = Reflect.get(host, member)
 		if (!isFunction(real))
 			throw new TypeError(`The \`${name}\` global has no \`${member}\` function`)
-		const observer = Object.create(host)
+		const observer: object = Object.create(host)
 		Object.defineProperty(observer, member, {
 			value: (...args: readonly unknown[]) =>
 				around((next) => Reflect.apply(real, host, next), args),

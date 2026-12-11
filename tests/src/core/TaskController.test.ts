@@ -136,4 +136,64 @@ describe('TaskController', () => {
 				}),
 		).toThrow(expect.objectContaining({ code: 'SCHEDULE' }))
 	})
+
+	it('rejects a task value that lacks the task members with SCHEDULE', () => {
+		const workflow = createWorkflow(DEFINITION, { lifecycle: LIFECYCLE_FIXTURE })
+		const task = requireValue(workflow.phase('build')?.task('compile'))
+		const bag = {
+			signal: createAbort().signal,
+			task: {},
+			attempt: 1,
+			resource: undefined,
+			results: () => [],
+			report: (input: TaskActivityInput) => task.report(input),
+			pulse: () => task.pulse(),
+		}
+		expect(() => Reflect.construct(TaskController, [bag])).toThrow(
+			expect.objectContaining({ code: 'SCHEDULE' }),
+		)
+	})
+
+	it('reads each bag member one time and exposes the resource its guard saw', () => {
+		const workflow = createWorkflow(DEFINITION, { lifecycle: LIFECYCLE_FIXTURE })
+		const task = requireValue(workflow.phase('build')?.task('compile'))
+		const reads = createRecorder<readonly [string]>()
+		const signal = createAbort().signal
+		const controller = new TaskController<string | undefined>({
+			get signal() {
+				reads.handler('signal')
+				return signal
+			},
+			get task() {
+				reads.handler('task')
+				return task
+			},
+			get attempt() {
+				reads.handler('attempt')
+				return 1
+			},
+			get resource() {
+				reads.handler('resource')
+				return reads.calls.filter(([member]) => member === 'resource').length === 1
+					? 'first'
+					: 'second'
+			},
+			get results() {
+				reads.handler('results')
+				return () => []
+			},
+			get report() {
+				reads.handler('report')
+				return (input: TaskActivityInput) => task.report(input)
+			},
+			get pulse() {
+				reads.handler('pulse')
+				return () => task.pulse()
+			},
+		})
+		expect(reads.calls.map(([member]) => member).toSorted()).toStrictEqual(
+			['attempt', 'pulse', 'report', 'resource', 'results', 'signal', 'task'].toSorted(),
+		)
+		expect(controller.resource).toBe('first')
+	})
 })

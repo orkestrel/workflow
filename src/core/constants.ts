@@ -1883,11 +1883,7 @@ export const ENTRY_SEQUENCE_WIDTH: number = String(Number.MAX_SAFE_INTEGER).leng
 /** Lists every {@link WorkflowEntryEvent} literal a journal entry records. */
 export const WORKFLOW_ENTRY_EVENTS: readonly WorkflowEntryEvent[] = Object.freeze([
 	'execute',
-	'start',
-	'complete',
-	'fail',
-	'skip',
-	'stop',
+	...LIFECYCLE_EVENTS,
 	'add',
 	'remove',
 	'move',
@@ -1937,3 +1933,9 @@ export const WORKFLOW_TABLES: WorkflowTableMap = Object.freeze({
  * which `@orkestrel/queue` admits and which spawns only one loop per accepted entry.
  */
 export const UNBOUNDED_CONCURRENCY: number = Number.MAX_SAFE_INTEGER
+
+/**
+ * Lists the workflow, phase, and task events that can open a paused gate: a `resume` event, a
+ * `skip` event, and a `stop` event.
+ */
+export const GATE_EVENTS = Object.freeze(['resume', 'skip', 'stop'] as const)

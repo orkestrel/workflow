@@ -772,4 +772,255 @@ describe('WorkflowRunner', () => {
 		expect(runner.emitter.destroyed).toBe(true)
 		expect(finishes.count).toBe(1)
 	})
+
+	it('settles two back-to-back runs of one workflow id on one runner', async () => {
+		const runner = createWorkflowRunner({ functions: { pass: () => 'done' } })
+		const definition: WorkflowDefinition = {
+			id: 'again',
+			name: 'Again',
+			phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'pass' }] }],
+		}
+		const first = await runner.execute(definition)
+		const second = await runner.execute(definition)
+		expect([first.status, second.status]).toStrictEqual(['completed', 'completed'])
+		await runner.destroy()
+	})
+
+	it('stops a running task whose retry a bail drops, as the bail stops an aborted sibling', async () => {
+		const runner = createWorkflowRunner({
+			functions: {
+				fail: () => {
+					throw new Error('broken')
+				},
+			},
+		})
+		const result = await runner.execute({
+			id: 'dropped',
+			name: 'Dropped',
+			bail: true,
+			phases: [
+				{
+					id: 'one',
+					name: 'One',
+					concurrency: 1,
+					tasks: [
+						{ id: 'a', name: 'A', behavior: 'fail', retries: 1 },
+						{ id: 'b', name: 'B', behavior: 'fail' },
+					],
+				},
+			],
+		})
+		const a = requireValue(result.workflow.phase('one')?.task('a'))
+		expect([a.status, a.attempts]).toStrictEqual(['stopped', 1])
+		expect(result.status).toBe('failed')
+		await runner.destroy()
+	})
+
+	it('rejects a run whose budget another in-flight run holds with a `SCHEDULE` code', async () => {
+		const gate = createAbort()
+		const runner = createWorkflowRunner({
+			functions: {
+				hold: async () => {
+					await waitForAbort(gate.signal)
+					return null
+				},
+			},
+		})
+		const budget = createTokenBudget({ id: 'tokens', max: 10 })
+		const first = runner.execute(
+			{
+				id: 'first',
+				name: 'First',
+				phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'hold' }] }],
+			},
+			{ budget },
+		)
+		const refusal = await runner
+			.execute(
+				{
+					id: 'second',
+					name: 'Second',
+					phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A' }] }],
+				},
+				{ budget },
+			)
+			.then(
+				() => undefined,
+				(error: unknown) => error,
+			)
+		expect(refusal).toMatchObject({ code: 'SCHEDULE' })
+		expect(Reflect.get(Object(refusal), 'message')).toMatch(/tokens.*first/u)
+		gate.abort()
+		expect((await first).status).toBe('completed')
+		const third = await runner.execute(
+			{
+				id: 'third',
+				name: 'Third',
+				phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A' }] }],
+			},
+			{ budget },
+		)
+		expect(third.status).toBe('completed')
+		await runner.destroy()
+	})
+
+	it('settles a run waiting on a full run queue stopped as soon as its signal aborts', async () => {
+		const gate = createAbort()
+		const runner = createWorkflowRunner({
+			concurrency: 1,
+			functions: {
+				hold: async () => {
+					await waitForAbort(gate.signal)
+					return null
+				},
+			},
+		})
+		const first = runner.execute({
+			id: 'first',
+			name: 'First',
+			phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'hold' }] }],
+		})
+		const caller = createAbort()
+		const settled = createRecorder<readonly [string]>()
+		const waiting = runner.execute(
+			{
+				id: 'waiting',
+				name: 'Waiting',
+				phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'hold' }] }],
+			},
+			{ signal: caller.signal },
+		)
+		void waiting.then((result) => settled.handler(result.status))
+		caller.abort('caller stop')
+		await waitForCondition('the waiting run settled', () => settled.count === 1)
+		expect(settled.calls).toStrictEqual([['stopped']])
+		gate.abort()
+		expect((await first).status).toBe('completed')
+		await runner.destroy()
+	})
+
+	it('keeps a lease until a handler that ignores its signal settles', async () => {
+		const uses = createRecorder<readonly [string, number]>()
+		const gate = createAbort()
+		const runner = createWorkflowRunner<string>({
+			pool: { create: () => 'socket', max: 1 },
+			functions: {
+				stubborn: async (controller) => {
+					uses.handler(`start ${controller.resource}`, controller.attempt)
+					if (controller.attempt === 1) {
+						await waitForAbort(controller.signal)
+						await waitForAbort(gate.signal)
+					}
+					uses.handler(`end ${controller.resource}`, controller.attempt)
+					return controller.attempt
+				},
+			},
+		})
+		const workflow = createWorkflow(
+			{
+				id: 'stubborn',
+				name: 'Stubborn',
+				phases: [
+					{
+						id: 'one',
+						name: 'One',
+						tasks: [{ id: 'a', name: 'A', behavior: 'stubborn', timeout: 100, retries: 1 }],
+					},
+				],
+			},
+			{ lifecycle: LIFECYCLE_FIXTURE },
+		)
+		const task = requireValue(workflow.phase('one')?.task('a'))
+		const run = runner.execute(workflow)
+		await waitForCondition('the second attempt began', () => task.attempts === 2)
+		gate.abort()
+		const result = await run
+		expect(uses.calls).toStrictEqual([
+			['start socket', 1],
+			['end socket', 1],
+			['start socket', 2],
+			['end socket', 2],
+		])
+		expect(result.results[0]?.result).toStrictEqual({ success: true, value: 2 })
+		await runner.destroy()
+	})
+
+	it('returns one teardown barrier and refuses a run from a listener the teardown abort triggers', async () => {
+		const starts = createRecorder<readonly []>()
+		const barriers = createRecorder<readonly [Promise<void>]>()
+		const refusals = createRecorder<readonly [unknown]>()
+		const runner = createWorkflowRunner({
+			functions: {
+				hang: async (controller) => {
+					starts.handler()
+					await waitForAbort(controller.signal)
+					return 'never'
+				},
+			},
+		})
+		const run = runner.execute(
+			{
+				id: 'nested',
+				name: 'Nested',
+				phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'hang' }] }],
+			},
+			{
+				on: {
+					stop: () => {
+						barriers.handler(runner.destroy())
+						void runner
+							.execute({
+								id: 'late',
+								name: 'Late',
+								phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A' }] }],
+							})
+							.then(undefined, (error: unknown) => refusals.handler(error))
+					},
+				},
+			},
+		)
+		await waitForCondition('the attempt began', () => starts.count === 1)
+		const barrier = runner.destroy()
+		await barrier
+		expect(barriers.count).toBe(1)
+		expect(barriers.calls[0]?.[0]).toBe(barrier)
+		await waitForCondition('the late run settled', () => refusals.count === 1)
+		expect(refusals.calls[0]?.[0]).toMatchObject({ code: 'TRANSITION' })
+		expect((await run).status).toBe('stopped')
+	})
+
+	it('lapses a silent task after its window and re-arms the window on a report', async () => {
+		const silences = createRecorder<readonly []>()
+		const readings = createRecorder<readonly [boolean]>()
+		const workflow = createWorkflow(
+			{
+				id: 'quiet',
+				name: 'Quiet',
+				phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'quiet' }] }],
+			},
+			{
+				lifecycle: LIFECYCLE_FIXTURE,
+				silence: 5,
+				phases: { one: { tasks: { a: { on: { silence: () => silences.handler() } } } } },
+			},
+		)
+		const task = requireValue(workflow.phase('one')?.task('a'))
+		const runner = createWorkflowRunner({
+			functions: {
+				quiet: async (controller) => {
+					await waitForCondition('the first window lapsed', () => silences.count === 1)
+					readings.handler(task.silent)
+					expect(controller.report({ note: 'alive' }).success).toBe(true)
+					readings.handler(task.silent)
+					await waitForCondition('the second window lapsed', () => silences.count === 2)
+					readings.handler(task.silent)
+					return 'done'
+				},
+			},
+		})
+		const result = await runner.execute(workflow)
+		expect(result.status).toBe('completed')
+		expect(readings.calls).toStrictEqual([[true], [false], [true]])
+		await runner.destroy()
+	})
 })

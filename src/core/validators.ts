@@ -12,6 +12,7 @@ import type {
 	TaskContext,
 	TaskDefinition,
 	TaskFailure,
+	TaskInterface,
 	TaskProgress,
 	TaskResult,
 	TaskSnapshot,
@@ -27,6 +28,7 @@ import type {
 } from './types.js'
 import type { AbortInterface } from '@orkestrel/abort'
 import type { DatabaseInterface } from '@orkestrel/database'
+import type { EmitterErrorHandler, EmitterHooks, EventMap } from '@orkestrel/emitter'
 import type { ReasonInterface } from '@orkestrel/reason'
 import {
 	arrayOf,
@@ -633,6 +635,38 @@ export function isPhase(value: unknown): value is PhaseInterface {
 }
 
 /**
+ * Checks whether a value carries the members a task controller reads on its live task: a
+ * function-valued `snapshot` member, a `context` member that is a task context, a `status` member
+ * from the lifecycle vocabulary, object-valued `phase`, `workflow`, and `emitter` members, and a
+ * boolean `paused` member.
+ *
+ * @remarks
+ * Reads each member through the `Reflect.get` function, so a prototype accessor or method
+ * satisfies the check. A revoked proxy or a throwing accessor yields `false` rather than a throw.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a non-array object or function whose seven members pass their
+ * checks; false otherwise
+ *
+ * @example
+ * ```ts
+ * isTask(workflow.phase('build')?.task('compile')) // true
+ * isTask({ context: { id: 'compile', name: 'Compile' } }) // false
+ * ```
+ */
+export function isTask(value: unknown): value is TaskInterface {
+	return objectOf({
+		snapshot: isFunction,
+		context: isTaskContext,
+		status: isLifecycleStatus,
+		phase: isObject,
+		workflow: isObject,
+		paused: isBoolean,
+		emitter: isObject,
+	})(value)
+}
+
+/**
  * Checks whether a value carries the members a phase reads on its parent workflow: a `context`
  * member that is a workflow context, a `status` member from the lifecycle vocabulary, and a
  * `phases` member whose `phases` method lists the phases.
@@ -720,6 +754,28 @@ export function isAbortHandle(value: unknown): value is AbortInterface {
  */
 export function isAttempt(value: unknown): value is number {
 	return isSafeInteger(value) && value >= 1
+}
+
+/**
+ * Checks whether a value carries the two pacing methods of a {@link FlowPacerInterface}: a
+ * function-valued `yield` member and a function-valued `delay` member.
+ *
+ * @remarks
+ * Reads each member through the `Reflect.get` function, so a prototype method satisfies the
+ * check. A revoked proxy or a throwing accessor yields `false` rather than a throw.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a non-array object or function whose `yield` and `delay` members
+ * are functions; false otherwise
+ *
+ * @example
+ * ```ts
+ * isFlowPacer(createFlowPacer()) // true
+ * isFlowPacer({ yield: () => Promise.resolve() }) // false
+ * ```
+ */
+export function isFlowPacer(value: unknown): value is FlowPacerInterface {
+	return objectOf({ yield: isFunction, delay: isFunction })(value)
 }
 
 // === Stores
@@ -991,35 +1047,17 @@ export function isWorkflowDatabase(value: unknown): value is DatabaseInterface<W
 // === Runner
 
 /**
- * Checks whether a value carries the two pacing methods of a {@link FlowPacerInterface}.
+ * Checks whether a value is a {@link WorkflowRegistry}: a plain record whose every own enumerable
+ * string-keyed value is a function.
  *
  * @remarks
- * A revoked proxy or a throwing accessor yields `false` rather than a throw.
+ * Reads each value through the `Object.values` function, so a symbol-keyed or non-enumerable
+ * member is not read. A revoked proxy or a throwing accessor yields `false` rather than a throw.
+ * An empty record passes.
  *
  * @param value - The value to check
- * @returns True if `value` is an object whose `yield` and `delay` members are functions; false
- * otherwise
- *
- * @example
- * ```ts
- * isFlowPacer(createFlowPacer()) // true
- * isFlowPacer({ yield: () => Promise.resolve() }) // false
- * ```
- */
-export function isFlowPacer(value: unknown): value is FlowPacerInterface {
-	return objectOf({ yield: isFunction, delay: isFunction })(value)
-}
-
-/**
- * Checks whether a value is a {@link WorkflowRegistry}: a plain record whose every own value is a
- * function.
- *
- * @remarks
- * A revoked proxy or a throwing accessor yields `false` rather than a throw. An empty record
- * passes.
- *
- * @param value - The value to check
- * @returns True if `value` is a record of functions; false otherwise
+ * @returns True if `value` is a plain record whose every own enumerable string-keyed value is a
+ * function; false otherwise
  *
  * @example
  * ```ts
@@ -1028,5 +1066,46 @@ export function isFlowPacer(value: unknown): value is FlowPacerInterface {
  * ```
  */
 export function isWorkflowRegistry(value: unknown): value is WorkflowRegistry {
-	return holds(() => isRecord(value) && Object.values(value).every((entry) => isFunction(entry)))
+	return holds(() => isRecord(value) && Object.values(value).every(isFunction))
+}
+
+/**
+ * Checks whether a value can be the initial `on` hooks bag of an emitter over the `TMap` event map.
+ *
+ * @remarks
+ * A hook carries no checkable signature beyond callability, and the emitter checks each hook it
+ * binds, so the check stops at a non-array object or function; the type argument names the event
+ * map the caller binds the hooks to.
+ *
+ * @typeParam TMap - The event map the hooks serve
+ * @param value - The value to check
+ * @returns True if `value` is a non-array object or function; false otherwise
+ *
+ * @example
+ * ```ts
+ * isEmitterHooks<WorkflowEventMap>({ stop: () => undefined }) // true
+ * isEmitterHooks<WorkflowEventMap>('stop') // false
+ * ```
+ */
+export function isEmitterHooks<TMap extends EventMap>(value: unknown): value is EmitterHooks<TMap> {
+	return isObject(value)
+}
+
+/**
+ * Checks whether a value can be the listener-error handler of an emitter.
+ *
+ * @remarks
+ * A handler carries no checkable signature beyond callability, so the check stops at a function.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a function; false otherwise
+ *
+ * @example
+ * ```ts
+ * isEmitterErrorHandler((error: unknown, event: string) => undefined) // true
+ * isEmitterErrorHandler({}) // false
+ * ```
+ */
+export function isEmitterErrorHandler(value: unknown): value is EmitterErrorHandler {
+	return isFunction(value)
 }

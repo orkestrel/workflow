@@ -418,7 +418,7 @@ describe('createDatabaseWorkflowSnapshotStore', () => {
 })
 
 describe('createWorkflowStorage', () => {
-	it('binds the journal, the snapshot cache, and the jobs index to the three tables of one database', async () => {
+	it('binds the journal, the snapshot cache, and the jobs index to the `entries`, `snapshots`, and `jobs` tables of one database', async () => {
 		const database = createDatabase({ driver: createInMemoryDriver(), tables: WORKFLOW_TABLES })
 		const storage = createWorkflowStorage({ database })
 		await storage.journal.save(OPENING_ENTRY)
@@ -444,13 +444,13 @@ describe('createWorkflowStorage', () => {
 		['a database without a `table` member', { database: {} }],
 		['an unknown key', { database: { table: Math.abs }, clock: Date.now }],
 	])(
-		'throws an `INVARIANT` error naming the `createWorkflowStorage` factory for %s',
+		'throws a `SCHEDULE` error naming the `createWorkflowStorage` factory for %s',
 		([, options]) => {
 			expect(() => Reflect.apply(createWorkflowStorage, undefined, [options])).toThrow(
 				expect.objectContaining({
 					name: 'WorkflowError',
-					code: 'INVARIANT',
-					context: expect.objectContaining({ door: 'createWorkflowStorage' }),
+					code: 'SCHEDULE',
+					context: { door: 'createWorkflowStorage' },
 				}),
 			)
 		},

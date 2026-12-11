@@ -9,6 +9,7 @@ import {
 	TestClock,
 } from './setup.js'
 import { HostGlobals } from './setupBrowser.js'
+import { isFunction } from '@orkestrel/contract'
 import {
 	createAtom,
 	createLogicalDefinition,
@@ -222,11 +223,11 @@ describe('recordSignalListeners', () => {
 		const first = new AbortController()
 		const second = new AbortController()
 		const unlisted = new AbortController()
-		const listens = recordSignalListeners([first.signal, second.signal])
+		const registrations = recordSignalListeners([first.signal, second.signal])
 		const listener = createRecorder<readonly []>().handler
 		first.signal.addEventListener('abort', listener)
 		second.signal.removeEventListener('abort', listener)
-		expect(listens.calls).toStrictEqual([
+		expect(registrations.calls).toStrictEqual([
 			['abort', listener],
 			['abort', listener],
 		])
@@ -234,16 +235,16 @@ describe('recordSignalListeners', () => {
 		unlisted.signal.addEventListener('abort', () => fired.handler('abort'))
 		unlisted.abort()
 		expect(fired.calls).toStrictEqual([['abort']])
-		expect(listens.count).toBe(2)
+		expect(registrations.count).toBe(2)
 	})
 
 	it('records no call for an empty list and keeps a recorded signal abortable', () => {
 		const controller = new AbortController()
 		expect(recordSignalListeners([]).count).toBe(0)
-		const listens = recordSignalListeners([controller.signal])
+		const registrations = recordSignalListeners([controller.signal])
 		controller.abort('stop')
 		expect([controller.signal.aborted, controller.signal.reason]).toStrictEqual([true, 'stop'])
-		expect(listens.count).toBe(0)
+		expect(registrations.count).toBe(0)
 	})
 })
 
@@ -264,9 +265,7 @@ describe('HostGlobals', () => {
 			return proceed(args)
 		})
 		const input = { a: 1 }
-		const copy: unknown = Reflect.apply(Reflect.get(globalThis, 'structuredClone'), globalThis, [
-			input,
-		])
+		const copy: unknown = structuredClone(input)
 		expect(copy).toStrictEqual(input)
 		expect(copy).not.toBe(input)
 		expect(seen.calls).toStrictEqual([[[input]]])
@@ -276,11 +275,7 @@ describe('HostGlobals', () => {
 
 	it('lets the observer change the arguments that reach the real function', () => {
 		globals.wrap('structuredClone', (proceed) => proceed([8]))
-		const result: unknown = Reflect.apply(
-			Reflect.get(globalThis, 'structuredClone'),
-			globalThis,
-			[7],
-		)
+		const result: unknown = structuredClone(7)
 		expect(result).toBe(8)
 	})
 
@@ -304,7 +299,8 @@ describe('HostGlobals', () => {
 		expect(wrapped === host).toBe(false)
 		expect(Object.getPrototypeOf(Object(wrapped)) === host).toBe(true)
 		expect(Object.keys(Object(wrapped))).toStrictEqual(['get'])
-		expect(Reflect.apply(Reflect.get(Object(wrapped), 'get'), wrapped, ['key'])).toBe(3)
+		const get: unknown = Reflect.get(Object(wrapped), 'get')
+		expect(isFunction(get) && Reflect.apply(get, wrapped, ['key'])).toBe(3)
 		expect(seen.calls).toStrictEqual([[['key']]])
 		globals.restore()
 		expect(Reflect.get(globalThis, 'FIXTURE_HOST')).toBe(host)
@@ -316,7 +312,7 @@ describe('HostGlobals', () => {
 		['a global with no such member', 'FIXTURE_HOST', 'read'],
 		['a non-object global with a member', 'FIXTURE_VALUE', 'read'],
 	] satisfies ReadonlyArray<readonly [string, string, string | undefined]>)(
-		'throws a `TypeError` when wrapping %s',
+		'throws a `TypeError` error when wrapping %s',
 		(_title, name, member) => {
 			Object.defineProperty(globalThis, 'FIXTURE_VALUE', {
 				value: 5,

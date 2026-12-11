@@ -13,8 +13,9 @@ describe('FramePacer', () => {
 	})
 
 	it('exposes the animation frame pair in this Chromium', () => {
-		expect(typeof Reflect.get(globalThis, 'requestAnimationFrame')).toBe('function')
-		expect(typeof Reflect.get(globalThis, 'cancelAnimationFrame')).toBe('function')
+		const request: unknown = Reflect.get(globalThis, 'requestAnimationFrame')
+		const clear: unknown = Reflect.get(globalThis, 'cancelAnimationFrame')
+		expect([typeof request, typeof clear]).toStrictEqual(['function', 'function'])
 	})
 
 	describe('yield', () => {
@@ -85,7 +86,7 @@ describe('FramePacer', () => {
 			expect(fired.count).toBe(0)
 		})
 
-		it('rejects with a `DOMException` on a bare abort', async () => {
+		it('rejects with a `DOMException` instance on a bare abort', async () => {
 			const controller = new AbortController()
 			controller.abort()
 			await expect(new FramePacer().yield({ signal: controller.signal })).rejects.toBeInstanceOf(
@@ -160,7 +161,7 @@ describe('FramePacer', () => {
 			controller.abort(reason)
 			globals.restore()
 			await expect(pending).rejects.toBe(reason)
-			const [timer] = issued.calls.filter(([ms]) => ms === 60_000)
+			const timer = issued.calls.find(([ms]) => ms === 60_000)
 			expect(typeof timer?.[1]).toBe('number')
 			expect(clears.calls).toContainEqual([timer?.[1]])
 		})

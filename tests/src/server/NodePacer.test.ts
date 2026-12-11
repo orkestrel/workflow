@@ -61,7 +61,7 @@ describe('NodePacer', () => {
 			await expect(new NodePacer().yield({ priority })).resolves.toBeUndefined()
 		})
 
-		it('rejects with a `DOMException` on a bare abort', async () => {
+		it('rejects with a `DOMException` instance on a bare abort', async () => {
 			const controller = new AbortController()
 			controller.abort()
 			await expect(new NodePacer().yield({ signal: controller.signal })).rejects.toBeInstanceOf(

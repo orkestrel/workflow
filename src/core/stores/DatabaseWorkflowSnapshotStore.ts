@@ -8,11 +8,11 @@ import { isNonEmptyString } from '@orkestrel/contract'
 import { isDatabaseError } from '@orkestrel/database'
 import { cloneWorkflowSnapshot } from '../cloners.js'
 import {
-	admitJSONValue,
-	buildArgumentError,
 	buildRowFaultError,
 	buildRowMismatchError,
-	wrapStoreError,
+	requireArgument,
+	requireJSONValue,
+	wrapSnapshotError,
 } from '../helpers.js'
 import { isWorkflowSnapshot } from '../validators.js'
 
@@ -21,13 +21,14 @@ import { isWorkflowSnapshot } from '../validators.js'
  * `WORKFLOW_TABLES` constant.
  *
  * @remarks
- * - **Reads.** The `get` method admits the stored snapshot before it returns it. A row that fails
- *   admission, or whose snapshot names another workflow than its key, rejects with a `RESTORE`
- *   {@link WorkflowError}, so a corrupt row stays distinct from an absent one.
- * - **Faults.** Every other database refusal rejects with a `STORAGE` {@link WorkflowError}
+ * - **Reads.** The `get` method reads 1 row by primary key and admits the stored snapshot before
+ *   it returns it; `set` and `delete` read no row. A row that fails admission, or whose `id`
+ *   column or snapshot names another workflow than its key, rejects with a `RESTORE`
+ *   {@link import('../errors.js').WorkflowError}, so a corrupt row stays distinct from an absent one.
+ * - **Faults.** Every other database refusal rejects with a `STORAGE` {@link import('../errors.js').WorkflowError}
  *   that keeps the refusal as `cause`.
- * - **Arguments.** A malformed snapshot or id rejects with `INVARIANT` before any row is read or
- *   written.
+ * - **Arguments.** A malformed snapshot or id rejects with an `INVARIANT` {@link import('../errors.js').WorkflowError}
+ *   before any row is read or written.
  *
  * @example
  * ```ts
@@ -44,38 +45,69 @@ export class DatabaseWorkflowSnapshotStore implements WorkflowSnapshotStoreInter
 		this.#table = table
 	}
 
+	/**
+	 * Resolves the admitted snapshot stored under an id, or `undefined` when none is stored.
+	 *
+	 * @remarks
+	 * Reads 1 row by primary key.
+	 *
+	 * @param id - The workflow id to resolve
+	 * @returns The admitted snapshot, deeply frozen, or `undefined` when absent
+	 * @throws Thrown when the id is malformed, as an `INVARIANT` {@link import('../errors.js').WorkflowError}; when the
+	 * row fails the table contract or admission, or its `id` column or snapshot names another
+	 * workflow, as a `RESTORE` {@link import('../errors.js').WorkflowError}; or when the database refuses the read for
+	 * another reason, as a `STORAGE` {@link import('../errors.js').WorkflowError}
+	 */
 	async get(id: string): Promise<WorkflowSnapshot | undefined> {
-		if (!isNonEmptyString(id)) {
-			throw buildArgumentError('Snapshot store get', 'id', id, 'a non-empty string')
-		}
+		requireArgument(id, isNonEmptyString, 'Snapshot store get', 'id', 'a non-empty string')
 		const row = await this.#read(id)
 		if (row === undefined) return undefined
 		const snapshot = cloneWorkflowSnapshot(row.snapshot)
-		if (row.id !== id || snapshot.id !== id) {
-			throw buildRowMismatchError('Snapshot', id, snapshot.id)
-		}
+		if (row.id !== id) throw buildRowMismatchError('Snapshot', id, 'id', row.id)
+		if (snapshot.id !== id) throw buildRowMismatchError('Snapshot', id, 'snapshot', snapshot.id)
 		return snapshot
 	}
 
+	/**
+	 * Inserts or replaces a snapshot under its own id.
+	 *
+	 * @remarks
+	 * Reads no row.
+	 *
+	 * @param snapshot - The snapshot to store, admitted into an owned copy
+	 * @throws Thrown when the snapshot is malformed, as an `INVARIANT` {@link import('../errors.js').WorkflowError}, or
+	 * when the database refuses the write, as a `STORAGE` {@link import('../errors.js').WorkflowError}
+	 */
 	async set(snapshot: WorkflowSnapshot): Promise<void> {
-		const admitted = admitJSONValue(snapshot, isWorkflowSnapshot, 'INVARIANT', 'Workflow snapshot')
-		if (!admitted.success) throw admitted.error
-		const { id } = admitted.value
+		const admitted = requireJSONValue(
+			snapshot,
+			isWorkflowSnapshot,
+			'INVARIANT',
+			'Workflow snapshot',
+		)
 		try {
-			await this.#table.set({ id, snapshot: admitted.value })
+			await this.#table.set({ id: admitted.id, snapshot: admitted })
 		} catch (error) {
-			throw wrapStoreError(error, id, 'set')
+			throw wrapSnapshotError(error, 'set', admitted.id)
 		}
 	}
 
+	/**
+	 * Drops a snapshot by id; an absent id is a no-op.
+	 *
+	 * @remarks
+	 * Reads no row.
+	 *
+	 * @param id - The workflow id to drop
+	 * @throws Thrown when the id is malformed, as an `INVARIANT` {@link import('../errors.js').WorkflowError}, or when the
+	 * database refuses the delete, as a `STORAGE` {@link import('../errors.js').WorkflowError}
+	 */
 	async delete(id: string): Promise<void> {
-		if (!isNonEmptyString(id)) {
-			throw buildArgumentError('Snapshot store delete', 'id', id, 'a non-empty string')
-		}
+		requireArgument(id, isNonEmptyString, 'Snapshot store delete', 'id', 'a non-empty string')
 		try {
 			await this.#table.remove(id)
 		} catch (error) {
-			throw wrapStoreError(error, id, 'delete')
+			throw wrapSnapshotError(error, 'delete', id)
 		}
 	}
 
@@ -83,7 +115,7 @@ export class DatabaseWorkflowSnapshotStore implements WorkflowSnapshotStoreInter
 		try {
 			return await this.#table.get(id)
 		} catch (error) {
-			// A row the table contract refuses is corruption, not an outage.
+			// A refused stored row is corruption; logic modules import no runtime database code, so this check stays here.
 			if (
 				isDatabaseError(error) &&
 				error.code === 'DRIVER' &&
@@ -91,7 +123,7 @@ export class DatabaseWorkflowSnapshotStore implements WorkflowSnapshotStoreInter
 			) {
 				throw buildRowFaultError('Snapshot', id, error)
 			}
-			throw wrapStoreError(error, id, 'get')
+			throw wrapSnapshotError(error, 'get', id)
 		}
 	}
 }

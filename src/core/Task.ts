@@ -44,6 +44,7 @@ import {
 	buildTaskContext,
 	buildTaskResult,
 	buildWorkflowOptionError,
+	matchesRetryable,
 	matchesTerminal,
 	normalizeTaskFailure,
 } from './helpers.js'
@@ -406,7 +407,7 @@ export class Task implements TaskInterface {
 	// Answers the target status of one event, or throws while the status stays unchanged.
 	#transition(event: LifecycleEvent): LifecycleStatus {
 		const from = this.#status
-		const retryable = this.#attempts < (this.#retries ?? 0) + 1
+		const retryable = matchesRetryable(this.#attempts, this.#retries)
 		const answer = this.#lifecycle.transition({ from, event, retryable })
 		if (answer.accepted) return answer.to
 		throw new WorkflowError(`Task ${preview(this.#id)} refuses the ${event} event while ${from}`, {

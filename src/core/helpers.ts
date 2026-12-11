@@ -1,10 +1,12 @@
 import type {
 	AdmissionResult,
 	DerivationResult,
+	LifecycleEvent,
 	LifecycleStatus,
 	PhaseContext,
 	PhaseDefinition,
 	PhaseDerivation,
+	PhaseOptions,
 	PhasePresence,
 	PhaseSnapshot,
 	RunReadiness,
@@ -20,6 +22,7 @@ import type {
 	WorkflowEntry,
 	WorkflowEntryRow,
 	WorkflowErrorCode,
+	WorkflowEventMap,
 	WorkflowJournalStoreInterface,
 	WorkflowPresence,
 	WorkflowSnapshot,
@@ -47,11 +50,14 @@ import {
 	FAULT_TEXT_LIMIT,
 	INTRINSICS,
 	isArray,
+	isBoolean,
+	isJSONValue,
 	isNonEmptyString,
 	isObject,
 	isRecord,
 	isSafeInteger,
 	isString,
+	optionalOption,
 	optionFaultToError,
 	preview,
 	renderList,
@@ -68,7 +74,13 @@ import {
 	WORKFLOW_ERROR_CODES,
 } from './constants.js'
 import { isWorkflowError, WorkflowError } from './errors.js'
-import { isPhaseSnapshot, isSequence, isTaskSnapshot } from './validators.js'
+import {
+	isEmitterErrorHandler,
+	isEmitterHooks,
+	isPhaseSnapshot,
+	isSequence,
+	isTaskSnapshot,
+} from './validators.js'
 
 /**
  * Computes the lookup key of one lifecycle subject from its own enumerable string-keyed fields.
@@ -1359,11 +1371,11 @@ export function buildRowMismatchError(
  * Wraps one `@orkestrel/pool` error that crosses the package boundary in a {@link WorkflowError}.
  *
  * @remarks
- * A pool refused option, a failing `create` hook, and a failing release `cleanup` map to
- * `SCHEDULE`; an acquire against a destroyed pool maps to `INVARIANT`, because a live runner never
- * destroys its own pool before its runs settle.
+ * A refused pool option, a failing `create` hook, and a failing destroy hook (the `cleanup` code)
+ * map to the `SCHEDULE` code; an acquire against a destroyed pool maps to the `INVARIANT` code,
+ * because a live runner never destroys its own pool before its runs settle.
  *
- * @param error - The pool error a pool raised for an option, a lease, or a release
+ * @param error - The pool error a pool raised for an option, a lease, or a teardown
  * @returns The error, carrying the pool error's message, the pool error as `cause`, and the pool
  * `code` under the `context.pool` field
  *
@@ -1389,12 +1401,15 @@ export function wrapPoolError(error: PoolError): WorkflowError {
  * a `behavior` resolves to the `null` value.
  *
  * @param snapshot - The snapshot of the tree the run would enter
- * @param destroyed - Whether the workflow entity is destroyed
+ * @param destroyed - If `true`, the tree can no longer run, because the workflow entity or the
+ * runner is destroyed, and the readiness is `destroyed`; if `false`, the readiness is read from
+ * the snapshot
  * @param behaviors - The registry keys the runner resolves behaviors from
  * @returns The readiness of the tree
  *
  * @example
  * ```ts
+ * // RELEASE_DEFINITION: a workflow definition whose one task names the `compile` behavior
  * computeRunReadiness(createWorkflow(RELEASE_DEFINITION).snapshot(), false, ['compile']) // 'ready'
  * ```
  */
@@ -1422,17 +1437,19 @@ export function computeRunReadiness(
  * `valid` axis `RUN_ADMISSIONS` reads.
  *
  * @remarks
- * A millisecond bound is an integer from `1` through `limit`; `retries` is a non-negative safe
- * integer; `concurrency` is a positive safe integer. An omitted bound is in range. Terminal phases
- * and tasks are not read.
+ * A millisecond bound is an integer from 1 through the `limit` value; a task `retries` field is a
+ * non-negative safe integer; a phase `concurrency` field is a positive safe integer. An omitted
+ * bound is in range. Terminal phases and tasks are not read.
  *
  * @param snapshot - The snapshot of the tree the run would enter
  * @param timeout - The run deadline in milliseconds, or `undefined` for none
- * @param limit - The largest millisecond bound the timer substrate admits, `MAX_TIMEOUT_MS`
+ * @param limit - The largest millisecond bound the timer substrate admits, the `MAX_TIMEOUT_MS`
+ * constant
  * @returns True if every read bound is in range; false otherwise
  *
  * @example
  * ```ts
+ * // RELEASE_DEFINITION: a workflow definition whose bounds are all in range
  * matchesRunBounds(createWorkflow(RELEASE_DEFINITION).snapshot(), 0, MAX_TIMEOUT_MS) // false
  * ```
  */
@@ -1468,7 +1485,7 @@ export function matchesRunBounds(
  *
  * @param attempts - The launches the task already consumed
  * @param retries - The extra attempts after the first, or `undefined` for none
- * @returns True if `attempts` is below `retries + 1`; false otherwise
+ * @returns True if the `attempts` count is below the `retries` count plus 1; false otherwise
  *
  * @example
  * ```ts
@@ -1478,4 +1495,112 @@ export function matchesRunBounds(
  */
 export function matchesRetryable(attempts: number, retries: number | undefined): boolean {
 	return attempts < (retries ?? 0) + 1
+}
+
+/**
+ * Computes the event that settles a `pending` task no attempt holds when its run or phase ends:
+ * the `stop` event under a stopped workflow or phase, else the `skip` event.
+ *
+ * @param workflowStatus - The workflow status when the task is settled
+ * @param phaseStatus - The status of the task's phase when the task is settled
+ * @returns The `stop` event or the `skip` event
+ *
+ * @example
+ * ```ts
+ * computeSweepEvent('stopped', 'running') // 'stop'
+ * computeSweepEvent('running', 'completed') // 'skip'
+ * ```
+ */
+export function computeSweepEvent(
+	workflowStatus: LifecycleStatus,
+	phaseStatus: LifecycleStatus,
+): Extract<LifecycleEvent, 'stop' | 'skip'> {
+	return workflowStatus === 'stopped' || phaseStatus === 'stopped' ? 'stop' : 'skip'
+}
+
+/**
+ * Computes the journal path of one task: its phase id, then its own id.
+ *
+ * @param task - The task whose path to compute
+ * @returns The two-segment path
+ *
+ * @example
+ * ```ts
+ * computeTaskPath({ id: 'compile', phase: { id: 'build' } }) // ['build', 'compile']
+ * ```
+ */
+export function computeTaskPath(task: {
+	readonly id: string
+	readonly phase: { readonly id: string }
+}): readonly [string, string] {
+	return [task.phase.id, task.id]
+}
+
+/**
+ * Admits the value a task handler returned as the task's plain JSON result.
+ *
+ * @param value - The value the handler returned or resolved
+ * @returns The value, or a `MUTATION` {@link WorkflowError} failure when the value is not plain
+ * JSON data
+ *
+ * @example
+ * ```ts
+ * admitHandlerValue({ artifact: 'build.tar' }).success // true
+ * admitHandlerValue(() => 'build.tar').success // false
+ * ```
+ */
+export function admitHandlerValue(value: unknown): Result<JSONValue, WorkflowError> {
+	if (isJSONValue(value)) return success(value)
+	return failure(
+		new WorkflowError(
+			`Task handler returned ${preview(value)}, which is not plain JSON data; return a JSON value (null, a boolean, a finite number, a string, an array, or a plain record)`,
+			{ code: 'MUTATION' },
+		),
+	)
+}
+
+/**
+ * Returns the promise a successful synchronous call produced, or a promise rejected with the error
+ * a failed call threw, so a synchronous throw and a rejection reach one handler.
+ *
+ * @typeParam T - The value the promise resolves to
+ * @param result - The outcome of the synchronous call, as the `attempt` function of
+ * `@orkestrel/contract` reports it
+ * @returns The produced promise, or a rejected promise carrying the thrown error
+ *
+ * @example
+ * ```ts
+ * await rejectFailure(attempt(() => Promise.resolve(7))) // 7
+ * ```
+ */
+export function rejectFailure<T>(result: Result<Promise<T>, unknown>): Promise<T> {
+	return result.success ? result.value : Promise.reject(result.error)
+}
+
+/**
+ * Builds the option fields a workflow tree resolves from its construction options: the `on` and
+ * `error` emitter fields, the `bail` policy, the per-phase `phases` bags, and the `silence` window.
+ *
+ * @remarks
+ * A hook or a handler carries no checkable signature beyond callability, and the tree admits each
+ * nested `phases` bag itself, so those fields check the outer shape only.
+ *
+ * @param silence - The guard a `silence` window passes, the `is` method of `silenceContract`
+ * @returns The five optional option fields
+ *
+ * @example
+ * ```ts
+ * resolveOptionFields({ bail: true }, buildWorkflowOptionFields(silenceContract.is)).bail // true
+ * ```
+ */
+export function buildWorkflowOptionFields(silence: Guard<number>) {
+	return {
+		on: optionalOption(isEmitterHooks<WorkflowEventMap>),
+		bail: optionalOption(isBoolean),
+		error: optionalOption(isEmitterErrorHandler),
+		phases: optionalOption((value): value is Readonly<Record<string, PhaseOptions>> =>
+			isRecord(value),
+		),
+		silence: optionalOption(silence),
+	}
 }

@@ -352,8 +352,8 @@ export function createDatabaseWorkflowSnapshotStore(
 }
 
 /**
- * Creates the {@link WorkflowStorage} stores a durable runner composes, bound to the three tables
- * of one database.
+ * Creates the {@link WorkflowStorage} stores a durable runner composes, bound to the `entries`,
+ * `snapshots`, and `jobs` tables of one database.
  *
  * @remarks
  * The `database` option is the injected database, created on the `WORKFLOW_TABLES` constant over
@@ -362,7 +362,7 @@ export function createDatabaseWorkflowSnapshotStore(
  *
  * @param options - The {@link WorkflowStorageOptions} bag
  * @returns The frozen stores
- * @throws Thrown when an option is missing, malformed, or unknown, as an `INVARIANT`
+ * @throws Thrown when an option is missing, malformed, or unknown, as a `SCHEDULE`
  * `WorkflowError` instance whose `context.door` field names the `createWorkflowStorage` factory,
  * or when the database refuses a table handle, as a `STORAGE` `WorkflowError` instance whose
  * `cause` is the refusal
@@ -379,24 +379,24 @@ export function createWorkflowStorage(options: WorkflowStorageOptions): Workflow
 		{ database: requiredOption(isWorkflowDatabase) },
 		{
 			door: 'createWorkflowStorage',
-			refuse: (fault) => buildWorkflowOptionError('INVARIANT', 'createWorkflowStorage', fault),
+			refuse: (fault) => buildWorkflowOptionError('SCHEDULE', 'createWorkflowStorage', fault),
 		},
 	)
-	const tables = attempt(() => ({
+	const outcome = attempt(() => ({
 		entries: database.table('entries'),
 		snapshots: database.table('snapshots'),
 		jobs: database.table('jobs'),
 	}))
-	if (!tables.success) {
+	if (!outcome.success) {
 		throw new WorkflowError('createWorkflowStorage could not open the workflow tables', {
 			code: 'STORAGE',
-			cause: tables.error,
+			cause: outcome.error,
 		})
 	}
 	return Object.freeze({
-		journal: new DatabaseWorkflowJournalStore(tables.value.entries),
-		snapshots: new DatabaseWorkflowSnapshotStore(tables.value.snapshots),
-		jobs: new DatabaseQueueStore(tables.value.jobs),
+		journal: new DatabaseWorkflowJournalStore(outcome.value.entries),
+		snapshots: new DatabaseWorkflowSnapshotStore(outcome.value.snapshots),
+		jobs: new DatabaseQueueStore(outcome.value.jobs),
 	})
 }
 
