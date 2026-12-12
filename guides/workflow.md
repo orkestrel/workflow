@@ -1160,6 +1160,9 @@ const runner = createFlowRunner<number, number>({
 await runner.execute([1, 2]) // [11, 21]
 ```
 
+The package entry loads the `@orkestrel/reason` evaluator, so a process that imports the
+`FlowRunner` class alone still loads it.
+
 A handler fans out through the `spawn` method of its controller without awaiting the sibling,
 because an awaited sibling can wait on a slot its own handler holds. Outside a run, the runner's
 `spawn` method returns `undefined`:
@@ -1220,6 +1223,11 @@ replay time, never correctness. The job store (a `QueueStoreInterface` store of
 `@orkestrel/queue`) is the run queue's index of outstanding runs. The `createWorkflowStorage`
 factory binds all three to one database created on the `WORKFLOW_TABLES` constant, and the
 `createInMemoryWorkflowStorage` factory holds them in memory.
+
+The `durable` field reads the `true` value only when the final entry and the final snapshot
+reached storage and the run queue removed the run's stored job. A failed removal settles the run
+with the `durable` field at the `false` value and a `fault` field whose `checkpoint` member reads
+the `final` value, although the entry and the snapshot are stored.
 
 The run id is the workflow id. A settled run's journal and snapshot rows stay as history, so a
 second `execute` call of a stored workflow id rejects with a `CLAIM` error; a caller reuses an id
@@ -1355,10 +1363,10 @@ The stores own no driver; the caller injects the database. Choose the driver by 
   `createSQLiteDriver({ path, timeout })`, set by the consumer. The driver's busy timeout stays
   0 unless the application sets it, and the wait blocks the event loop for up to its length (see
   [the database guide](database.md), § Persistence with the SQLite driver).
-- **JSON file.** Give one JSON file to one process. The JSON driver is a decorator over the
-  in-memory driver, and each mutation runs as one job on the driver's own queue, which a second
-  process does not share (see [the database guide](database.md), § Persistence with the JSON
-  driver).
+- **JSON file.** Give one JSON file to one driver instance in one process. The JSON driver is a
+  decorator over the in-memory driver, and each mutation runs as one job on the driver's own
+  queue, which a second process does not share (see [the database guide](database.md),
+  § Persistence with the JSON driver).
 - **IndexedDB.** The `Table.add` method refuses a duplicate key with a `CONFLICT` refusal, and
   the IndexedDB driver maps every backend fault to a `DatabaseError` value (see
   [the database guide](database.md), § IndexedDB error mapping).

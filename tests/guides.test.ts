@@ -41,9 +41,13 @@ await new GuideCommand({
 	const { isRecord, parseJSON } = await import('@orkestrel/contract')
 	const { computeSymbolKey, findMissingSymbols } = await import('@orkestrel/guide')
 	const { createDatabase, createInMemoryDriver } = await import('@orkestrel/database')
+	const { createJSONDriver } = await import('@orkestrel/database/server')
+	const { createLogicalReasoner } = await import('@orkestrel/reason')
 	const { createRecorder, requireValue, waitForAbort, waitForCondition } =
 		await import('@orkestrel/test')
+	const { createScratch } = await import('@orkestrel/test/server')
 	const { isTimeoutError } = await import('@orkestrel/timeout')
+	const { join } = await import('node:path')
 	const {
 		buildEntryId,
 		Collection,
@@ -68,6 +72,11 @@ await new GuideCommand({
 	)
 	const manifest = parseJSON(requireValue(files['package.json'], 'Missing inventory: package.json'))
 	if (!isRecord(manifest)) throw new Error('Invalid package manifest: package.json')
+	// The guide wraps its prose, so a prose pin compares against the text with whitespace collapsed.
+	const prose = requireValue(files[GUIDE_SPEC], `Missing inventory: ${GUIDE_SPEC}`).replace(
+		/\s+/g,
+		' ',
+	)
 
 	it('lists at least one guide in the manifest', () => {
 		expect(report.input).toEqual([])
@@ -758,6 +767,92 @@ await new GuideCommand({
 			expect(workflow.phase('scan')?.add({ id: 'lint', name: 'Lint' }).success).toBe(true)
 			expect([await written, await persistence.finalize()]).toEqual([true, true])
 			expect((await storage.journal.load('audit')).map((entry) => entry.event)).toEqual(['execute'])
+		})
+
+		it('loads the `@orkestrel/reason` evaluator through the `FlowRunner` module graph of the package entry, as the flow-runner prose claims', () => {
+			expect(createLogicalReasoner).toBeTypeOf('function')
+			expect(manifest.exports).toMatchObject({
+				'.': { import: { default: './dist/src/core/index.js' } },
+			})
+			expect([
+				files['src/core/index.ts'],
+				files['src/core/FlowRunner.ts'],
+				files['src/core/helpers.ts'],
+			]).toEqual([
+				expect.stringContaining("export * from './FlowRunner.js'"),
+				expect.stringMatching(/^import \{[^}]*\} from '\.\/helpers\.js'$/m),
+				expect.stringMatching(/^import \{[^}]*\} from '@orkestrel\/reason'$/m),
+			])
+			expect(prose).toContain(
+				'The package entry loads the `@orkestrel/reason` evaluator, so a process that imports the `FlowRunner` class alone still loads it.',
+			)
+		})
+
+		it('settles a run whose job removal fails with a `final` fault and a `durable` field of the `false` value over a stored final entry and snapshot, as the durable-runs prose claims', async () => {
+			const inner = createInMemoryWorkflowStorage()
+			const runner = createWorkflowRunner({
+				storage: {
+					...inner,
+					jobs: {
+						save: (job) => inner.jobs.save(job),
+						load: () => inner.jobs.load(),
+						remove: () => Promise.reject(new Error('disk full')),
+						clear: () => inner.jobs.clear(),
+					},
+				},
+			})
+			const result = await runner.execute({
+				id: 'release',
+				name: 'Release',
+				phases: [{ id: 'build', name: 'Build', tasks: [{ id: 'compile', name: 'Compile' }] }],
+			})
+			const last = requireValue(
+				(await inner.journal.load('release')).at(-1),
+				'Missing entry: release',
+			)
+			const snapshot = requireValue(await inner.snapshots.get('release'), 'Missing snapshot')
+			expect([
+				result.status,
+				result.durable,
+				result.fault?.checkpoint,
+				snapshot.status,
+				snapshot.sequence,
+				(await inner.jobs.load()).map((job) => job.id),
+			]).toEqual(['completed', false, 'final', 'completed', last.sequence, ['release']])
+			await expect(runner.destroy()).rejects.toMatchObject({ code: 'STORAGE' })
+			expect(prose).toContain(
+				"The `durable` field reads the `true` value only when the final entry and the final snapshot reached storage and the run queue removed the run's stored job. A failed removal settles the run with the `durable` field at the `false` value and a `fault` field whose `checkpoint` member reads the `final` value, although the entry and the snapshot are stored.",
+			)
+		})
+
+		it('keeps only the later instance rows when two JSON driver instances in one process share one file, as the drivers prose claims', async () => {
+			const scratch = createScratch({ prefix: 'wf-guide-json-' })
+			onTestFinished(() => scratch.destroy())
+			const path = join(scratch.path, 'workflow.json')
+			const first = createDatabase({ driver: createJSONDriver(path), tables: WORKFLOW_TABLES })
+			const second = createDatabase({ driver: createJSONDriver(path), tables: WORKFLOW_TABLES })
+			onTestFinished(() => first.close())
+			onTestFinished(() => second.close())
+			await first.open()
+			await second.open()
+			await createWorkflowStorage({ database: first }).jobs.save({
+				id: 'nightly',
+				input: 'nightly',
+				attempts: 0,
+			})
+			await createWorkflowStorage({ database: second }).jobs.save({
+				id: 'release',
+				input: 'release',
+				attempts: 0,
+			})
+			const reader = createDatabase({ driver: createJSONDriver(path), tables: WORKFLOW_TABLES })
+			onTestFinished(() => reader.close())
+			expect(
+				(await createWorkflowStorage({ database: reader }).jobs.load()).map((job) => job.id),
+			).toEqual(['release'])
+			expect(prose).toContain(
+				'Give one JSON file to one driver instance in one process. The JSON driver is a decorator over the in-memory driver',
+			)
 		})
 	})
 })
