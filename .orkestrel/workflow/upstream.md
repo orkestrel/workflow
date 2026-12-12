@@ -62,6 +62,7 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 | UP44 | `@orkestrel/contract` | `resolveOptionFields` throws a raw `TypeError` when `Object.prototype.get` or `set` is polluted and a source is supplied | deferred |
 | UP45 | `@orkestrel/database` | readings from the `wf-up-d` round: the weak settled-scope leg, the inline SQLite codes, and a `NOT NULL` failure read as `CONFLICT` | info |
 | UP46 | `@orkestrel/database` | a `table.add` migration step runs `CREATE TABLE IF NOT EXISTS` and adopts a table that already exists outside the stored schema without `#validateTable`, so a required column can hold `NULL` and the bare bound of UP33 then misses that row | landed on `claude/workflow-upstream` at `3e88427` (unpublished) |
+| UP47 | `@orkestrel/guide` | readings from the `wf-document` round: an anchored relative link reads as broken, the example count accepts a name that no fence runs, and `ParityResult.surface` is asserted by no drop-in | info |
 
 **Landed on branch `claude/workflow-upstream` (2026-12-12; unpublished, unpinned in this package until the release visit).** `@orkestrel/contract`: UP2 (`cloneJSONValueAs`), UP35 (the `; expected` suffix), and UP41 (the `resolveOptionFields` speed-up, 70 to 82 percent per call on five loads in one solo window) at `d7c3840`, `f6ae755`, and `68d0199`. `@orkestrel/queue`: UP8 (`QueueContext.attempt`) and UP29 (the id-live contract, documented and pinned) at `57c6cbe` and `99ad3ff`. `@orkestrel/timeout`: UP30 (`TimeoutError` reason) at `9cda523`. `@orkestrel/database`: UP28 (`context.duplicate`) and UP33 (a bare bound on a required column, same rows) at `bd83857`, and UP46 (`table.add` validates an existing table) at `3e88427`. `@orkestrel/scaffold`: UP13 (the `brief` mirror at 0.0.32) at `806fb19`. Not applied by ruling: UP1, UP4, UP7, UP26, UP40 (by design), UP3, UP14, UP16, UP18, UP19, UP20, UP22 (deferred).
 
@@ -273,12 +274,15 @@ This list orders every open item by what an owner can do with it, so you can tak
 - **Finding.** Two processes on one JSON file both win every key (300 double wins in 300 keys), so the journal claim holds only for one process per file. The driver rewrites its whole document on each write, so a journal on it grows at the document's size.
 - **Trace back here.** `plan.md` § Claims 3 and § Exclusions; the journal growth bench in `wf-stores`.
 - **Status.** `info` for the `database` owner: state both limits in the database guide.
+- **Reading 2026-12-12 (`wf-document`).** `guides/database.md` § Persistence with the JSON driver states that the driver decorates the in-memory driver and runs each mutation on its own queue, and states no cross-process rule; the workflow guide states the one-process rule from that decorator reading and cites the section. A sentence that names the rule, with a case that opens two driver instances on one file and reads the double win, closes the gap in the database package.
 
 ### UP10: IndexedDB claim exclusion is unmeasured
 
 - **Finding.** The database guide documents no native transaction on the IndexedDB driver, and no reading of `Table.add` exclusion across tabs exists. `plan.md` claims it for in-memory, SQLite, and IndexedDB, with the IndexedDB reading owed at `wf-verify`.
 - **Trace back here.** `plan.md` § Supported hosts and § Seam stops (`Journal claim`).
 - **Close by.** Measure exclusion across two tabs and state the result in the database guide.
+- **Reading 2026-12-12 (`wf-indexeddb-instrument`).** Two connections of one origin in Chromium 158.0.8127.88 never both won one id: 1000 of 1000 contended ids read one `resolved` and one `CLAIM` (cause a `DatabaseError` `CONFLICT` with `context.duplicate === true`), the disjoint-id control read 2000 of 2000 resolved, and the same loop through `table.set` read 1000 double wins, so the instrument can fail the claim. The probe files are git-ignored (`tmp/probes/indexeddb/` in this package), so the readings are not derivable from committed code over committed data and the workflow guide (`guides/workflow.md` § Drivers) states only that `Table.add` refuses a duplicate key with `CONFLICT`.
+- **Then change in the database package.** A browser case that opens two connections of one origin and asserts one winner per id belongs in `tests/src/browser/` of `@orkestrel/database`, with one guide sentence that cites it; this package then adds the claim to its guide.
 
 ### UP11: database-family campaign records are unreachable
 
@@ -349,6 +353,15 @@ This list orders every open item by what an owner can do with it, so you can tak
 - **Then change here.** Nothing; this package never calls `stamp`.
 - **Reading 2026-12-12 (`wf-up-d` round 3).** On the unfixed source a physical `logs` table with a nullable `value` column holding `NULL` in one row, plus a `table.add` of a schema that declares `value` required, migrated without refusal, and a `below 10` read returned only the row with a value, where the core engine over a scan returned both rows. After the fix `#applyPlan` in `src/server/drivers/SQLiteDriver.ts` runs `#validateTable` on each `table.add` step before its DDL, so a mismatch raises the `DRIVER` error that `open` raises (`context.aspect`) and the plan rolls back; a `table.add` over a missing table and over a matching table still pass. The same round pins the two-sided plan (`SEARCH ... USING INDEX ... (position>? AND position<?)`) on a required indexed column, and the optional column reads a `MULTI-INDEX OR` plan with a second arm that searches for the `NULL` case.
 - **Status.** `landed` on branch `claude/workflow-upstream` at `3e88427` (unpublished; the release visit publishes `@orkestrel/database`).
+
+### UP47: readings from the `wf-document` round that the `@orkestrel/guide` owner can rule
+
+- **Finding 1.** The guide checker of `@orkestrel/guide` 0.0.39 resolves a relative link together with its anchor as a file path, so `database.md#contract` reads as a broken link; a guide can link the file and name the section in prose only.
+- **Finding 2.** The checker counts a method as exampled when its name appears in any `ts` fence, so a guide can reach full example coverage by naming a method in a fence that does not exercise it; this package's fences run (`tests/guides.test.ts` settles the statuses the lifecycle fence claims) and the count alone does not require that.
+- **Finding 3.** The installed 0.0.39 `ParityResult` carries a `surface` field that the 0.0.38 drop-in `tests/guides.test.ts` shape asserts nowhere.
+- **Finding 4.** `scaffold surface` against this package reads 0 recorded and 0 closed collisions and 13 signature advisories (for example `WorkflowSnapshotStoreInterface` beside other packages' store interfaces); the advisories are report-only.
+- **Owner.** `@orkestrel/guide` is outside this session's repository scope, so every finding stays report-only here.
+- **Status.** `info`.
 
 ## `@orkestrel/scaffold`
 
