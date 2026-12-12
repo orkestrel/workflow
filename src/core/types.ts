@@ -1817,7 +1817,7 @@ export interface WorkflowResult {
 	/** Holds the workflow's effective lifecycle status at settle. */
 	readonly status: LifecycleStatus
 	readonly results: readonly TaskResult[]
-	/** Reports whether the final entry and snapshot reached storage. */
+	/** Reports whether the final entry and snapshot reached storage and the run's stored job was removed. */
 	readonly durable?: boolean
 	/** Records the first required journal write that failed. */
 	readonly fault?: WorkflowFault
