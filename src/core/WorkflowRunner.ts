@@ -318,8 +318,9 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 	 *
 	 * The method takes over every job in the store, a run another live runner holds included: the
 	 * writer that loses the next sequence reads the `CLAIM` code and settles with a fault, and the
-	 * takeover policy is the caller's. Two concurrent calls on one runner can each report a faulted
-	 * result for a run the other adopted.
+	 * takeover policy is the caller's. That claim holds while each live runner holds its own `owner`
+	 * token: two writers on one token and one clock stamp can read a refused write as stored. Two
+	 * concurrent calls on one runner can each report a faulted result for a run the other adopted.
 	 *
 	 * @returns The results of every recovered run, in job order, after each settles
 	 * @throws Thrown when the job store cannot be read, as a `STORAGE` {@link WorkflowError}. Thrown

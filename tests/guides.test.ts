@@ -40,10 +40,14 @@ await new GuideCommand({
 }).execute(async ({ files, report, rows }) => {
 	const { isRecord, parseJSON } = await import('@orkestrel/contract')
 	const { computeSymbolKey, findMissingSymbols } = await import('@orkestrel/guide')
-	const { createRecorder, requireValue } = await import('@orkestrel/test')
+	const { createDatabase, createInMemoryDriver } = await import('@orkestrel/database')
+	const { createRecorder, requireValue, waitForAbort, waitForCondition } =
+		await import('@orkestrel/test')
 	const { isTimeoutError } = await import('@orkestrel/timeout')
 	const {
+		buildEntryId,
 		Collection,
+		definitionToSnapshot,
 		createFlowPacer,
 		createFlowRunner,
 		createInMemoryWorkflowStorage,
@@ -54,6 +58,7 @@ await new GuideCommand({
 		createWorkflowRunner,
 		createWorkflowStorage,
 		taskUpdateContract,
+		WORKFLOW_TABLES,
 	} = await import('@src/core')
 	const { readHostPair } = await import('@src/browser')
 	const { describe, expect, it, onTestFinished } = await import('vitest')
@@ -479,6 +484,223 @@ await new GuideCommand({
 			await storage.snapshots.delete('release')
 			const third = await runner.execute(definition)
 			expect(third.status).toBe('completed')
+		})
+
+		it('refuses task edits of a pending phase after a workflow stop and before the pending suffix, as the edit prose claims', () => {
+			const halted = createWorkflow({
+				id: 'halted',
+				name: 'Halted',
+				phases: [{ id: 'build', name: 'Build', tasks: [{ id: 'compile', name: 'Compile' }] }],
+			})
+			const build = requireValue(halted.phase('build'), 'Missing phase: build')
+			halted.stop()
+			expect([build.status, build.add({ id: 'lint', name: 'Lint' }).success]).toEqual([
+				'pending',
+				false,
+			])
+			const fixed = createWorkflow({
+				id: 'fixed',
+				name: 'Fixed',
+				phases: [
+					{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A' }] },
+					{ id: 'two', name: 'Two', tasks: [{ id: 'b', name: 'B' }] },
+				],
+			})
+			requireValue(fixed.phase('two')?.task('b'), 'Missing task: b').start()
+			const one = requireValue(fixed.phase('one'), 'Missing phase: one')
+			expect([
+				one.status,
+				one.add({ id: 'c', name: 'C' }).success,
+				one.remove('a').success,
+				one.update('a', { name: 'Again' }).success,
+			]).toEqual(['pending', false, false, false])
+		})
+
+		it('lists `context.faults` only for a definition or a patch its contract refuses, as the edit prose claims', () => {
+			const workflow = createWorkflow({
+				id: 'release',
+				name: 'Release',
+				phases: [{ id: 'build', name: 'Build', tasks: [{ id: 'compile', name: 'Compile' }] }],
+			})
+			const build = requireValue(workflow.phase('build'), 'Missing phase: build')
+			expect(build.remove('absent')).toEqual({
+				success: false,
+				error: expect.objectContaining({ code: 'MUTATION', context: { id: 'absent' } }),
+			})
+			const malformed: unknown = { name: '' }
+			expect(Reflect.apply(build.update, build, ['compile', malformed])).toMatchObject({
+				success: false,
+				error: {
+					code: 'MUTATION',
+					context: { id: 'compile', faults: [expect.objectContaining({ path: ['name'] })] },
+				},
+			})
+			expect(build.update('compile', {})).toMatchObject({
+				success: false,
+				error: { code: 'MUTATION', context: { id: 'compile', faults: [] } },
+			})
+		})
+
+		it('refuses a `createLifecycle` option with `INVARIANT` and another door with `SCHEDULE`, as the construction-options prose claims', () => {
+			expect(() => Reflect.apply(createLifecycle, undefined, [{ reason: 5 }])).toThrow(
+				expect.objectContaining({
+					code: 'INVARIANT',
+					context: { fault: expect.objectContaining({ key: 'reason' }) },
+				}),
+			)
+			expect(() => createWorkflowStorage({ database: Reflect.get({}, 'database') })).toThrow(
+				expect.objectContaining({
+					code: 'SCHEDULE',
+					context: expect.objectContaining({ door: 'createWorkflowStorage' }),
+				}),
+			)
+		})
+
+		it('redelivers a restored attempt under a higher `attempt` number, as the attempts prose claims', async () => {
+			const storage = createInMemoryWorkflowStorage()
+			const definition = {
+				id: 'deliver',
+				name: 'Deliver',
+				phases: [
+					{
+						id: 'main',
+						name: 'Main',
+						tasks: [{ id: 'send', name: 'Send', behavior: 'send', retries: 1 }],
+					},
+				],
+			}
+			await storage.journal.save({
+				id: buildEntryId('deliver', 0),
+				run: 'deliver',
+				sequence: 0,
+				event: 'execute',
+				owner: 'runner-a',
+				timestamp: 1,
+				path: [],
+				snapshot: definitionToSnapshot(definition, 1),
+			})
+			await storage.journal.save({
+				id: buildEntryId('deliver', 1),
+				run: 'deliver',
+				sequence: 1,
+				event: 'start',
+				owner: 'runner-a',
+				timestamp: 2,
+				path: ['main', 'send'],
+				attempt: 1,
+			})
+			await storage.jobs.save({ id: 'deliver', input: 'deliver', attempts: 0 })
+			const deliveries = createRecorder<[string, number]>()
+			const runner = createWorkflowRunner({
+				storage,
+				functions: {
+					send: (controller) => {
+						deliveries.handler(controller.task.id, controller.attempt)
+						return 'sent'
+					},
+				},
+			})
+			onTestFinished(() => runner.destroy())
+			const [result] = await runner.restore()
+			expect(result?.status).toBe('completed')
+			expect(deliveries.calls).toEqual([['send', 2]])
+		})
+
+		it('rejects every later run with `SCHEDULE` after a started pool floor spends its restarts, as the pools prose claims', async () => {
+			const loss = new AbortController()
+			const destroyed = createRecorder<[]>()
+			const runner = createWorkflowRunner<string>({
+				pool: {
+					create: () => 'socket',
+					on: { destroy: destroyed.handler },
+					watch: (_resource, signal) => waitForAbort(AbortSignal.any([loss.signal, signal])),
+					min: 1,
+					restarts: 0,
+				},
+				functions: { use: (controller) => controller.resource },
+			})
+			onTestFinished(() => runner.destroy())
+			const first = await runner.execute(
+				{
+					id: 'first',
+					name: 'First',
+					phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'use' }] }],
+				},
+				{ timeout: 300 },
+			)
+			expect(first.status).toBe('completed')
+			loss.abort()
+			await waitForCondition('the pool disposed its lost idle record', () => destroyed.count === 1)
+			const second = await runner
+				.execute(
+					{
+						id: 'second',
+						name: 'Second',
+						phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'use' }] }],
+					},
+					{ timeout: 300 },
+				)
+				.then(
+					() => undefined,
+					(error: unknown) => error,
+				)
+			const third = await runner
+				.execute(
+					{
+						id: 'third',
+						name: 'Third',
+						phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'use' }] }],
+					},
+					{ timeout: 300 },
+				)
+				.then(
+					() => undefined,
+					(error: unknown) => error,
+				)
+			expect([second, third]).toEqual([
+				expect.objectContaining({ code: 'SCHEDULE' }),
+				expect.objectContaining({ code: 'SCHEDULE' }),
+			])
+		})
+
+		it('rejects a `load` call with `RESTORE` for a stored row that fails admission, as the storage-faults prose claims', async () => {
+			const database = createDatabase({ driver: createInMemoryDriver(), tables: WORKFLOW_TABLES })
+			onTestFinished(() => database.close())
+			const storage = createWorkflowStorage({ database })
+			await database.table('entries').set({
+				id: buildEntryId('audit', 0),
+				run: 'audit',
+				sequence: 0,
+				entry: { event: 'execute' },
+			})
+			await expect(storage.journal.load('audit')).rejects.toMatchObject({
+				name: 'WorkflowError',
+				code: 'RESTORE',
+			})
+		})
+
+		it('settles a write in flight after `detach` and records no later edit, as the persistence prose claims', async () => {
+			const storage = createInMemoryWorkflowStorage()
+			const workflow = createWorkflow({
+				id: 'audit',
+				name: 'Audit',
+				phases: [{ id: 'scan', name: 'Scan', tasks: [{ id: 'read', name: 'Read' }] }],
+			})
+			const persistence = createWorkflowPersistence({
+				workflow,
+				storage,
+				owner: 'writer-1',
+				now: Date.now,
+			})
+			const written = persistence.record({
+				event: 'execute',
+				path: [],
+				snapshot: workflow.snapshot(),
+			})
+			persistence.detach()
+			expect(workflow.phase('scan')?.add({ id: 'lint', name: 'Lint' }).success).toBe(true)
+			expect([await written, await persistence.finalize()]).toEqual([true, true])
+			expect((await storage.journal.load('audit')).map((entry) => entry.event)).toEqual(['execute'])
 		})
 	})
 })

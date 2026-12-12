@@ -693,8 +693,9 @@ export type WorkflowEntryEvent =
  * - The `run` field is the workflow id: the run id is the workflow id.
  * - The `rule` field is the id of the table rule that accepted the event, absent for a structural
  *   edit, a gate, an opening or recovery claim, and a `stop` or `skip` status a caller forced.
- * - The `owner` field is the writer's token, so a writer that saw an unknown outcome recognizes its
- *   own stored entry after a read.
+ * - The `owner` field is the writer's token. A writer that saw an unknown outcome reads the entry
+ *   at its sequence as its own write only under its token and its own `timestamp` field, so a
+ *   token must name one live writer at a time.
  * - The `timestamp` field is when the entry was created, in milliseconds since the epoch.
  * - The `path` field holds the ids from the workflow down to the node the event targets: empty for
  *   the workflow, one id for a phase, two for a task. A `pause` or `resume` entry takes the
@@ -1855,12 +1856,12 @@ export interface WorkflowPersistenceInterface {
 	 *
 	 * @remarks
 	 * When the journal rejects the write with any code other than the `CLAIM` code, the writer reads
-	 * the run and matches the stored entry's `owner` field to settle the outcome; false means the
-	 * write stays unknown after that owner read.
+	 * the run and matches the stored entry's `owner` and `timestamp` fields against its own write to
+	 * settle the outcome; false means the write stays unknown after that owner read.
 	 *
 	 * @param entry - The event, path, and payload to append
 	 * @returns True if this writer stored the entry; false otherwise
-	 * @throws Thrown when the claim is lost because another writer stored that id, as a `CLAIM` {@link WorkflowError}
+	 * @throws Thrown when the claim is lost because another write stored that id, as a `CLAIM` {@link WorkflowError}
 	 */
 	record(entry: WorkflowEntryInput): Promise<boolean>
 	/**
@@ -1878,10 +1879,11 @@ export interface WorkflowPersistenceInterface {
  *
  * @remarks
  * The `workflow` option is the live tree whose edits it records; the `storage` option holds the
- * journal and the snapshot cache; the `owner` option is the runner's writer token; the `now` option
- * is the runner's injected clock, the only source of an entry's `timestamp` field, so two runs over
- * one fixed clock write one journal; the `sequence` option is the last stored sequence a recovered
- * run resumes after. Default: none, for a fresh run.
+ * journal and the snapshot cache; the `owner` option is the runner's writer token, which must name
+ * one live writer at a time; the `now` option is the runner's injected clock, the only source of an
+ * entry's `timestamp` field, so two runs over one fixed clock write one journal; the `sequence`
+ * option is the last stored sequence a recovered run resumes after. Default: none, for a fresh
+ * run.
  */
 export interface WorkflowPersistenceOptions {
 	readonly workflow: WorkflowInterface
@@ -1946,8 +1948,10 @@ export type WorkflowRunnerEventMap = {
  * - The `now` option is the clock that stamps each journal entry and each record a run's tree
  *   writes. Default: the `Date.now` function, applied by the `createWorkflowRunner` function.
  * - The `concurrency` option caps the runs in flight on the run queue. Default: unbounded.
- * - The `owner` option is the writer token stamped on every journal entry. Default: a random
- *   universally unique identifier (UUID), drawn by the `createWorkflowRunner` function.
+ * - The `owner` option is the writer token stamped on every journal entry. A fixed token must name
+ *   one live writer at a time: two writers on one token and one clock stamp can read a refused
+ *   write as stored. Default: a random universally unique identifier (UUID), drawn by the
+ *   `createWorkflowRunner` function.
  * - The `pool` option is never present on this form; {@link PooledWorkflowRunnerOptions} carries
  *   one.
  *
@@ -2485,9 +2489,10 @@ export interface FlowRunnerOptions<TInput, TResult> {
  *
  * @remarks
  * One-shot: the `execute` method runs the unit set one time and resolves their results. A
- * `FlowRunner` class does not reimplement concurrency or retries; it composes the workers `Queue`
- * class (the backpressure, retry, and timeout engine), routing every unit (declared and spawned)
- * through it so spawned work runs. The queue is the only retry owner.
+ * `FlowRunner` class does not reimplement concurrency or retries; it composes the
+ * `@orkestrel/queue` package's `Queue` class (the backpressure, retry, and timeout engine), routing
+ * every unit (declared and spawned) through it so spawned work runs. The queue is the only retry
+ * owner.
  *
  * Exposes a typed {@link FlowRunnerInterface.emitter} carrying its run lifecycle moments
  * ({@link FlowRunnerEventMap}) for fire-and-forget observers, alongside the eventual `execute`

@@ -330,16 +330,22 @@ describe('Lifecycle', () => {
 			expect(Object.isFrozen(first)).toBe(true)
 		})
 
-		it.for<unknown>([
-			{ from: 'paused', event: 'start', retryable: true },
-			{ from: 'pending', event: 'start', retryable: 'yes' },
-			{ from: 'pending', event: 'start' },
-			{ from: 'pending', event: 'start', retryable: true, origin: 'handler' },
-			{ from: 'pending', event: 'start', retryable: true, extra: undefined },
-			{ from: 'pending', event: 'start', retryable: Number.NaN },
-			null,
-			'pending',
-		])('throws an `INVARIANT` error naming the method for the subject %s', (subject) => {
+		it.for<[string, unknown]>([
+			['a `paused` `from` value', { from: 'paused', event: 'start', retryable: true }],
+			['a string `retryable` value', { from: 'pending', event: 'start', retryable: 'yes' }],
+			['a subject with no `retryable` field', { from: 'pending', event: 'start' }],
+			[
+				'a subject with an extra `origin` field',
+				{ from: 'pending', event: 'start', retryable: true, origin: 'handler' },
+			],
+			[
+				'a subject with an extra `undefined` field',
+				{ from: 'pending', event: 'start', retryable: true, extra: undefined },
+			],
+			['a `NaN` `retryable` value', { from: 'pending', event: 'start', retryable: Number.NaN }],
+			['a `null` subject', null],
+			['a string subject', 'pending'],
+		])('throws an `INVARIANT` error naming the method for %s', ([, subject]) => {
 			const lifecycle = new Lifecycle()
 			expect(() => Reflect.apply(lifecycle.transition, lifecycle, [subject])).toThrow(
 				expect.objectContaining({
@@ -428,19 +434,28 @@ describe('Lifecycle', () => {
 			])
 		})
 
-		it.for<unknown>([
-			{
-				level: 'phase',
-				halted: false,
-				started: true,
-				open: true,
-				failed: false,
-				stopped: false,
-				completed: false,
-			},
-			{ level: 'workflow', started: true, open: true, stopped: false, completed: false },
-			{ level: 'task', started: true, open: true, stopped: false, completed: false },
-		])('throws an `INVARIANT` error naming the method for the presence %s', (presence) => {
+		it.for<[string, unknown]>([
+			[
+				'a phase presence with a `halted` field',
+				{
+					level: 'phase',
+					halted: false,
+					started: true,
+					open: true,
+					failed: false,
+					stopped: false,
+					completed: false,
+				},
+			],
+			[
+				'a workflow presence with no `halted` field',
+				{ level: 'workflow', started: true, open: true, stopped: false, completed: false },
+			],
+			[
+				'a presence at the `task` level',
+				{ level: 'task', started: true, open: true, stopped: false, completed: false },
+			],
+		])('throws an `INVARIANT` error naming the method for %s', ([, presence]) => {
 			const lifecycle = new Lifecycle()
 			expect(() => Reflect.apply(lifecycle.derive, lifecycle, [presence])).toThrow(
 				expect.objectContaining({

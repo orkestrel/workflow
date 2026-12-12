@@ -42,10 +42,12 @@ import { isClock, isSequence, isWorkflow, isWorkflowStorage } from './validators
  *   later entry never stores past an earlier one that failed.
  * - **Claim.** A `CLAIM` rejection of the journal rejects the `record` call with that error. On any
  *   other rejection, the coordinator reads the run past the last stored sequence after each failed
- *   write: an entry at the written sequence under this owner token reads as stored, an entry under
- *   another token rejects with the `CLAIM` code, and an absent entry is written again while the
- *   refusal is retryable and fewer than the `JOURNAL_RETRIES` constant writes were repeated. The
- *   coordinator arms no timer.
+ *   write: an entry at the written sequence under this owner token and the written entry's
+ *   `timestamp` field reads as stored, any other entry there rejects with the `CLAIM` code, and an
+ *   absent entry is written again while the refusal is retryable and fewer than the
+ *   `JOURNAL_RETRIES` constant writes were repeated. The coordinator arms no timer.
+ * - **Owner.** The `owner` option must name one live writer at a time: two writers on one token
+ *   and one clock stamp can read a refused write as stored.
  * - **Fault.** The `fault` property keeps the first write that fails; every later `record` call
  *   and the `finalize` call then resolve the `false` value without writing, so this writer stores
  *   no entry after a failed one.
@@ -173,7 +175,10 @@ export class WorkflowPersistence implements WorkflowPersistenceInterface {
 			return false
 		}
 		const stored = read.value.find((candidate) => candidate.sequence === entry.sequence)
-		if (stored?.owner === this.#owner) return this.#advance(entry)
+		// The owner names the writer and the clock stamp names the write, so an earlier run's row under this owner is a lost claim.
+		if (stored?.owner === this.#owner && stored.timestamp === entry.timestamp) {
+			return this.#advance(entry)
+		}
 		if (stored !== undefined) {
 			const lost = buildClaimError(entry.id, saved.error)
 			this.#keep(entry, lost)

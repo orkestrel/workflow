@@ -206,6 +206,63 @@ describe('WorkflowPersistence', () => {
 		expect([persistence.fault?.checkpoint, journal.loads.count]).toStrictEqual(['attempt', 1])
 	})
 
+	it('rejects with a `CLAIM` code when the owner read finds an earlier run under its own owner token at another timestamp', async () => {
+		const inner = createInMemoryWorkflowStorage()
+		const earlier = new WorkflowPersistence({
+			workflow: createWorkflow(RELEASE_DEFINITION),
+			storage: inner,
+			owner: 'runner-a',
+			now: () => 1,
+		})
+		await earlier.record({
+			event: 'execute',
+			path: [],
+			snapshot: createWorkflow(RELEASE_DEFINITION).snapshot(),
+		})
+		const journal = new ScriptedJournalStore(inner.journal, { refusal: BUSY_ERROR, limit: 1 })
+		const persistence = new WorkflowPersistence({
+			workflow: createWorkflow(RELEASE_DEFINITION),
+			storage: { ...inner, journal },
+			owner: 'runner-a',
+			now: () => 2,
+		})
+		await expect(
+			persistence.record({
+				event: 'execute',
+				path: [],
+				snapshot: createWorkflow(RELEASE_DEFINITION).snapshot(),
+			}),
+		).rejects.toMatchObject({ code: 'CLAIM', cause: BUSY_ERROR })
+		expect([
+			persistence.sequence,
+			persistence.fault?.checkpoint,
+			journal.saves.count,
+			(await inner.journal.load('release')).map((entry) => [entry.owner, entry.timestamp]),
+		]).toStrictEqual([undefined, 'initial', 1, [['runner-a', 1]]])
+	})
+
+	it('reads its own landed write as stored under an advancing clock when the save rejects after it stored', async () => {
+		const inner = createInMemoryWorkflowStorage()
+		const journal = new ScriptedJournalStore(inner.journal, {
+			refusal: BUSY_ERROR,
+			stored: true,
+		})
+		const ticks = [5, 6, 7].values()
+		const persistence = new WorkflowPersistence({
+			workflow: createWorkflow(RELEASE_DEFINITION),
+			storage: { ...inner, journal },
+			owner: 'runner-a',
+			now: () => ticks.next().value ?? 0,
+		})
+		expect(await persistence.record(START_ENTRY)).toBe(true)
+		expect([
+			persistence.sequence,
+			persistence.fault,
+			journal.saves.count,
+			(await inner.journal.load('release')).map((entry) => [entry.owner, entry.timestamp]),
+		]).toStrictEqual([0, undefined, 1, [['runner-a', 5]]])
+	})
+
 	it.for([
 		['an unstored non-retryable refusal', FULL_DISK_ERROR, undefined],
 		['a failed owner read', BUSY_ERROR, FULL_DISK_ERROR],

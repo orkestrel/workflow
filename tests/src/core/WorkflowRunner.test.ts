@@ -310,6 +310,17 @@ const REFUSED_RECOVERIES: ReadonlyArray<
 		() => Promise.resolve(),
 	],
 	[
+		'a journal with a sequence gap',
+		[
+			PLANTED_OPENING,
+			PLANTED_START,
+			{ ...PLANTED_COMPLETE, id: buildEntryId('planted', 3), sequence: 3 },
+		],
+		'it does not carry the expected sequence 2',
+		{ pass: () => 'passed' },
+		() => Promise.resolve(),
+	],
+	[
 		'a behavior no registry names',
 		[PLANTED_OPENING],
 		'names no registered behavior; register the behavior beside "build" in the options.functions registry before calling restore',
