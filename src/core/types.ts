@@ -695,7 +695,9 @@ export type WorkflowEntryEvent =
  *   edit, a gate, an opening or recovery claim, and a `stop` or `skip` status a caller forced.
  * - The `owner` field is the writer's token. A writer that saw an unknown outcome reads the entry
  *   at its sequence as its own write only under its token and its own `timestamp` field, so a
- *   token must name one live writer at a time.
+ *   token must name one live writer at a time. Two writers on one token and one clock stamp can
+ *   read a refused write as stored, and so can a restart under one fixed token and one fixed
+ *   clock stamp, which reads an earlier settled run's entry as its own.
  * - The `timestamp` field is when the entry was created, in milliseconds since the epoch.
  * - The `path` field holds the ids from the workflow down to the node the event targets: empty for
  *   the workflow, one id for a phase, two for a task. A `pause` or `resume` entry takes the
@@ -1880,10 +1882,12 @@ export interface WorkflowPersistenceInterface {
  * @remarks
  * The `workflow` option is the live tree whose edits it records; the `storage` option holds the
  * journal and the snapshot cache; the `owner` option is the runner's writer token, which must name
- * one live writer at a time; the `now` option is the runner's injected clock, the only source of an
- * entry's `timestamp` field, so two runs over one fixed clock write one journal; the `sequence`
- * option is the last stored sequence a recovered run resumes after. Default: none, for a fresh
- * run.
+ * one live writer at a time, because two writers on one token and one clock stamp can read a
+ * refused write as stored, and so can a restart under one fixed token and one fixed clock stamp,
+ * which reads an earlier settled run's entry as its own; the `now` option is the runner's injected
+ * clock, the only source of an entry's `timestamp` field, so two runs over one fixed clock write
+ * one journal; the `sequence` option is the last stored sequence a recovered run resumes after.
+ * Default: none, for a fresh run.
  */
 export interface WorkflowPersistenceOptions {
 	readonly workflow: WorkflowInterface

@@ -914,11 +914,14 @@ A workflow accepts phase edits only within its pending suffix, the contiguous tr
 while it is `pending`, sits within that suffix, and its workflow is not terminal; a `running`
 phase accepts only a pure append. A pending phase refuses every task edit after a
 `workflow.stop()` call, and so does a pending phase before the pending suffix. Each edit returns
-a `Result` value whose failure is a `MUTATION` error. A definition or a patch its contract
-refuses lists every fault under the `context.faults` field, an empty list for a patch that
-changes nothing. Every other refusal carries no `faults` field: a `phase.remove('absent')` call
-that names no task fails with the `context: { id: 'absent' }` value. The following example edits
-a pending tree:
+a `Result` value whose failure is a `MUTATION` error. A definition that its contract refuses or
+that repeats an id within itself lists every contract fault under the `context.faults` field and
+the path of every repeated id under the `context.duplicates` field: a phase definition whose two
+tasks share an id fails with an empty `faults` list beside the `[['tasks', '1', 'id']]`
+duplicates list. A patch that its contract refuses lists every fault under the `context.faults`
+field, an empty list for a patch that changes nothing. Every other refusal carries no `faults`
+field: a `phase.remove('absent')` call that names no task fails with the
+`context: { id: 'absent' }` value. The following example edits a pending tree:
 
 ```ts
 import { createWorkflow } from '@orkestrel/workflow'
@@ -1135,8 +1138,10 @@ A runner built with the `pool` option owns one pool for its lifetime. Each attem
 lease inside its queue attempt over the attempt signal and releases it when its handler settles,
 so the pool's `max` option bounds the leased resources across every phase of every run in flight.
 A handler reads its lease through the `resource` field of its controller. A started pool floor
-(the `min` option) that spends its `restarts` stays spent for the runner's life, and every later
-`execute` call on that runner rejects with a `SCHEDULE` error.
+(the `min` option) that spends its `restarts` stays spent for the runner's life: every later
+`execute` call on that runner whose run reaches a lease rejects with a `SCHEDULE` error. A run
+admitted under a bound that already fired, such as an aborted `signal` option, settles `stopped`
+without a lease, so its `execute` call resolves.
 
 ### The generic flow runner
 
@@ -1294,9 +1299,11 @@ manager.workflows() // []
 The `DatabaseWorkflowJournalStore` class inserts each entry through the table's `add` method.
 On a `save` call, only a `CONFLICT` refusal whose `context.duplicate` field is `true` (a duplicate
 key) rejects with a `CLAIM` error; every other storage refusal rejects with a `STORAGE` error that
-keeps the refusal, and its `context.retryable` field, as the `cause` property. A `load` call that
-meets a stored row failing the table contract or admission rejects with a `RESTORE` error, and
-any other refused read rejects with a `STORAGE` error. The store never retries or waits. Run the
+keeps the refusal, and its `context.retryable` field, as the `cause` property. A `load` call
+rejects with a `RESTORE` error when a stored row fails the table contract or admission, or when a
+row's key column disagrees with its entry. It rejects a malformed run id or `after` bound with an
+`INVARIANT` error before it reads any row, and any other refusal of the database with a `STORAGE`
+error. The store never retries or waits. Run the
 journal store outside a `database.transaction` call: a root save inside an active scope rejects
 with a `STORAGE` error, not a `CLAIM` error. The `IndexedDBDriver` class of
 `@orkestrel/database` declares no `transaction` hook (see [the database guide](database.md),
@@ -1306,7 +1313,10 @@ The `WorkflowPersistence` writer settles a write the journal rejects with any co
 `CLAIM` by reading the run back: an entry at the written sequence under its `owner` token and its
 own `timestamp` field reads as stored, and any other entry there rejects with a `CLAIM` error. A
 fixed `owner` token must name one live writer at a time, because two writers on one token and
-one clock stamp can confuse a refused write with a stored one. A refusal the driver marks
+one clock stamp can confuse a refused write with a stored one. A restart under one fixed token
+and one fixed `now` clock stamp keeps that confusion: after a refusal other than `CLAIM`, its
+opening entry reads an earlier settled run's row as stored, so the run settles `stopped` with a
+fault instead of rejecting with a `CLAIM` error. A refusal the driver marks
 retryable is written again, each time after that read, up to the `JOURNAL_RETRIES` constant; the
 constant is a same-process backstop, not a cross-process wait. The `record` method resolves
 whether the entry stored, the `finalize` method writes the final snapshot, and the `detach`

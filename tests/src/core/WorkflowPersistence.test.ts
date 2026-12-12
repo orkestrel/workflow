@@ -1,5 +1,6 @@
 import type { WorkflowDefinition, WorkflowEntryInput } from '@src/core'
 import { pickDefined } from '@orkestrel/contract'
+import { requireValue, waitForCondition } from '@orkestrel/test'
 import {
 	buildClaimError,
 	buildEntryId,
@@ -261,6 +262,32 @@ describe('WorkflowPersistence', () => {
 			journal.saves.count,
 			(await inner.journal.load('release')).map((entry) => [entry.owner, entry.timestamp]),
 		]).toStrictEqual([0, undefined, 1, [['runner-a', 5]]])
+	})
+
+	it('reads a first attempt that lands after its read as stored when the retry is refused, under an advancing clock', async () => {
+		const inner = createInMemoryWorkflowStorage()
+		const gate = new AbortController()
+		const held = new ScriptedJournalStore(inner.journal, { refusal: BUSY_ERROR, gate: gate.signal })
+		const journal = new ScriptedJournalStore(held, { refusal: BUSY_ERROR, limit: 1 })
+		const ticks = [5, 6, 7].values()
+		const persistence = new WorkflowPersistence({
+			workflow: createWorkflow(RELEASE_DEFINITION),
+			storage: { ...inner, journal },
+			owner: 'runner-a',
+			now: () => ticks.next().value ?? 0,
+		})
+		const recorded = persistence.record(START_ENTRY)
+		await waitForCondition('the retry reached the held store', () => held.saves.count === 1)
+		const [first] = requireValue(journal.saves.calls[0], 'Missing first save')
+		await inner.journal.save(first)
+		gate.abort()
+		expect(await recorded).toBe(true)
+		expect([
+			persistence.sequence,
+			persistence.fault,
+			journal.saves.calls.map(([entry]) => entry.timestamp),
+			(await inner.journal.load('release')).map((entry) => [entry.owner, entry.timestamp]),
+		]).toStrictEqual([0, undefined, [5, 5], [['runner-a', 5]]])
 	})
 
 	it.for([

@@ -516,7 +516,7 @@ await new GuideCommand({
 			]).toEqual(['pending', false, false, false])
 		})
 
-		it('lists `context.faults` only for a definition or a patch its contract refuses, as the edit prose claims', () => {
+		it('lists `context.faults` only for a refused patch and for a definition its contract refuses or that repeats an id, as the edit prose claims', () => {
 			const workflow = createWorkflow({
 				id: 'release',
 				name: 'Release',
@@ -538,6 +538,22 @@ await new GuideCommand({
 			expect(build.update('compile', {})).toMatchObject({
 				success: false,
 				error: { code: 'MUTATION', context: { id: 'compile', faults: [] } },
+			})
+			expect(
+				workflow.add({
+					id: 'docs',
+					name: 'Docs',
+					tasks: [
+						{ id: 'write', name: 'Write' },
+						{ id: 'write', name: 'Write again' },
+					],
+				}),
+			).toEqual({
+				success: false,
+				error: expect.objectContaining({
+					code: 'MUTATION',
+					context: { faults: [], duplicates: [['tasks', '1', 'id']] },
+				}),
 			})
 		})
 
@@ -606,7 +622,7 @@ await new GuideCommand({
 			expect(deliveries.calls).toEqual([['send', 2]])
 		})
 
-		it('rejects every later run with `SCHEDULE` after a started pool floor spends its restarts, as the pools prose claims', async () => {
+		it('rejects every later run that reaches a lease with `SCHEDULE` after a started pool floor spends its restarts, and resolves an aborted run `stopped`, as the pools prose claims', async () => {
 			const loss = new AbortController()
 			const destroyed = createRecorder<[]>()
 			const runner = createWorkflowRunner<string>({
@@ -661,6 +677,47 @@ await new GuideCommand({
 				expect.objectContaining({ code: 'SCHEDULE' }),
 				expect.objectContaining({ code: 'SCHEDULE' }),
 			])
+			const aborted = await runner.execute(
+				{
+					id: 'fourth',
+					name: 'Fourth',
+					phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'use' }] }],
+				},
+				{ signal: AbortSignal.abort() },
+			)
+			expect(aborted.status).toBe('stopped')
+		})
+
+		it('rejects a `load` call with `RESTORE` for a row whose key column disagrees with its entry and with `INVARIANT` for a malformed run id, as the storage-faults prose claims', async () => {
+			const database = createDatabase({ driver: createInMemoryDriver(), tables: WORKFLOW_TABLES })
+			onTestFinished(() => database.close())
+			const storage = createWorkflowStorage({ database })
+			const workflow = createWorkflow({
+				id: 'mirror',
+				name: 'Mirror',
+				phases: [{ id: 'scan', name: 'Scan', tasks: [{ id: 'read', name: 'Read' }] }],
+			})
+			const persistence = createWorkflowPersistence({
+				workflow,
+				storage,
+				owner: 'writer-1',
+				now: () => 1,
+			})
+			expect(
+				await persistence.record({ event: 'execute', path: [], snapshot: workflow.snapshot() }),
+			).toBe(true)
+			const [entry] = await storage.journal.load('mirror')
+			const stored = requireValue(entry, 'Missing entry: mirror')
+			await database
+				.table('entries')
+				.set({ id: stored.id, run: 'mirror', sequence: 9, entry: stored })
+			await expect(storage.journal.load('mirror')).rejects.toMatchObject({
+				name: 'WorkflowError',
+				code: 'RESTORE',
+			})
+			await expect(
+				Reflect.apply(storage.journal.load, storage.journal, ['']),
+			).rejects.toMatchObject({ name: 'WorkflowError', code: 'INVARIANT' })
 		})
 
 		it('rejects a `load` call with `RESTORE` for a stored row that fails admission, as the storage-faults prose claims', async () => {

@@ -47,7 +47,9 @@ import { isClock, isSequence, isWorkflow, isWorkflowStorage } from './validators
  *   absent entry is written again while the refusal is retryable and fewer than the
  *   `JOURNAL_RETRIES` constant writes were repeated. The coordinator arms no timer.
  * - **Owner.** The `owner` option must name one live writer at a time: two writers on one token
- *   and one clock stamp can read a refused write as stored.
+ *   and one clock stamp can read a refused write as stored. A restart under one fixed token and one
+ *   fixed `now` clock stamp reads an earlier settled run's row as stored after a refusal other
+ *   than `CLAIM`, so the `record` call resolves `true` for an entry it never stored.
  * - **Fault.** The `fault` property keeps the first write that fails; every later `record` call
  *   and the `finalize` call then resolve the `false` value without writing, so this writer stores
  *   no entry after a failed one.

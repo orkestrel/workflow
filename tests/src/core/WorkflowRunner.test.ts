@@ -3037,6 +3037,35 @@ describe('WorkflowRunner', () => {
 		},
 	)
 
+	it('settles a run with a sequence gap with an `initial` fault and still completes a sound run in the same `restore` call', async () => {
+		const storage = createInMemoryWorkflowStorage()
+		await Promise.all(
+			[
+				PLANTED_OPENING,
+				PLANTED_START,
+				{ ...PLANTED_COMPLETE, id: buildEntryId('planted', 3), sequence: 3 },
+				SWEPT_OPENING,
+			].map((entry) => storage.journal.save({ ...entry })),
+		)
+		await storage.jobs.save({ id: 'planted', input: 'planted', attempts: 0 })
+		await storage.jobs.save({ id: 'swept', input: 'swept', attempts: 0 })
+		const runner = createWorkflowRunner({ storage, functions: { pass: () => 'passed' } })
+		onTestFinished(() => runner.destroy())
+		const results = await runner.restore()
+		expect(
+			results.map((result) => [
+				result.workflow.id,
+				result.status,
+				result.durable,
+				result.fault?.checkpoint,
+			]),
+		).toStrictEqual([
+			['planted', 'running', false, 'initial'],
+			['swept', 'completed', true, undefined],
+		])
+		expect(results[0]?.fault?.message).toContain('it does not carry the expected sequence 2')
+	})
+
 	it('names the `execute` remedy in the refusal of a plain `execute` call for a behavior no registry names', async () => {
 		const runner = createWorkflowRunner({ functions: { build: () => 'built' } })
 		await expect(
