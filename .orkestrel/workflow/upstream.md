@@ -56,6 +56,8 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 | UP38 | dependents | the published packages with a runtime edge to `workflow` or `agent`, and what each owes after the republish | open |
 | UP39 | `@orkestrel/toolbox` | the migration list for the three removed workflow names and the per-run `store` option | deferred (user, 2026-12-12) |
 | UP40 | `@orkestrel/database` | the SQLite driver ships a busy timeout of 0, so a second writer process on one file meets unbounded immediate refusals | info |
+| UP41 | `@orkestrel/contract` | `resolveOptionFields` costs 15.8 µs per runner construction and 19.9 to 37.9 µs per controller bag | open |
+| UP42 | `@orkestrel/agent` | agent-side performance readings: `scanJobTree` per attempt, the `#spawned` copy, and the per-batch construction cost | info |
 
 ## `@orkestrel/contract`
 
@@ -82,6 +84,16 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 - **Trace back here.** `src/core/helpers.ts:341-364,421-444` (`scanDuplicateIds` and the refusal builder), `src/core/factories.ts:97`.
 - **Close by.** Add a uniqueness fault to the contract vocabulary.
 - **Then change here.** Delete the local scan and read the fault from `context.faults`.
+
+### UP41: `resolveOptionFields` costs 15.8 to 37.9 µs per constructor bag
+
+- **Finding.** Option resolution through `@orkestrel/contract` `resolveOptionFields` is the one placed cause of the construction gap and the largest per-unit line of the generic runner. Profile reading (`wf-perf-profile`, solo window for the generic cells; screens elsewhere): 15.77 µs per `FlowRunner` construction, 67% of the 23.65 µs gap against 0.0.37 at an empty runner; 19.85 µs (B1) and 37.92 µs (B3) per unit inside `FlowController`. 0.0.37 resolves its controller the same way (`Controller.ts` line 73), so the per-unit cost is shared and the difference prices at about 2.7 µs; the runner constructor cost is the part this package adds.
+- **Frames.** The profile report (line 83) names `iterateIndices`, `buildChildPath`, and `readValue.subject` as the frames to speed up.
+- **Ruled here (plan K38).** This package keeps `resolveOptionFields` on every constructor bag: `AGENTS.md` § Design laws refuses hand-written defaulting loops, and the hoisted option table measured −0.02 µs (`unresolved`).
+- **Close by.** Speed up `resolveOptionFields`; this package reruns the construction and B1 and B3 cells against the release with no source edit (plan § Seam stops, Runner speed).
+- **Does not block.** If no `@orkestrel/contract` release lands before this package's release visit, this package ships as it is, because every `meet or beat` target (K39) holds without it.
+- **Trace back here.** `tmp/units/wf-perf-profile-report.md` § ranked causes, `tmp/units/wf-perf-decide-report.md` ruling (i), `src/core/FlowRunner.ts` lines 101 to 123, `src/core/FlowController.ts` lines 58 to 74.
+- **Status.** `open`.
 
 ## `@orkestrel/reason` family
 
@@ -334,8 +346,16 @@ The Orchestrator's interim ruling follows each reading, so you can overrule it w
 
 - **Finding.** A comparison on 2026-12-12 of the built `dist/src/core/index.d.ts` of the baseline clone (agent 0.0.58 on workflow 0.0.37) and the trial clone (commit `cf3f8cf`) shows the same 648 export names and 8 declaration lines that differ, each a workflow type name: `AgentFanout.execute` and its twin take `FlowControllerInterface` in place of `ControllerInterface`; `AgentOptions.scheduler`, the registry member `scheduler(name)` (two interfaces), and the `schedulers` record carry `FlowPacerInterface` in place of `SchedulerInterface`; `createAgentRunner` returns `FlowRunnerInterface` in place of `RunnerInterface`. The option and member names `scheduler` and `schedulers` stay.
 - **Consequence.** A consumer that names none of those eight members compiles unchanged, and every consumer that installs the republished `agent` also resolves the `FlowPacerInterface`, `FlowControllerInterface`, and `FlowRunnerInterface` types from `@orkestrel/workflow`, which `agent` already lists as a dependency.
-- **Open for you.** Whether the `agent` options and members `scheduler`, `schedulers`, and `scheduler(name)` rename to `pacer` in this republish. The rename breaks any caller that sets the option, so it ships in the same release as the workflow names or not at all; no published dependent reads the member (UP38). The Orchestrator keeps the names until a ruling.
+- **Ruled 2026-12-12 (plan K41, on the `wf-perf-decide` report), open for you until `wf-agent-migrate` starts.** The `agent` options and members `scheduler`, `schedulers`, and `scheduler(name)` rename to `pacer` in this republish, with the serialized job field. The rename ships in the same release as the workflow names or not at all, because it breaks any caller that sets the option; no published dependent reads the member (UP38). Reach of the rename in the trial clone: the job field (`src/core/agents/types.ts` line 1306), its shape (`shapers.ts` line 42), the key catalogs (`constants.ts` lines 191 and 259), the refusal texts (`AgentFanout.ts` line 107, `helpers.ts` lines 771 to 773), and the test names `RecordedSchedulerInterface` and `createFailingScheduler`. A stored job that carries `scheduler` is refused after the rename, and the agent guide states it; whether any stored job exists is a fact you hold.
 - **Trace back here.** `tmp/census/exports.ts` (the export comparison), `tmp/agent-baseline` and `tmp/agent-trial` (the builds), `upstream.md` UP36.
+
+### UP42: agent-side performance readings
+
+- **Finding.** `wf-perf-decide` read three agent-side items and ruled none into `wf-agent-migrate`, because a speed change there would confound its acceptance of agent gates equal to the baseline: A1, `scanJobTree` runs per attempt (the agent's own ledger already defers it, per the consumers inventory); A2, `AgentFanout.ts` line 116 copies the `#spawned` set per parent, and no reading prices it; the construction cost is 21.90 µs per batch at 1 unit against a tool execution per unit, because a `FlowRunner` is one-shot (`FlowRunner.ts` lines 160 to 165) and `agent` builds one per delegate batch. A3 (double validation in `AgentFanout.execute` and `AgentRegistry.build`) is dropped: each is a public door that admits its own input.
+- **Correction recorded.** `AgentFanout` registers no runner listener (`AgentFanout.ts` lines 92 to 120 read `controller.input`, `.id`, `.spawn`, and `.signal` only).
+- **Close by.** The `agent` campaign decides whether A1 or A2 earn a reading.
+- **Trace back here.** `tmp/units/wf-perf-decide-report.md` § Agent side, `tmp/units/wf-perf-inv-consumers-report.md`.
+- **Status.** `info`.
 
 ### UP38: published dependents of `workflow` and `agent`
 
@@ -389,6 +409,7 @@ The Orchestrator's interim ruling follows each reading, so you can overrule it w
 ### UP26: `pool`, `queue`, and `timeout`
 
 - **Pending from `wf-runner-core`.** The error classes `@orkestrel/pool` acquire and release can reject with and the `WorkflowError` code each maps to; whether queue `pause` parks a phase without parking attempts already in flight; the exact queue `restore` and `drain` semantics the run queue needs; how the task silence window arms and clears its timer against the injected clock. Append each upstream defect the report names.
+- **Source readings from `wf-perf-decide`, marked `unverified` (read from source, not run).** The queue `saveAttempt` await and the pool `#state` descriptor reads; neither rules a row.
 - **Pending from the faces audit.** `src/core/factories.ts` `createHostDelay` has no test that proves it clears its timer on abort (`tests/src/core/factories.test.ts:325-343`). This one belongs to this package, and the fix round carries it.
 
 ## Release cascade
