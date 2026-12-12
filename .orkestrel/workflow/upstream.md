@@ -58,6 +58,7 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 | UP40 | `@orkestrel/database` | the SQLite driver ships a busy timeout of 0, so a second writer process on one file meets unbounded immediate refusals | info |
 | UP41 | `@orkestrel/contract` | `resolveOptionFields` costs 15.8 µs per runner construction and 19.9 to 37.9 µs per controller bag | open |
 | UP42 | `@orkestrel/agent` | agent-side performance readings: `scanJobTree` per attempt, the `#spawned` copy, and the per-batch construction cost | info |
+| UP43 | `@orkestrel/contract` | the `publicDoors` registry in `tests/setup.ts` documents itself as the complete list of public doors but omits `resolveOptions`, `refuseValue`, `optionFaultToError`, `requiredOption`, `pickDefined`, `contain`, and `cloneJSONValueAs`, and no test checks completeness | deferred |
 
 ## Action list by owner
 
@@ -157,6 +158,14 @@ This list orders every open item by what an owner can do with it, so you can tak
 - **Does not block.** If no `@orkestrel/contract` release lands before this package's release visit, this package ships as it is, because every `meet or beat` target (K39) holds without it.
 - **Trace back here.** `tmp/units/wf-perf-profile-report.md` § ranked causes, `tmp/units/wf-perf-decide-report.md` ruling (i), `src/core/FlowRunner.ts` lines 101 to 123, `src/core/FlowController.ts` lines 58 to 74.
 - **Status.** `open`.
+
+### UP43: the `publicDoors` registry omits public doors and nothing checks it
+
+- **Finding.** `publicDoors()` at `/home/user/contract/tests/setup.ts` (about line 1817 to 2023) says it is "enumerated from `src/core/index.ts`" and lists "every public door", and the intrinsic-redirect sweep in `tests/src/core/integration.test.ts` (about line 471) drives each row. The rows omit `resolveOptions`, `refuseValue`, `optionFaultToError`, `requiredOption`, `pickDefined`, and `contain`, and the new `cloneJSONValueAs` is absent too. `tests/setup.test.ts` (lines 688 to 704) checks only freshness, frozen rows, unique labels, and refusal kinds; `integration.test.ts` (lines 854 to 866) checks only four named labels. Source: the independent review of `wf-up-c-api`, 2026-12-12.
+- **Close by.** One contract unit that compares the registry labels against the barrel's exported functions, adds the missing rows, and adds a test that fails when a function export has no row or a recorded exemption.
+- **Does not block.** The `cloneJSONValueAs` door reaches only doors the sweep already drives (`cloneJSONValue`, `preview`, `contain`).
+- **Trace back here.** `/home/user/contract/tests/setup.ts`, `/home/user/contract/tests/src/core/integration.test.ts`, `tmp/units/wf-up-c-review-brief.md`.
+- **Status.** `deferred` to the contract campaign.
 
 ## `@orkestrel/reason` family
 
