@@ -27,7 +27,7 @@ import { Emitter } from '@orkestrel/emitter'
 import { createQueue, isQueueError } from '@orkestrel/queue'
 import { WorkflowError } from './errors.js'
 import { FlowController } from './FlowController.js'
-import { buildWorkflowOptionError, generateAttempts, wrapQueueError } from './helpers.js'
+import { buildWorkflowOptionError, wrapQueueError } from './helpers.js'
 
 /**
  * Represents a one-shot runner over one flow: the declared inputs and the siblings they spawn run
@@ -37,7 +37,7 @@ import { buildWorkflowOptionError, generateAttempts, wrapQueueError } from './he
  * - **Queue.** Every unit, declared or spawned, is one queue entry, so concurrency, order, retries,
  *   the per-attempt timeout, and the `pause`, `resume`, and `stop` methods are the queue's. The
  *   queue entry `id` field is the unit id, and the runner builds one {@link FlowController} per
- *   attempt over the queue attempt's signal, counting the `attempt` field from 1.
+ *   attempt over the queue attempt's signal and its one-based `attempt` number.
  * - **Closure.** The `execute` method awaits every launched unit, so a sibling spawned
  *   mid-handler runs and its result follows the declared results in spawn order.
  * - **Fail-fast.** The first unit failure is recorded and aborts every unit; later failures are
@@ -79,8 +79,6 @@ export class FlowRunner<TInput, TResult> implements FlowRunnerInterface<TInput, 
 	readonly #queue: QueueInterface<TInput, TResult>
 	// Each launched and unsettled unit's own abort handle, by unit id.
 	readonly #aborts = new Map<string, AbortInterface>()
-	// Each launched and unsettled unit's attempt iterator, by unit id.
-	readonly #attempts = new Map<string, Generator<number, never, undefined>>()
 	// The launched and unsettled units the queue dispatched at least one attempt of.
 	readonly #dispatched = new Set<string>()
 	// The launched and unsettled units whose entry options resolved before the queue call.
@@ -106,8 +104,9 @@ export class FlowRunner<TInput, TResult> implements FlowRunnerInterface<TInput, 
 					isObject(value),
 				),
 				error: optionalOption((value): value is EmitterErrorHandler => isFunction(value)),
-				handler: requiredOption((value): value is FlowHandler<TInput, TResult> =>
-					isFunction(value),
+				handler: requiredOption(
+					(value): value is FlowHandler<TInput, TResult> => isFunction(value),
+					{ limit: 'a function' },
 				),
 				concurrency: optionalOption(isNumber),
 				retries: optionalOption(isNumber),
@@ -249,7 +248,6 @@ export class FlowRunner<TInput, TResult> implements FlowRunnerInterface<TInput, 
 		const abort = createAbort()
 		const id = abort.id
 		this.#aborts.set(id, abort)
-		this.#attempts.set(id, generateAttempts())
 		this.#order.push(id)
 		if (announce) this.#emitter.emit('spawn', id, parent)
 		const queued = attempt(() => {
@@ -272,8 +270,7 @@ export class FlowRunner<TInput, TResult> implements FlowRunnerInterface<TInput, 
 	// Records each value the handler throws, so the queue cannot replace it.
 	#dispatch(input: TInput, context: QueueContext): Promise<TResult> {
 		const abort = this.#aborts.get(context.id)
-		const attempts = this.#attempts.get(context.id)
-		if (abort === undefined || attempts === undefined) {
+		if (abort === undefined) {
 			return Promise.reject(
 				new WorkflowError('Unit is not launched', {
 					code: 'INVARIANT',
@@ -286,7 +283,7 @@ export class FlowRunner<TInput, TResult> implements FlowRunnerInterface<TInput, 
 			abort,
 			signal: context.signal,
 			spawn: (sibling) => this.#spawn(sibling, context.id),
-			attempt: attempts.next().value,
+			attempt: context.attempt,
 		})
 		this.#dispatched.add(context.id)
 		this.#emitter.emit('launch', context.id)
@@ -340,7 +337,6 @@ export class FlowRunner<TInput, TResult> implements FlowRunnerInterface<TInput, 
 			void this.#abort(outcome.error)
 		}
 		this.#aborts.delete(id)
-		this.#attempts.delete(id)
 		this.#dispatched.delete(id)
 		this.#queued.delete(id)
 		if (this.#aborts.size === 0) this.#drain.resolve()

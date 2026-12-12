@@ -88,10 +88,10 @@ export class WorkflowPersistence implements WorkflowPersistenceInterface {
 		const resolved = resolveOptionFields(
 			options,
 			{
-				workflow: requiredOption(isWorkflow),
-				storage: requiredOption(isWorkflowStorage),
-				owner: requiredOption(isNonEmptyString),
-				now: requiredOption(isClock),
+				workflow: requiredOption(isWorkflow, { limit: 'a workflow' }),
+				storage: requiredOption(isWorkflowStorage, { limit: 'a workflow storage' }),
+				owner: requiredOption(isNonEmptyString, { limit: 'a non-empty string' }),
+				now: requiredOption(isClock, { limit: 'a function' }),
 				sequence: optionalOption(isSequence),
 			},
 			{

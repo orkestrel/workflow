@@ -79,20 +79,23 @@ export class TaskController<TResource = undefined> implements TaskControllerInte
 		const resolved = resolveOptionFields(
 			owned,
 			{
-				signal: requiredOption(isAbortSignal),
-				task: requiredOption(isTask),
-				attempt: requiredOption(isAttempt),
+				signal: requiredOption(isAbortSignal, { limit: 'an AbortSignal' }),
+				task: requiredOption(isTask, { limit: 'a task' }),
+				attempt: requiredOption(isAttempt, { limit: 'a safe integer of at least 1' }),
 				// A leased resource is opaque pool data; an absent resource reads as the `undefined` value.
 				resource: optionalOption((value): value is TResource => value !== undefined),
 				// A callback has no checkable signature beyond callability.
-				results: requiredOption((value): value is TaskControllerOptions['results'] =>
-					isFunction(value),
+				results: requiredOption(
+					(value): value is TaskControllerOptions['results'] => isFunction(value),
+					{ limit: 'a function' },
 				),
-				report: requiredOption((value): value is TaskControllerOptions['report'] =>
-					isFunction(value),
+				report: requiredOption(
+					(value): value is TaskControllerOptions['report'] => isFunction(value),
+					{ limit: 'a function' },
 				),
-				pulse: requiredOption((value): value is TaskControllerOptions['pulse'] =>
-					isFunction(value),
+				pulse: requiredOption(
+					(value): value is TaskControllerOptions['pulse'] => isFunction(value),
+					{ limit: 'a function' },
 				),
 			},
 			{

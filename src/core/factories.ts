@@ -375,7 +375,7 @@ export function createDatabaseWorkflowSnapshotStore(
 export function createWorkflowStorage(options: WorkflowStorageOptions): WorkflowStorage {
 	const { database } = resolveOptions(
 		options,
-		{ database: requiredOption(isWorkflowDatabase) },
+		{ database: requiredOption(isWorkflowDatabase, { limit: 'a workflow database' }) },
 		{
 			door: 'createWorkflowStorage',
 			refuse: (fault) => buildWorkflowOptionError('SCHEDULE', 'createWorkflowStorage', fault),

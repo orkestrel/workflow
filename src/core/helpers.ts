@@ -1088,25 +1088,6 @@ export function wrapQueueError(error: QueueError): WorkflowError {
 	})
 }
 
-/**
- * Generates the attempt numbers of one unit, counting from 1 without end.
- *
- * @remarks
- * Each call returns an independent iterator, so one unit's reads never advance another's count.
- *
- * @returns An iterator whose successive reads yield 1, 2, 3, and so on
- *
- * @example
- * ```ts
- * const attempts = generateAttempts()
- * attempts.next().value // 1
- * attempts.next().value // 2
- * ```
- */
-export function* generateAttempts(): Generator<number, never, undefined> {
-	for (let count = 1; ; count += 1) yield count
-}
-
 // === Stores
 
 /**

@@ -112,8 +112,10 @@ export class Phase implements PhaseInterface {
 			mount,
 			{
 				// A callback carries no checkable signature beyond callability; each task admits its options.
-				workflow: requiredOption(isWorkflow),
-				escalate: requiredOption((value): value is () => void => isFunction(value)),
+				workflow: requiredOption(isWorkflow, { limit: 'a workflow' }),
+				escalate: requiredOption((value): value is () => void => isFunction(value), {
+					limit: 'a function',
+				}),
 				options: optionalGroupOption({
 					on: optionalOption((value): value is EmitterHooks<PhaseEventMap> => isObject(value)),
 					error: optionalOption((value): value is EmitterErrorHandler => isFunction(value)),
@@ -123,8 +125,8 @@ export class Phase implements PhaseInterface {
 				}),
 				bail: optionalOption(isBoolean),
 				silence: optionalOption(silenceContract.is),
-				lifecycle: requiredOption(isLifecycle),
-				now: requiredOption(isClock),
+				lifecycle: requiredOption(isLifecycle, { limit: 'a lifecycle' }),
+				now: requiredOption(isClock, { limit: 'a function' }),
 			},
 			{
 				door: 'new Phase',
@@ -134,17 +136,21 @@ export class Phase implements PhaseInterface {
 		const fields = resolveOptionFields(
 			snapshot,
 			{
-				id: requiredOption(isNonEmptyString),
-				name: requiredOption(isNonEmptyString),
+				id: requiredOption(isNonEmptyString, { limit: 'a non-empty string' }),
+				name: requiredOption(isNonEmptyString, { limit: 'a non-empty string' }),
 				description: optionalOption(isString),
-				status: requiredOption(isLifecycleStatus),
+				status: requiredOption(isLifecycleStatus, {
+					limit: 'one of pending, running, completed, failed, skipped, or stopped',
+				}),
 				override: optionalOption(
 					(value): value is LifecycleStatus => value === 'skipped' || value === 'stopped',
 				),
-				bail: requiredOption(isBoolean),
+				bail: requiredOption(isBoolean, { limit: 'a boolean' }),
 				concurrency: optionalOption((value): value is number => isSafeInteger(value) && value >= 1),
 				// Each task snapshot is admitted by its own `Task` constructor.
-				tasks: requiredOption((value): value is readonly TaskSnapshot[] => isArray(value)),
+				tasks: requiredOption((value): value is readonly TaskSnapshot[] => isArray(value), {
+					limit: 'an array',
+				}),
 			},
 			{
 				door: 'new Phase',

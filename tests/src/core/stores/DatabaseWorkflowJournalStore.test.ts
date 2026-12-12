@@ -249,6 +249,50 @@ describe('DatabaseWorkflowJournalStore', () => {
 	)
 
 	it.each(STORE_DRIVERS)(
+		'rejects a root save inside a `database.transaction` call with a `STORAGE` error and a duplicate save with a `CLAIM` error on the $name driver',
+		async ({ name, open }) => {
+			const database = createDatabase({
+				driver: open(join(scratch.path, `scope-${name}`)),
+				tables: WORKFLOW_TABLES,
+			})
+			onTestFinished(() => database.close())
+			const store = new DatabaseWorkflowJournalStore(database.table('entries'))
+			await store.save(OPENING_ENTRY)
+			const duplicate = await store.save(OPENING_ENTRY).then(
+				() => undefined,
+				(error: unknown) => error,
+			)
+			const scoped = await database.transaction(async () =>
+				store.save(START_ENTRY).then(
+					() => undefined,
+					(error: unknown) => error,
+				),
+			)
+			expect(duplicate).toMatchObject({
+				name: 'WorkflowError',
+				code: 'CLAIM',
+				cause: expect.toSatisfy(
+					(cause: unknown) =>
+						isDatabaseError(cause) &&
+						cause.code === 'CONFLICT' &&
+						cause.context?.duplicate === true,
+				),
+			})
+			expect(scoped).toMatchObject({
+				name: 'WorkflowError',
+				code: 'STORAGE',
+				cause: expect.toSatisfy(
+					(cause: unknown) =>
+						isDatabaseError(cause) &&
+						cause.code === 'CONFLICT' &&
+						cause.context?.duplicate === undefined,
+				),
+			})
+			expect(await store.load('release')).toEqual([OPENING_ENTRY])
+		},
+	)
+
+	it.each(STORE_DRIVERS)(
 		'reads back every entry it saved, the `owner` token included, unchanged and deeply frozen on the $name driver',
 		async ({ name, open }) => {
 			const database = createDatabase({

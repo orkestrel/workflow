@@ -58,14 +58,15 @@ export class FlowController<TInput, TResult> implements FlowControllerInterface<
 		const resolved = resolveOptionFields(
 			options,
 			{
-				id: requiredOption(isNonEmptyString),
-				abort: requiredOption(isAbortHandle),
-				signal: requiredOption(isAbortSignal),
+				id: requiredOption(isNonEmptyString, { limit: 'a non-empty string' }),
+				abort: requiredOption(isAbortHandle, { limit: 'an abort handle' }),
+				signal: requiredOption(isAbortSignal, { limit: 'an AbortSignal' }),
 				// A callback has no checkable signature beyond callability.
-				spawn: requiredOption((value): value is FlowControllerOptions<TInput, TResult>['spawn'] =>
-					isFunction(value),
+				spawn: requiredOption(
+					(value): value is FlowControllerOptions<TInput, TResult>['spawn'] => isFunction(value),
+					{ limit: 'a function' },
 				),
-				attempt: requiredOption(isAttempt),
+				attempt: requiredOption(isAttempt, { limit: 'a safe integer of at least 1' }),
 			},
 			{
 				door: 'new FlowController',

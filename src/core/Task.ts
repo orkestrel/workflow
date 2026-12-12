@@ -114,8 +114,10 @@ export class Task implements TaskInterface {
 			mount,
 			{
 				// A callback carries no checkable signature beyond callability, so its guard names its type.
-				phase: requiredOption(isPhase),
-				escalate: requiredOption((value): value is () => void => isFunction(value)),
+				phase: requiredOption(isPhase, { limit: 'a phase' }),
+				escalate: requiredOption((value): value is () => void => isFunction(value), {
+					limit: 'a function',
+				}),
 				options: optionalGroupOption({
 					on: optionalOption((value): value is EmitterHooks<TaskEventMap> => isObject(value)),
 					error: optionalOption((value): value is EmitterErrorHandler => isFunction(value)),
@@ -123,8 +125,8 @@ export class Task implements TaskInterface {
 					silence: optionalOption(silenceContract.is),
 				}),
 				silence: optionalOption(silenceContract.is),
-				lifecycle: requiredOption(isLifecycle),
-				now: requiredOption(isClock),
+				lifecycle: requiredOption(isLifecycle, { limit: 'a lifecycle' }),
+				now: requiredOption(isClock, { limit: 'a function' }),
 			},
 			{
 				door: 'new Task',
@@ -134,13 +136,15 @@ export class Task implements TaskInterface {
 		const fields = resolveOptionFields(
 			snapshot,
 			{
-				id: requiredOption(isNonEmptyString),
-				name: requiredOption(isNonEmptyString),
+				id: requiredOption(isNonEmptyString, { limit: 'a non-empty string' }),
+				name: requiredOption(isNonEmptyString, { limit: 'a non-empty string' }),
 				description: optionalOption(isString),
-				status: requiredOption(isLifecycleStatus),
+				status: requiredOption(isLifecycleStatus, {
+					limit: 'one of pending, running, completed, failed, skipped, or stopped',
+				}),
 				result: optionalOption(isObject),
-				metadata: requiredOption(isObject),
-				attempts: requiredOption(isSafeInteger),
+				metadata: requiredOption(isObject, { limit: 'an object' }),
+				attempts: requiredOption(isSafeInteger, { limit: 'a safe integer' }),
 				behavior: optionalOption(isNonEmptyString),
 				retries: optionalOption(isSafeInteger),
 				timeout: optionalOption(isSafeInteger),

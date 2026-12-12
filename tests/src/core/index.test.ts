@@ -87,7 +87,6 @@ describe('src core entry', () => {
 				'createHostDelay',
 				'createHostOperation',
 				'isAbortHandle',
-				'generateAttempts',
 				'isAttempt',
 				'isFlowPacer',
 				'wrapQueueError',

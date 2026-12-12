@@ -199,18 +199,21 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 			{
 				on: optionalOption(isEmitterHooks<WorkflowRunnerEventMap>),
 				error: optionalOption(isEmitterErrorHandler),
-				pacer: requiredOption(isFlowPacer),
+				pacer: requiredOption(isFlowPacer, { limit: 'a flow pacer' }),
 				// A registry guard checks callability only, so the guard names the resource its handlers read.
-				functions: requiredOption((value): value is WorkflowRegistry<TResource> =>
-					isWorkflowRegistry(value),
+				functions: requiredOption(
+					(value): value is WorkflowRegistry<TResource> => isWorkflowRegistry(value),
+					{ limit: 'a record of functions' },
 				),
 				storage: optionalOption(isWorkflowStorage),
-				lifecycle: requiredOption(isLifecycle),
+				lifecycle: requiredOption(isLifecycle, { limit: 'a lifecycle' }),
 				concurrency: optionalOption(isNumber),
-				owner: requiredOption(isNonEmptyString),
-				now: requiredOption(isClock),
+				owner: requiredOption(isNonEmptyString, { limit: 'a non-empty string' }),
+				now: requiredOption(isClock, { limit: 'a function' }),
 				// The pool checks its own option bag, so this guard checks the outer shape only.
-				pool: requiredOption((value): value is PoolOptions<TResource> => isObject(value)),
+				pool: requiredOption((value): value is PoolOptions<TResource> => isObject(value), {
+					limit: 'an object',
+				}),
 			},
 			{
 				door: 'new WorkflowRunner',

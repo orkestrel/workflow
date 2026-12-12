@@ -124,8 +124,8 @@ export class Workflow implements WorkflowInterface {
 					isRecord(value),
 				),
 				silence: optionalOption(silenceContract.is),
-				lifecycle: requiredOption(isLifecycle),
-				now: requiredOption(isClock),
+				lifecycle: requiredOption(isLifecycle, { limit: 'a lifecycle' }),
+				now: requiredOption(isClock, { limit: 'a function' }),
 			},
 			{
 				door: 'new Workflow',

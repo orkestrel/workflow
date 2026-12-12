@@ -62,7 +62,22 @@ import {
 	taskUpdateContract,
 	workflowDefinitionContract,
 } from '@src/core'
-import { generateAttempts, wrapQueueError } from '@src/core'
+import { wrapQueueError } from '@src/core'
+import {
+	createFlowPacer,
+	createInMemoryWorkflowStorage,
+	createWorkflowStorage,
+	FlowController,
+	FlowRunner,
+	Phase,
+	Task,
+	TaskController,
+	Workflow,
+	WorkflowManager,
+	WorkflowPersistence,
+	WorkflowRunner,
+} from '@src/core'
+import { createAbort } from '@orkestrel/abort'
 import {
 	buildTaskResult,
 	computeBoundary,
@@ -125,6 +140,28 @@ import { describe, expect, it } from 'vitest'
 import { DEFINITION_FIXTURE, ENTRY_FIXTURE, LIFECYCLE_FIXTURE } from '../../setup.js'
 
 const { task: DEFINITION_TASK, phase: DEFINITION_PHASE, workflow: DEFINITION } = DEFINITION_FIXTURE
+
+const OPTION_ABORT = createAbort()
+const OPTION_PACER = createFlowPacer()
+const OPTION_STORAGE = createInMemoryWorkflowStorage()
+const OPTION_WORKFLOW = createWorkflow(DEFINITION, { lifecycle: LIFECYCLE_FIXTURE })
+const OPTION_PHASE = requireValue(OPTION_WORKFLOW.phase('build'))
+const OPTION_TASK = requireValue(OPTION_PHASE.task('compile'))
+const OPTION_WORKFLOW_SNAPSHOT = definitionToSnapshot(DEFINITION, 0)
+const OPTION_PHASE_SNAPSHOT = phaseDefinitionToSnapshot(DEFINITION_PHASE, false)
+const OPTION_TASK_SNAPSHOT = taskDefinitionToSnapshot(DEFINITION_TASK)
+const OPTION_PHASE_MOUNT = {
+	workflow: OPTION_WORKFLOW,
+	escalate: Math.abs,
+	lifecycle: LIFECYCLE_FIXTURE,
+	now: Date.now,
+}
+const OPTION_TASK_MOUNT = {
+	phase: OPTION_PHASE,
+	escalate: Math.abs,
+	lifecycle: LIFECYCLE_FIXTURE,
+	now: Date.now,
+}
 
 const FOLD_DEFINITION = Object.freeze({
 	id: 'release',
@@ -1107,6 +1144,270 @@ describe('buildWorkflowOptionError', () => {
 		expect(error.context).toStrictEqual({ door: 'new Phase' })
 		expect(error.message).toContain('new Phase')
 	})
+
+	it.each([
+		[
+			'new FlowController: missing required option id; expected a non-empty string',
+			() => Reflect.construct(FlowController, ['payload', {}]),
+		],
+		[
+			'new FlowController: missing required option abort; expected an abort handle',
+			() => Reflect.construct(FlowController, ['payload', { id: 'unit' }]),
+		],
+		[
+			'new FlowController: missing required option signal; expected an AbortSignal',
+			() => Reflect.construct(FlowController, ['payload', { id: 'unit', abort: OPTION_ABORT }]),
+		],
+		[
+			'new FlowController: missing required option spawn; expected a function',
+			() =>
+				Reflect.construct(FlowController, [
+					'payload',
+					{ id: 'unit', abort: OPTION_ABORT, signal: OPTION_ABORT.signal },
+				]),
+		],
+		[
+			'new FlowController: missing required option attempt; expected a safe integer of at least 1',
+			() =>
+				Reflect.construct(FlowController, [
+					'payload',
+					{ id: 'unit', abort: OPTION_ABORT, signal: OPTION_ABORT.signal, spawn: Math.abs },
+				]),
+		],
+		[
+			'new TaskController: missing required option signal; expected an AbortSignal',
+			() => Reflect.construct(TaskController, [{}]),
+		],
+		[
+			'new TaskController: missing required option task; expected a task',
+			() => Reflect.construct(TaskController, [{ signal: OPTION_ABORT.signal }]),
+		],
+		[
+			'new TaskController: missing required option attempt; expected a safe integer of at least 1',
+			() => Reflect.construct(TaskController, [{ signal: OPTION_ABORT.signal, task: OPTION_TASK }]),
+		],
+		[
+			'new TaskController: missing required option results; expected a function',
+			() =>
+				Reflect.construct(TaskController, [
+					{ signal: OPTION_ABORT.signal, task: OPTION_TASK, attempt: 1 },
+				]),
+		],
+		[
+			'new TaskController: missing required option report; expected a function',
+			() =>
+				Reflect.construct(TaskController, [
+					{ signal: OPTION_ABORT.signal, task: OPTION_TASK, attempt: 1, results: Math.abs },
+				]),
+		],
+		[
+			'new TaskController: missing required option pulse; expected a function',
+			() =>
+				Reflect.construct(TaskController, [
+					{
+						signal: OPTION_ABORT.signal,
+						task: OPTION_TASK,
+						attempt: 1,
+						results: Math.abs,
+						report: Math.abs,
+					},
+				]),
+		],
+		[
+			'new WorkflowRunner: missing required option pacer; expected a flow pacer',
+			() => Reflect.construct(WorkflowRunner, [{}]),
+		],
+		[
+			'new WorkflowRunner: missing required option functions; expected a record of functions',
+			() => Reflect.construct(WorkflowRunner, [{ pacer: OPTION_PACER }]),
+		],
+		[
+			'new WorkflowRunner: missing required option lifecycle; expected a lifecycle',
+			() => Reflect.construct(WorkflowRunner, [{ pacer: OPTION_PACER, functions: {} }]),
+		],
+		[
+			'new WorkflowRunner: missing required option owner; expected a non-empty string',
+			() =>
+				Reflect.construct(WorkflowRunner, [
+					{ pacer: OPTION_PACER, functions: {}, lifecycle: LIFECYCLE_FIXTURE },
+				]),
+		],
+		[
+			'new WorkflowRunner: missing required option now; expected a function',
+			() =>
+				Reflect.construct(WorkflowRunner, [
+					{ pacer: OPTION_PACER, functions: {}, lifecycle: LIFECYCLE_FIXTURE, owner: 'runner' },
+				]),
+		],
+		[
+			'new WorkflowRunner: missing required option pool; expected an object',
+			() =>
+				Reflect.construct(WorkflowRunner, [
+					{
+						pacer: OPTION_PACER,
+						functions: {},
+						lifecycle: LIFECYCLE_FIXTURE,
+						owner: 'runner',
+						now: Date.now,
+					},
+				]),
+		],
+		[
+			'new WorkflowPersistence: missing required option workflow; expected a workflow',
+			() => Reflect.construct(WorkflowPersistence, [{}]),
+		],
+		[
+			'new WorkflowPersistence: missing required option storage; expected a workflow storage',
+			() => Reflect.construct(WorkflowPersistence, [{ workflow: OPTION_WORKFLOW }]),
+		],
+		[
+			'new WorkflowPersistence: missing required option owner; expected a non-empty string',
+			() =>
+				Reflect.construct(WorkflowPersistence, [
+					{ workflow: OPTION_WORKFLOW, storage: OPTION_STORAGE },
+				]),
+		],
+		[
+			'new WorkflowPersistence: missing required option now; expected a function',
+			() =>
+				Reflect.construct(WorkflowPersistence, [
+					{ workflow: OPTION_WORKFLOW, storage: OPTION_STORAGE, owner: 'runner' },
+				]),
+		],
+		[
+			'new Phase: missing required option workflow; expected a workflow',
+			() => Reflect.construct(Phase, [OPTION_PHASE_SNAPSHOT, {}]),
+		],
+		[
+			'new Phase: missing required option escalate; expected a function',
+			() => Reflect.construct(Phase, [OPTION_PHASE_SNAPSHOT, { workflow: OPTION_WORKFLOW }]),
+		],
+		[
+			'new Phase: missing required option lifecycle; expected a lifecycle',
+			() =>
+				Reflect.construct(Phase, [
+					OPTION_PHASE_SNAPSHOT,
+					{ workflow: OPTION_WORKFLOW, escalate: Math.abs },
+				]),
+		],
+		[
+			'new Phase: missing required option now; expected a function',
+			() =>
+				Reflect.construct(Phase, [
+					OPTION_PHASE_SNAPSHOT,
+					{ workflow: OPTION_WORKFLOW, escalate: Math.abs, lifecycle: LIFECYCLE_FIXTURE },
+				]),
+		],
+		[
+			'new Phase: missing required option id; expected a non-empty string',
+			() => Reflect.construct(Phase, [{}, OPTION_PHASE_MOUNT]),
+		],
+		[
+			'new Phase: missing required option name; expected a non-empty string',
+			() => Reflect.construct(Phase, [{ id: 'build' }, OPTION_PHASE_MOUNT]),
+		],
+		[
+			'new Phase: missing required option status; expected one of pending, running, completed, failed, skipped, or stopped',
+			() => Reflect.construct(Phase, [{ id: 'build', name: 'Build' }, OPTION_PHASE_MOUNT]),
+		],
+		[
+			'new Phase: missing required option bail; expected a boolean',
+			() =>
+				Reflect.construct(Phase, [
+					{ id: 'build', name: 'Build', status: 'pending' },
+					OPTION_PHASE_MOUNT,
+				]),
+		],
+		[
+			'new Phase: missing required option tasks; expected an array',
+			() =>
+				Reflect.construct(Phase, [
+					{ id: 'build', name: 'Build', status: 'pending', bail: false },
+					OPTION_PHASE_MOUNT,
+				]),
+		],
+		[
+			'new Task: missing required option phase; expected a phase',
+			() => Reflect.construct(Task, [OPTION_TASK_SNAPSHOT, {}]),
+		],
+		[
+			'new Task: missing required option escalate; expected a function',
+			() => Reflect.construct(Task, [OPTION_TASK_SNAPSHOT, { phase: OPTION_PHASE }]),
+		],
+		[
+			'new Task: missing required option lifecycle; expected a lifecycle',
+			() =>
+				Reflect.construct(Task, [
+					OPTION_TASK_SNAPSHOT,
+					{ phase: OPTION_PHASE, escalate: Math.abs },
+				]),
+		],
+		[
+			'new Task: missing required option now; expected a function',
+			() =>
+				Reflect.construct(Task, [
+					OPTION_TASK_SNAPSHOT,
+					{ phase: OPTION_PHASE, escalate: Math.abs, lifecycle: LIFECYCLE_FIXTURE },
+				]),
+		],
+		[
+			'new Task: missing required option id; expected a non-empty string',
+			() => Reflect.construct(Task, [{}, OPTION_TASK_MOUNT]),
+		],
+		[
+			'new Task: missing required option name; expected a non-empty string',
+			() => Reflect.construct(Task, [{ id: 'compile' }, OPTION_TASK_MOUNT]),
+		],
+		[
+			'new Task: missing required option status; expected one of pending, running, completed, failed, skipped, or stopped',
+			() => Reflect.construct(Task, [{ id: 'compile', name: 'Compile' }, OPTION_TASK_MOUNT]),
+		],
+		[
+			'new Task: missing required option metadata; expected an object',
+			() =>
+				Reflect.construct(Task, [
+					{ id: 'compile', name: 'Compile', status: 'pending' },
+					OPTION_TASK_MOUNT,
+				]),
+		],
+		[
+			'new Task: missing required option attempts; expected a safe integer',
+			() =>
+				Reflect.construct(Task, [
+					{ id: 'compile', name: 'Compile', status: 'pending', metadata: {} },
+					OPTION_TASK_MOUNT,
+				]),
+		],
+		[
+			'new Workflow: missing required option lifecycle; expected a lifecycle',
+			() => Reflect.construct(Workflow, [OPTION_WORKFLOW_SNAPSHOT, {}]),
+		],
+		[
+			'new Workflow: missing required option now; expected a function',
+			() =>
+				Reflect.construct(Workflow, [OPTION_WORKFLOW_SNAPSHOT, { lifecycle: LIFECYCLE_FIXTURE }]),
+		],
+		[
+			'new WorkflowManager: missing required option lifecycle; expected a lifecycle',
+			() => Reflect.construct(WorkflowManager, [{}]),
+		],
+		[
+			'new WorkflowManager: missing required option now; expected a function',
+			() => Reflect.construct(WorkflowManager, [{ lifecycle: LIFECYCLE_FIXTURE }]),
+		],
+		[
+			'new FlowRunner: missing required option handler; expected a function',
+			() => Reflect.construct(FlowRunner, [{}]),
+		],
+		[
+			'createWorkflowStorage: missing required option database; expected a workflow database',
+			() => Reflect.apply(createWorkflowStorage, undefined, [{}]),
+		],
+	])('forwards the refusal message "%s" unchanged', (message, construct) => {
+		const outcome = attempt(construct)
+		expect(outcome).toMatchObject({ success: false, error: { message } })
+		expect(isWorkflowError(Reflect.get(outcome, 'error'))).toBe(true)
+	})
 })
 
 describe('moveEntry', () => {
@@ -1564,25 +1865,6 @@ describe('wrapQueueError', () => {
 			])
 		},
 	)
-})
-
-describe('generateAttempts', () => {
-	it('yields 1, 2, and 3 on successive reads', () => {
-		const attempts = generateAttempts()
-		expect([attempts.next(), attempts.next(), attempts.next()]).toStrictEqual([
-			{ value: 1, done: false },
-			{ value: 2, done: false },
-			{ value: 3, done: false },
-		])
-	})
-
-	it('keeps two iterators independent', () => {
-		const first = generateAttempts()
-		const second = generateAttempts()
-		first.next()
-		first.next()
-		expect([second.next().value, first.next().value, second.next().value]).toEqual([1, 3, 2])
-	})
 })
 
 // === Stores

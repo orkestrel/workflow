@@ -80,8 +80,8 @@ export class WorkflowManager implements WorkflowManagerInterface {
 			mount,
 			{
 				store: optionalOption(isSnapshotStore),
-				lifecycle: requiredOption(isLifecycle),
-				now: requiredOption(isClock),
+				lifecycle: requiredOption(isLifecycle, { limit: 'a lifecycle' }),
+				now: requiredOption(isClock, { limit: 'a function' }),
 			},
 			{
 				door: 'new WorkflowManager',
