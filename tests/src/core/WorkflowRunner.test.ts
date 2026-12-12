@@ -1667,6 +1667,299 @@ describe('WorkflowRunner', () => {
 		await runner.destroy()
 	})
 
+	it('completes a one-task run under a pool `min` floor and creates its one resource', async () => {
+		const created = createRecorder<readonly []>()
+		const calls = createRecorder<readonly [string]>()
+		const runner = createWorkflowRunner<string>({
+			pool: {
+				create: () => {
+					created.handler()
+					return 'socket'
+				},
+				min: 1,
+				restarts: 0,
+			},
+			functions: {
+				use: (controller) => {
+					calls.handler(controller.resource)
+					return 'done'
+				},
+			},
+		})
+		const result = await runner.execute(
+			{
+				id: 'floor',
+				name: 'Floor',
+				phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'use' }] }],
+			},
+			{ timeout: 300 },
+		)
+		expect(result.status).toBe('completed')
+		expect(calls.calls).toStrictEqual([['socket']])
+		expect(created.count).toBe(1)
+		await runner.destroy()
+	})
+
+	it('leases the one floor resource to each of three tasks in sequence and creates it once', async () => {
+		const created = createRecorder<readonly []>()
+		const resources = createRecorder<readonly [string]>()
+		const runner = createWorkflowRunner<string>({
+			pool: {
+				create: () => {
+					created.handler()
+					return `socket-${created.count}`
+				},
+				min: 1,
+				restarts: 0,
+			},
+			functions: {
+				use: (controller) => {
+					resources.handler(controller.resource)
+					return controller.resource
+				},
+			},
+		})
+		const result = await runner.execute(
+			{
+				id: 'sequence',
+				name: 'Sequence',
+				phases: [
+					{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'use' }] },
+					{ id: 'two', name: 'Two', tasks: [{ id: 'b', name: 'B', behavior: 'use' }] },
+					{ id: 'three', name: 'Three', tasks: [{ id: 'c', name: 'C', behavior: 'use' }] },
+				],
+			},
+			{ timeout: 300 },
+		)
+		expect(result.status).toBe('completed')
+		expect(resources.calls).toStrictEqual([['socket-1'], ['socket-1'], ['socket-1']])
+		expect(created.count).toBe(1)
+		await runner.destroy()
+	})
+
+	it('rejects a run with a `SCHEDULE` error when the floor start fails and starts the pool again for the next run', async () => {
+		const created = createRecorder<readonly []>()
+		const calls = createRecorder<readonly [string]>()
+		const runner = createWorkflowRunner<string>({
+			pool: {
+				create: () => {
+					created.handler()
+					if (created.count === 1) throw new Error('no connection')
+					return 'socket'
+				},
+				min: 1,
+				restarts: 0,
+			},
+			functions: {
+				use: (controller) => {
+					calls.handler(controller.resource)
+					return 'done'
+				},
+			},
+		})
+		const rejection = await runner
+			.execute(
+				{
+					id: 'refused',
+					name: 'Refused',
+					phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'use' }] }],
+				},
+				{ timeout: 300 },
+			)
+			.then(
+				() => undefined,
+				(error: unknown) => error,
+			)
+		expect(isWorkflowError(rejection)).toBe(true)
+		expect(rejection).toMatchObject({ code: 'SCHEDULE', context: { pool: 'create' } })
+		const cause = Reflect.get(Object(rejection), 'cause')
+		expect(isPoolError(cause)).toBe(true)
+		expect(cause).toMatchObject({ code: 'create', cause: { message: 'no connection' } })
+		expect(calls.count).toBe(0)
+		const result = await runner.execute(
+			{
+				id: 'recovered',
+				name: 'Recovered',
+				phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'use' }] }],
+			},
+			{ timeout: 300 },
+		)
+		expect(result.status).toBe('completed')
+		expect(calls.calls).toStrictEqual([['socket']])
+		expect(created.count).toBe(2)
+		await runner.destroy()
+	})
+
+	it('stops a run at its `timeout` while the pool start waits on its create hook and destroys after the hook settles', async () => {
+		const created = createRecorder<readonly []>()
+		const calls = createRecorder<readonly []>()
+		const gate = createAbort()
+		const runner = createWorkflowRunner<string>({
+			pool: {
+				create: async () => {
+					created.handler()
+					await waitForAbort(gate.signal)
+					return 'socket'
+				},
+				min: 1,
+				restarts: 0,
+			},
+			functions: {
+				use: () => {
+					calls.handler()
+					return 'done'
+				},
+			},
+		})
+		const result = await runner.execute(
+			{
+				id: 'parked',
+				name: 'Parked',
+				phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'use' }] }],
+			},
+			{ timeout: 50 },
+		)
+		expect(result.status).toBe('stopped')
+		expect(created.count).toBe(1)
+		expect(calls.count).toBe(0)
+		const barrier = runner.destroy()
+		gate.abort()
+		await expect(barrier).resolves.toBeUndefined()
+		expect(created.count).toBe(1)
+	})
+
+	it('fails a task at its attempt deadline while the pool start waits on its create hook', async () => {
+		const created = createRecorder<readonly []>()
+		const calls = createRecorder<readonly []>()
+		const gate = createAbort()
+		const runner = createWorkflowRunner<string>({
+			pool: {
+				create: async () => {
+					created.handler()
+					await waitForAbort(gate.signal)
+					return 'socket'
+				},
+				min: 1,
+				restarts: 0,
+			},
+			functions: {
+				use: () => {
+					calls.handler()
+					return 'done'
+				},
+			},
+		})
+		const result = await runner.execute(
+			{
+				id: 'deadline',
+				name: 'Deadline',
+				phases: [
+					{
+						id: 'one',
+						name: 'One',
+						tasks: [{ id: 'a', name: 'A', behavior: 'use', timeout: 20 }],
+					},
+				],
+			},
+			{ timeout: 1000 },
+		)
+		expect(requireValue(result.workflow.phase('one')?.task('a')).status).toBe('failed')
+		expect(result.results[0]?.result).toMatchObject({
+			success: false,
+			error: { origin: 'timeout' },
+		})
+		expect(created.count).toBe(1)
+		expect(calls.count).toBe(0)
+		const barrier = runner.destroy()
+		gate.abort()
+		await expect(barrier).resolves.toBeUndefined()
+	})
+
+	it('rejects a later run with a `SCHEDULE` error after a started floor spends its restarts', async () => {
+		const created = createRecorder<readonly []>()
+		const destroyed = createRecorder<readonly []>()
+		const calls = createRecorder<readonly [string]>()
+		const loss = createAbort()
+		const runner = createWorkflowRunner<string>({
+			pool: {
+				create: () => {
+					created.handler()
+					return 'socket'
+				},
+				on: { destroy: destroyed.handler },
+				watch: (_resource, signal) => waitForAbort(AbortSignal.any([loss.signal, signal])),
+				min: 1,
+				restarts: 0,
+			},
+			functions: {
+				use: (controller) => {
+					calls.handler(controller.resource)
+					return 'done'
+				},
+			},
+		})
+		const first = await runner.execute(
+			{
+				id: 'first',
+				name: 'First',
+				phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'use' }] }],
+			},
+			{ timeout: 300 },
+		)
+		expect(first.status).toBe('completed')
+		loss.abort()
+		await waitForCondition('the pool disposed its lost idle record', () => destroyed.count === 1)
+		const rejection = await runner
+			.execute(
+				{
+					id: 'second',
+					name: 'Second',
+					phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'use' }] }],
+				},
+				{ timeout: 300 },
+			)
+			.then(
+				() => undefined,
+				(error: unknown) => error,
+			)
+		expect(rejection).toMatchObject({ code: 'SCHEDULE', context: { pool: 'create' } })
+		expect(isPoolError(Reflect.get(Object(rejection), 'cause'))).toBe(true)
+		expect(calls.calls).toStrictEqual([['socket']])
+		expect(created.count).toBe(1)
+		await runner.destroy()
+	})
+
+	it('still completes a run under a pool without a floor', async () => {
+		const created = createRecorder<readonly []>()
+		const calls = createRecorder<readonly [string]>()
+		const runner = createWorkflowRunner<string>({
+			pool: {
+				create: () => {
+					created.handler()
+					return 'socket'
+				},
+			},
+			functions: {
+				use: (controller) => {
+					calls.handler(controller.resource)
+					return 'done'
+				},
+			},
+		})
+		const result = await runner.execute(
+			{
+				id: 'lazy',
+				name: 'Lazy',
+				phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'use' }] }],
+			},
+			{ timeout: 300 },
+		)
+		expect(result.status).toBe('completed')
+		expect(calls.calls).toStrictEqual([['socket']])
+		expect(created.count).toBe(1)
+		await runner.destroy()
+	})
+
 	it('wraps a refused pool option and a refused run concurrency at construction', () => {
 		expect(() => createWorkflowRunner<number>({ pool: { create: () => 1, max: 0 } })).toThrow(
 			expect.objectContaining({

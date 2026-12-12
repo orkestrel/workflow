@@ -187,6 +187,8 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		ReadonlyArray<() => void>
 	>()
 	#destroying: Promise<void> | undefined
+	// A latch every lease shares for the runner's life; only a rejected start clears it.
+	#starting: Promise<void> | undefined
 	readonly #emitter: Emitter<WorkflowRunnerEventMap>
 	readonly #pool: PoolInterface<TResource>
 	readonly #queue: QueueInterface<string, unknown>
@@ -1255,6 +1257,9 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		}
 		await new TaskController({ ...options, resource: undefined }).wait()
 		if (signal.aborted) return undefined
+		const start = await settle(() => this.#warm(signal))
+		if (signal.aborted) return undefined
+		if (!start.success) throw start.error
 		const lease = await settle(() => this.#pool.acquire(signal))
 		if (!lease.success) {
 			if (signal.aborted) return undefined
@@ -1265,6 +1270,22 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		const call = this.#invoke(task.behavior, controller)
 		void call.then(release)
 		return this.#race(call, signal)
+	}
+
+	// Under a `min` floor, queued acquires never create before `start()`, so the first lease starts the
+	// pool; the wait ends at the attempt abort, which leaves the pending start to the pool.
+	#warm(signal: AbortSignal): Promise<void> {
+		if (this.#starting === undefined) {
+			const starting = this.#pool.start()
+			this.#starting = starting
+			void starting.then(undefined, () => {
+				this.#starting = undefined
+			})
+		}
+		const abandon = Promise.withResolvers<undefined>()
+		if (signal.aborted) abandon.resolve(undefined)
+		else signal.addEventListener('abort', this.#abandon.bind(this, abandon), { once: true })
+		return Promise.race([this.#starting, abandon.promise])
 	}
 
 	#race(
