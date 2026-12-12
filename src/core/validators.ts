@@ -29,9 +29,10 @@ import type {
 	WorkflowTableMap,
 } from './types.js'
 import type { AbortInterface } from '@orkestrel/abort'
+import type { Guard } from '@orkestrel/contract'
 import type { DatabaseInterface } from '@orkestrel/database'
 import type { EmitterErrorHandler, EmitterHooks, EventMap } from '@orkestrel/emitter'
-import type { ReasonInterface } from '@orkestrel/reason'
+import type { LogicalDefinition, ReasonInterface } from '@orkestrel/reason'
 import {
 	arrayOf,
 	holds,
@@ -46,15 +47,20 @@ import {
 	isRecord,
 	isSafeInteger,
 	isString,
+	literalOf,
 	objectOf,
 	recordOf,
 	whereOf,
 } from '@orkestrel/contract'
 import { isLogicalDefinition } from '@orkestrel/reason'
 import {
+	ATTEMPT_SETTLEMENTS,
 	LIFECYCLE_EVENTS,
 	LIFECYCLE_STATUSES,
+	RUN_ADMISSIONS,
+	STATUS_DERIVATIONS,
 	TASK_FAILURE_ORIGINS,
+	TASK_TRANSITIONS,
 	WORKFLOW_ENTRY_EVENTS,
 } from './constants.js'
 import { buildEntryId, matchesContext, matchesKeys } from './helpers.js'
@@ -77,9 +83,10 @@ import { buildEntryId, matchesContext, matchesKeys } from './helpers.js'
  * isReasonHolder({ reason: 'logical' }) // false
  * ```
  */
-export function isReasonHolder(value: unknown): value is ReasonInterface {
-	return objectOf({ reason: isFunction })(value)
-}
+export const isReasonHolder: Guard<ReasonInterface> = whereOf<object, ReasonInterface>(
+	objectOf({ reason: isFunction }),
+	(_candidate): _candidate is ReasonInterface => true,
+)
 
 // === Definitions, activity, and snapshots
 
@@ -95,9 +102,7 @@ export function isReasonHolder(value: unknown): value is ReasonInterface {
  * isLifecycleStatus('paused') // false
  * ```
  */
-export function isLifecycleStatus(value: unknown): value is LifecycleStatus {
-	return LIFECYCLE_STATUSES.some((status) => status === value)
-}
+export const isLifecycleStatus: Guard<LifecycleStatus> = literalOf(...LIFECYCLE_STATUSES)
 
 /**
  * Checks whether a value is a {@link LifecycleEvent} of the `LIFECYCLE_EVENTS` catalog.
@@ -111,9 +116,7 @@ export function isLifecycleStatus(value: unknown): value is LifecycleStatus {
  * isLifecycleEvent('restore') // false
  * ```
  */
-export function isLifecycleEvent(value: unknown): value is LifecycleEvent {
-	return LIFECYCLE_EVENTS.some((event) => event === value)
-}
+export const isLifecycleEvent: Guard<LifecycleEvent> = literalOf(...LIFECYCLE_EVENTS)
 
 /**
  * Checks whether a value is a {@link WorkflowContext}: a non-empty `id` and `name`, an optional
@@ -605,15 +608,24 @@ export function isWorkflowSnapshot(value: unknown): value is WorkflowSnapshot {
  * isLifecycle({ transition: () => undefined }) // false
  * ```
  */
-export function isLifecycle(value: unknown): value is LifecycleInterface {
-	return objectOf({
-		definitions: arrayOf(isLogicalDefinition),
+export const isLifecycle: Guard<LifecycleInterface> = whereOf<object, LifecycleInterface>(
+	objectOf({
+		// Each shipped table is a deeply frozen tree the `isLogicalDefinition` guard admits.
+		definitions: arrayOf(
+			(definition: unknown): definition is LogicalDefinition =>
+				definition === TASK_TRANSITIONS ||
+				definition === STATUS_DERIVATIONS ||
+				definition === RUN_ADMISSIONS ||
+				definition === ATTEMPT_SETTLEMENTS ||
+				isLogicalDefinition(definition),
+		),
 		transition: isFunction,
 		derive: isFunction,
 		admit: isFunction,
 		settle: isFunction,
-	})(value)
-}
+	}),
+	(_candidate): _candidate is LifecycleInterface => true,
+)
 
 /**
  * Checks whether a value is a function a tree can read its clock through.
@@ -653,9 +665,10 @@ export function isClock(value: unknown): value is () => number {
  * isPhase({ context: { id: 'build', name: 'Build' } }) // false
  * ```
  */
-export function isPhase(value: unknown): value is PhaseInterface {
-	return objectOf({ context: isPhaseContext, workflow: isObject })(value)
-}
+export const isPhase: Guard<PhaseInterface> = whereOf(
+	objectOf({ context: isPhaseContext, workflow: isObject }),
+	(_candidate): _candidate is PhaseInterface => true,
+)
 
 /**
  * Checks whether a value carries the members a task controller reads on its live task: a
@@ -677,8 +690,8 @@ export function isPhase(value: unknown): value is PhaseInterface {
  * isTask({ context: { id: 'compile', name: 'Compile' } }) // false
  * ```
  */
-export function isTask(value: unknown): value is TaskInterface {
-	return objectOf({
+export const isTask: Guard<TaskInterface> = whereOf(
+	objectOf({
 		snapshot: isFunction,
 		context: isTaskContext,
 		status: isLifecycleStatus,
@@ -686,8 +699,9 @@ export function isTask(value: unknown): value is TaskInterface {
 		workflow: isObject,
 		paused: isBoolean,
 		emitter: isObject,
-	})(value)
-}
+	}),
+	(_candidate): _candidate is TaskInterface => true,
+)
 
 /**
  * Checks whether a value carries the members a phase reads on its parent workflow: a `context`
@@ -709,13 +723,14 @@ export function isTask(value: unknown): value is TaskInterface {
  * isWorkflow({ context: { id: 'release', name: 'Release' } }) // false
  * ```
  */
-export function isWorkflow(value: unknown): value is WorkflowInterface {
-	return objectOf({
+export const isWorkflow: Guard<WorkflowInterface> = whereOf(
+	objectOf({
 		context: isWorkflowContext,
 		status: isLifecycleStatus,
 		phases: objectOf({ phases: isFunction }),
-	})(value)
-}
+	}),
+	(_candidate): _candidate is WorkflowInterface => true,
+)
 
 /**
  * Checks whether a value carries the three function-valued members of a snapshot store: `get`,
@@ -735,9 +750,13 @@ export function isWorkflow(value: unknown): value is WorkflowInterface {
  * isSnapshotStore({}) // false
  * ```
  */
-export function isSnapshotStore(value: unknown): value is WorkflowSnapshotStoreInterface {
-	return objectOf({ get: isFunction, set: isFunction, delete: isFunction })(value)
-}
+export const isSnapshotStore: Guard<WorkflowSnapshotStoreInterface> = whereOf<
+	object,
+	WorkflowSnapshotStoreInterface
+>(
+	objectOf({ get: isFunction, set: isFunction, delete: isFunction }),
+	(_candidate): _candidate is WorkflowSnapshotStoreInterface => true,
+)
 
 // === Generic substrate
 
@@ -759,9 +778,10 @@ export function isSnapshotStore(value: unknown): value is WorkflowSnapshotStoreI
  * isAbortHandle({ aborted: false }) // false
  * ```
  */
-export function isAbortHandle(value: unknown): value is AbortInterface {
-	return objectOf({ aborted: isBoolean, abort: isFunction })(value)
-}
+export const isAbortHandle: Guard<AbortInterface> = whereOf(
+	objectOf({ aborted: isBoolean, abort: isFunction }),
+	(_candidate): _candidate is AbortInterface => true,
+)
 
 /**
  * Checks whether a value is a one-based attempt number: a safe integer of at least 1.
@@ -797,9 +817,10 @@ export function isAttempt(value: unknown): value is number {
  * isFlowPacer({ yield: () => Promise.resolve() }) // false
  * ```
  */
-export function isFlowPacer(value: unknown): value is FlowPacerInterface {
-	return objectOf({ yield: isFunction, delay: isFunction })(value)
-}
+export const isFlowPacer: Guard<FlowPacerInterface> = whereOf<object, FlowPacerInterface>(
+	objectOf({ yield: isFunction, delay: isFunction }),
+	(_candidate): _candidate is FlowPacerInterface => true,
+)
 
 // === Stores
 
@@ -1063,9 +1084,13 @@ export function isWorkflowEntry(value: unknown): value is WorkflowEntry {
  * isWorkflowDatabase({ tables: WORKFLOW_TABLES }) // false
  * ```
  */
-export function isWorkflowDatabase(value: unknown): value is DatabaseInterface<WorkflowTableMap> {
-	return objectOf({ table: isFunction })(value)
-}
+export const isWorkflowDatabase: Guard<DatabaseInterface<WorkflowTableMap>> = whereOf<
+	object,
+	DatabaseInterface<WorkflowTableMap>
+>(
+	objectOf({ table: isFunction }),
+	(_candidate): _candidate is DatabaseInterface<WorkflowTableMap> => true,
+)
 
 // === Runner
 
@@ -1112,8 +1137,8 @@ export function isWorkflowRegistry(value: unknown): value is WorkflowRegistry {
  * isWorkflowStorage({ journal: {} }) // false
  * ```
  */
-export function isWorkflowStorage(value: unknown): value is WorkflowStorage {
-	return objectOf({
+export const isWorkflowStorage: Guard<WorkflowStorage> = whereOf<object, WorkflowStorage>(
+	objectOf({
 		journal: objectOf({
 			save: isFunction,
 			load: isFunction,
@@ -1122,8 +1147,9 @@ export function isWorkflowStorage(value: unknown): value is WorkflowStorage {
 		}),
 		snapshots: isSnapshotStore,
 		jobs: objectOf({ save: isFunction, load: isFunction, remove: isFunction, clear: isFunction }),
-	})(value)
-}
+	}),
+	(_candidate): _candidate is WorkflowStorage => true,
+)
 
 /**
  * Checks whether a value can be the initial `on` hooks bag of an emitter over the `TMap` event map.
