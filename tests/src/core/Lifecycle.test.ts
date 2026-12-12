@@ -1,11 +1,24 @@
+import type {
+	AdmissionSubject,
+	PhasePresence,
+	SettlementSubject,
+	TransitionSubject,
+	WorkflowPresence,
+} from '@src/core'
+import type { LogicalDefinition, Rule } from '@orkestrel/reason'
 import {
 	ADMISSION_SUBJECTS,
 	ATTEMPT_SETTLEMENTS,
 	BOOLEAN_VALUES,
+	computeSubjectKey,
 	LIFECYCLE_EVENTS,
 	LIFECYCLE_STATUSES,
 	Lifecycle,
 	PRESENCE_SUBJECTS,
+	ruleToAdmission,
+	ruleToDerivation,
+	ruleToSettlement,
+	ruleToTransition,
 	RUN_ADMISSIONS,
 	SETTLEMENT_SUBJECTS,
 	STATUS_DERIVATIONS,
@@ -575,6 +588,332 @@ describe('Lifecycle', () => {
 				expect.objectContaining({ code: 'INVARIANT', context: { method: 'settle', subject } }),
 			)
 		})
+	})
+
+	describe('lookup', () => {
+		const failure = new Error('unreadable')
+
+		it.for<
+			[
+				string,
+				LogicalDefinition,
+				ReadonlyArray<
+					| TransitionSubject
+					| PhasePresence
+					| WorkflowPresence
+					| AdmissionSubject
+					| SettlementSubject
+				>,
+				(rule: Rule) => unknown,
+				(lifecycle: Lifecycle, subject: unknown) => unknown,
+			]
+		>([
+			[
+				'transition',
+				TASK_TRANSITIONS,
+				TRANSITION_SUBJECTS,
+				ruleToTransition,
+				(lifecycle, subject) => Reflect.apply(lifecycle.transition, lifecycle, [subject]),
+			],
+			[
+				'derive',
+				STATUS_DERIVATIONS,
+				PRESENCE_SUBJECTS,
+				ruleToDerivation,
+				(lifecycle, subject) => Reflect.apply(lifecycle.derive, lifecycle, [subject]),
+			],
+			[
+				'admit',
+				RUN_ADMISSIONS,
+				ADMISSION_SUBJECTS,
+				ruleToAdmission,
+				(lifecycle, subject) => Reflect.apply(lifecycle.admit, lifecycle, [subject]),
+			],
+			[
+				'settle',
+				ATTEMPT_SETTLEMENTS,
+				SETTLEMENT_SUBJECTS,
+				ruleToSettlement,
+				(lifecycle, subject) => Reflect.apply(lifecycle.settle, lifecycle, [subject]),
+			],
+		])(
+			'answers every `%s` catalog subject in its declared and reversed key order as a sorted-key oracle answers it',
+			([, definition, subjects, project, call]) => {
+				const reason = createReason({ reasoners: [createLogicalReasoner()], bail: false })
+				const projected = new Map(definition.rules.map((rule) => [rule.id, project(rule)]))
+				const oracle = new Map(
+					subjects.map((subject) => {
+						const result = reason.reason({ ...subject }, definition)
+						const met =
+							result.reasoning === 'logical'
+								? result.rules.filter((rule) => rule.state === 'met').map((rule) => rule.id)
+								: []
+						return [
+							computeSubjectKey(subject),
+							met.length === 1
+								? met.map((id) => projected.get(id)).find((answer) => answer !== undefined)
+								: undefined,
+						]
+					}),
+				)
+				reason.destroy()
+				const lifecycle = new Lifecycle()
+				const orders = subjects.flatMap((subject) => [
+					subject,
+					Object.fromEntries(Object.entries({ ...subject }).toReversed()),
+				])
+				expect(oracle.size).toBe(subjects.length)
+				expect([...oracle.values()].filter((answer) => answer === undefined)).toStrictEqual([])
+				expect(orders.map((subject) => Object.keys(subject))).not.toStrictEqual(
+					subjects.flatMap((subject) => [Object.keys(subject), Object.keys(subject)]),
+				)
+				expect(orders.map((subject) => call(lifecycle, subject))).toStrictEqual(
+					orders.map((subject) => oracle.get(computeSubjectKey(subject))),
+				)
+			},
+		)
+
+		it.for<[string, string, string, unknown, unknown]>(
+			[
+				{
+					name: '`transition`',
+					method: 'transition',
+					base: { from: 'pending', event: 'start', retryable: true },
+					flag: 'retryable',
+					text: ['from'],
+				},
+				{
+					name: '`derive` on a phase presence',
+					method: 'derive',
+					base: {
+						level: 'phase',
+						started: true,
+						open: false,
+						failed: true,
+						stopped: false,
+						completed: false,
+					},
+					flag: 'started',
+					text: ['level'],
+				},
+				{
+					name: '`derive` on a workflow presence',
+					method: 'derive',
+					base: {
+						level: 'workflow',
+						halted: false,
+						started: true,
+						open: false,
+						stopped: false,
+						completed: true,
+					},
+					flag: 'halted',
+					text: ['level'],
+				},
+				{
+					name: '`admit`',
+					method: 'admit',
+					base: { tree: 'ready', valid: true, claim: 'claimed', aborted: false },
+					flag: 'valid',
+					text: ['tree'],
+				},
+				{
+					name: '`settle`',
+					method: 'settle',
+					base: { aborted: false, expired: true, rejected: false, retryable: false },
+					flag: 'retryable',
+					text: [],
+				},
+			].flatMap(
+				({ name, method, base, flag, text }): Array<[string, string, string, unknown, unknown]> => {
+					const rest = Object.fromEntries(Object.entries(base).filter(([key]) => key !== flag))
+					const unflat = expect.objectContaining({
+						cause: expect.objectContaining({
+							name: 'WorkflowError',
+							code: 'INVARIANT',
+							message: 'Subject fields hold no boolean, string, or finite number',
+							context: { fields: [flag] },
+						}),
+					})
+					const none = expect.not.objectContaining({ cause: expect.anything() })
+					return [
+						[name, 'a missing field', method, rest, none],
+						[name, 'an extra field', method, { ...base, extra: true }, none],
+						[
+							name,
+							"a boolean field written as the string 'true'",
+							method,
+							{ ...base, [flag]: 'true' },
+							none,
+						],
+						...text.map((field): [string, string, string, unknown, unknown] => [
+							name,
+							'a string field written as the boolean `true`',
+							method,
+							{ ...base, [field]: true },
+							none,
+						]),
+						[name, 'a `NaN` value', method, { ...base, [flag]: Number.NaN }, unflat],
+						[name, 'a function value', method, { ...base, [flag]: Boolean }, unflat],
+						[name, 'a `null` value', method, { ...base, [flag]: null }, unflat],
+						[
+							name,
+							'a field set only on the prototype',
+							method,
+							Object.assign(Object.create({ [flag]: true }), rest),
+							none,
+						],
+						[
+							name,
+							'a field set only on the prototype beside an extra own field',
+							method,
+							Object.assign(Object.create({ [flag]: true }), rest, { extra: true }),
+							none,
+						],
+						[
+							name,
+							'a non-enumerable own field',
+							method,
+							Object.defineProperty({ ...rest }, flag, { value: true, enumerable: false }),
+							none,
+						],
+						[
+							name,
+							'a non-enumerable own field beside an extra own field',
+							method,
+							Object.defineProperty({ ...rest, extra: true }, flag, {
+								value: true,
+								enumerable: false,
+							}),
+							none,
+						],
+						[
+							name,
+							'a getter that throws',
+							method,
+							Object.defineProperty({ ...rest }, flag, {
+								enumerable: true,
+								get: () => {
+									throw failure
+								},
+							}),
+							expect.objectContaining({
+								cause: expect.objectContaining({
+									name: 'WorkflowError',
+									code: 'INVARIANT',
+									message: 'Subject fields cannot be read',
+									cause: failure,
+								}),
+							}),
+						],
+						[name, 'a non-object subject', method, JSON.stringify(base), none],
+					]
+				},
+			),
+		)('throws the sorted-key `INVARIANT` error from %s for %s', ([, , method, subject, cause]) => {
+			const lifecycle = new Lifecycle()
+			expect(() => Reflect.apply(Reflect.get(lifecycle, method), lifecycle, [subject])).toThrow(
+				expect.objectContaining({
+					name: 'WorkflowError',
+					code: 'INVARIANT',
+					message: `Lifecycle ${method} has no answer for the subject`,
+					context: { method, subject },
+				}),
+			)
+			expect(() => Reflect.apply(Reflect.get(lifecycle, method), lifecycle, [subject])).toThrow(
+				cause,
+			)
+		})
+
+		it.for<[string, unknown, PhasePresence | WorkflowPresence]>([
+			[
+				'a phase presence whose `level` value names the workflow level',
+				{
+					level: 'workflow',
+					started: true,
+					open: false,
+					failed: true,
+					stopped: false,
+					completed: false,
+				},
+				{
+					level: 'phase',
+					started: true,
+					open: false,
+					failed: true,
+					stopped: false,
+					completed: false,
+				},
+			],
+			[
+				'a workflow presence whose `level` value names the phase level',
+				{
+					level: 'phase',
+					halted: false,
+					started: true,
+					open: false,
+					stopped: false,
+					completed: true,
+				},
+				{
+					level: 'workflow',
+					halted: false,
+					started: true,
+					open: false,
+					stopped: false,
+					completed: true,
+				},
+			],
+		])(
+			'throws the sorted-key `INVARIANT` error from `derive` for %s and answers its catalog twin',
+			([, subject, twin]) => {
+				const lifecycle = new Lifecycle()
+				expect(PRESENCE_SUBJECTS).toContainEqual(twin)
+				expect(lifecycle.derive(twin)).toHaveProperty('status')
+				expect(() => Reflect.apply(lifecycle.derive, lifecycle, [subject])).toThrow(
+					expect.objectContaining({
+						name: 'WorkflowError',
+						code: 'INVARIANT',
+						message: 'Lifecycle derive has no answer for the subject',
+						context: { method: 'derive', subject },
+					}),
+				)
+				expect(() => Reflect.apply(lifecycle.derive, lifecycle, [subject])).toThrow(
+					expect.not.objectContaining({ cause: expect.anything() }),
+				)
+			},
+		)
+
+		it.for<[string, unknown, TransitionSubject]>([
+			[
+				'an empty `event` value beside a `from` value that carries the rest of the `start` value',
+				{ from: 'tartspending', event: '', retryable: true },
+				{ from: 'pending', event: 'start', retryable: true },
+			],
+			[
+				'an `event` value that carries the opening letter of the `stopped` value',
+				{ from: 'topped', event: 'stops', retryable: false },
+				{ from: 'stopped', event: 'stop', retryable: false },
+			],
+		])(
+			'throws the sorted-key `INVARIANT` error from `transition` for %s and answers the catalog subject it splits',
+			([, subject, twin]) => {
+				const lifecycle = new Lifecycle()
+				expect(TRANSITION_SUBJECTS).toContainEqual(twin)
+				expect(lifecycle.transition(twin)).toHaveProperty('rule')
+				expect(() => Reflect.apply(lifecycle.transition, lifecycle, [subject])).toThrow(
+					expect.objectContaining({
+						name: 'WorkflowError',
+						code: 'INVARIANT',
+						message: 'Lifecycle transition has no answer for the subject',
+						context: { method: 'transition', subject },
+					}),
+				)
+				expect(() => Reflect.apply(lifecycle.transition, lifecycle, [subject])).toThrow(
+					expect.not.objectContaining({ cause: expect.anything() }),
+				)
+			},
+		)
 	})
 
 	describe('constructor', () => {

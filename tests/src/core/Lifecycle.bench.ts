@@ -57,6 +57,16 @@ const LIFECYCLE_LOOKUPS = [
 	},
 ]
 
+const LIFECYCLE_CATALOG = {
+	name: 'answers every catalog subject of the four tables by lookup',
+	execute: (): readonly string[] => [
+		...TRANSITION_SUBJECTS.map((subject) => lifecycle.transition(subject).rule),
+		...PRESENCE_SUBJECTS.map((subject) => lifecycle.derive(subject).rule),
+		...ADMISSION_SUBJECTS.map((subject) => lifecycle.admit(subject).rule),
+		...SETTLEMENT_SUBJECTS.map((subject) => lifecycle.settle(subject).rule),
+	],
+}
+
 it('accepts a value under the warm bar and rejects the bar plus 1', () => {
 	expect(matchesWarmBar(LIFECYCLE_WARM_BAR_MS - 1)).toBe(true)
 	expect(matchesWarmBar(LIFECYCLE_WARM_BAR_MS + 1)).toBe(false)
@@ -79,6 +89,29 @@ it('constructs a `Lifecycle` instance whose warm p50 stays under the declared ba
 	await annotate(`construction ${JSON.stringify(readings)}`, 'reading')
 	expect(readings).toHaveLength(1)
 	expect(readings.every((reading) => matchesWarmBar(reading.p50))).toBe(true)
+})
+
+it('answers every catalog subject of the four tables by lookup', async ({ bench, annotate }) => {
+	const rules = LIFECYCLE_CATALOG.execute()
+	expect(rules).toHaveLength(LIFECYCLE_SETTLED_COUNT)
+	expect(
+		['taskLifecycle-', 'statusDerivation-', 'runAdmission-', 'attemptSettlement-'].map(
+			(prefix) => rules.filter((rule) => rule.startsWith(prefix)).length,
+		),
+	).toStrictEqual([
+		TRANSITION_SUBJECTS.length,
+		PRESENCE_SUBJECTS.length,
+		ADMISSION_SUBJECTS.length,
+		SETTLEMENT_SUBJECTS.length,
+	])
+	const result = await bench(LIFECYCLE_CATALOG.name, {}, LIFECYCLE_CATALOG.execute).run({
+		time: 500,
+	})
+	const readings = [result].flatMap((entry) =>
+		entry.state === 'completed' ? [{ p50: entry.latency.p50, p99: entry.latency.p99 }] : [],
+	)
+	await annotate(`${LIFECYCLE_CATALOG.name} ${JSON.stringify(readings)}`, 'reading')
+	expect(readings).toHaveLength(1)
 })
 
 it.for(LIFECYCLE_LOOKUPS)('$name', async ({ name, answer, execute }, { bench, annotate }) => {
