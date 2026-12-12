@@ -10,6 +10,7 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 - `waiting`: the owner fixed it and a release is owed before this package can follow.
 - `closed`: the owner released the fix and this package followed, or the owner ruled the item out.
 - `info`: a reading for the owner, with no action owed.
+- `deferred`: you set the item aside, so no owner is waiting and nothing blocks a release; the entry keeps the record for a later session.
 
 ## Index
 
@@ -39,9 +40,9 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 | UP20 | `@orkestrel/scaffold` | `policy/no-test-helper` passes repeated inline test infrastructure | open |
 | UP21 | `@orkestrel/scaffold` | `rejects.toThrow('TEXT')` passes for an `undefined` rejection | info |
 | UP22 | `@orkestrel/scaffold` | `lane.js` leaves an untracked `releases/` folder, writes `tmp/runs/`, and caps `--solo` | open |
-| UP23 | `@orkestrel/agent` | migration census and the alias question for `AgentRunner` | open (own campaign) |
+| UP23 | `@orkestrel/agent` | migration census and the alias question for `AgentRunner` | open (this campaign, R12 revised) |
 | UP24 | `@orkestrel/brief` | `Task` renamed to `Directive` in 0.0.32 | closed |
-| UP25 | consumers | `toolbox`, `supervisor`, and `taverna` follow the packages | info |
+| UP25 | consumers | `toolbox` (deferred), `supervisor`, and `taverna` follow the packages | info |
 | UP26 | `@orkestrel/pool`, `@orkestrel/queue`, `@orkestrel/timeout` | the readings `wf-runner-core` owes | open (pending) |
 | UP29 | `@orkestrel/queue` | a handler's promise resolves a few microtask hops before the queue releases the live entry id, so a caller that awaits the handler then re-adds the id is refused as a duplicate | open |
 | UP30 | `@orkestrel/timeout` | a `Timeout` aborts its signal with no reason, so a consumer cannot tell a deadline abort from another abort | open |
@@ -50,7 +51,10 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 | UP33 | `@orkestrel/database` | a range read compiles its upper bound as `("id" <= ? OR "id" IS NULL)`, so SQLite searches the index from the lower bound to the end of the table | open |
 | UP35 | `@orkestrel/contract` | a missing required option reads with its key path and no expected shape, so every required mount field shares the gap | open |
 | UP34 | `@orkestrel/queue` | `restore()` swallows the promises of the entries it re-adds, and `stop`, `abort`, `clear`, `destroy`, and a settled entry remove the stored job, so a durable caller must re-enqueue by itself and read the job store once | info |
-| UP36 | `@orkestrel/agent` | the trial branch on the agent origin: the distribution gate, the transitive layer law, the duplicate `pool`, and the stale guide and prose lines | open (own campaign) |
+| UP36 | `@orkestrel/agent` | the trial branch on the agent origin: the distribution gate, the transitive layer law, the duplicate `pool`, and the stale guide and prose lines | open (this campaign, R12 revised) |
+| UP37 | `@orkestrel/agent` | the built `agent` declarations carry eight lines of workflow type names, with no export name change | info |
+| UP38 | dependents | the published packages with a runtime edge to `workflow` or `agent`, and what each owes after the republish | open |
+| UP39 | `@orkestrel/toolbox` | the migration list for the three removed workflow names and the per-run `store` option | deferred (user, 2026-12-12) |
 
 ## `@orkestrel/contract`
 
@@ -91,7 +95,7 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 
 - **Finding.** `@orkestrel/reason` 0.0.29 refuses a conclusion that asserts `false` (`index.js:3842`), and `equals false` on a closed key is never met. The `reason` family owner ruled option 1B on 2026-12-11 and keeps the refusal permanently, because `@orkestrel/qualifier` projects `false` for the keys of an unmet rule (`qualifier/src/core/helpers.ts:223-237`).
 - **Trace back here.** `.orkestrel/workflow/reason-boolean-conclusions.md` (evidence and ruling); the tables conclude complementary positive flags (`accepted` or `refused`; `admitted` with `stopped` or `dispatched`).
-- **Status.** Closed. No upstream change owed. The admission-table flag choice (the complementary `stopped` and `dispatched` pair against one three-state literal) stays open for your ruling.
+- **Status.** Closed. No upstream change owed. The admission-table flag choice (the complementary `stopped` and `dispatched` pair against one three-state literal) is ruled: the flags stay (plan K30, `wf-decide-all` ruling 3).
 
 ## `@orkestrel/interpret`
 
@@ -212,6 +216,7 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 - **Finding.** The journal store maps a `CONFLICT` from `Table.add` to `WorkflowError('CLAIM')` (plan K12). `guides/database.md` lines 1023 to 1024 and 1117 to 1118 say a root operation on the JSON driver, and a root table during an active transaction, also throw `CONFLICT`. If the error context cannot tell a duplicate key from a lost transaction scope, a lost scope reads as a lost claim and the runner then stops a run another writer does not hold.
 - **Evidence.** The `wf-audit-stores-classes` Unknown 1 (no probe run yet). A probe is owed: a root-table `add` during `database.transaction` on the JSON driver, reading `context` of the `CONFLICT`.
 - **Trace back here.** `src/core/stores/DatabaseWorkflowJournalStore.ts` (the `CONFLICT` branch of `save`) and `src/core/helpers.ts` `buildClaimError`.
+- **Assigned.** `wf-probe-journal` takes this reading with the `JOURNAL_RETRIES` bound (plan K33).
 - **Close by.** Give the `CONFLICT` context a field that names the cause (duplicate key or transaction scope), or document that the store never opens a transaction on a root table.
 - **Then change here.** Map only the duplicate-key `CONFLICT` to `CLAIM`.
 
@@ -221,6 +226,7 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 
 - **Finding.** `@orkestrel/brief` 0.0.32 renamed its `Task` to `Directive` and the live `npx scaffold surface` reads 0 recorded collisions. The installed `@orkestrel/scaffold` 0.0.162 still vendors the older brief guide (`dist/host/guides/brief.md`), so `npx scaffold surface --offline` exits 1 with "Task: brief, workflow" and, since the runner fix round, "isTask: brief, workflow" (the guard `isTask` in `src/core/validators.ts`, plan K1; the live run reads 0 collisions).
 - **Trace back here.** `tests/policy.test.ts` (the `surface` assertion on `src/core/Task.ts`, the one known red), `src/core/validators.ts` (`isTask`), `plan.md` § State (2026-12-11 `wf-entities` and brief 0.0.32 lines).
+- **Release block.** `prepublishOnly` in this package runs `npm test`, which runs `test:policy`, so this red blocks a publish (`wf-decide-all` ruling 7, plan Release bar); a standing red is no pass (`recovery.md`).
 - **Close by.** Release a scaffold that vendors the brief 0.0.32 guide.
 - **Then change here.** Bump the `@orkestrel/scaffold` development dependency and rerun the policy test; no `SURFACE_TRANSFERS` entry is needed.
 
@@ -264,7 +270,7 @@ The Orchestrator's interim ruling follows each reading, so you can overrule it w
 - **`@example` on constants and types.** `typescript.md` "every public export ... a short `@example`" against the core precedent. Interim: types and constants carry none.
 - **Barrel order.** The barrel sample lists `factories.js` before the class lines and no rule fixes the order. Interim: follow the sample.
 - **Method doc blocks.** `documentation.md` "a class implementing a differently named interface ... carries its own `## Methods` table and method doc blocks". Interim: the eight face methods carry one-sentence blocks; a class implementing its own `{Class}Interface` does not.
-- **Code token and noun.** `writing.md` "Wrap code tokens in backticks followed by a noun" has no mechanical check and the ratified `types.ts` uses the bare-token pattern throughout. Open for your ruling (the `types.ts` code-token sweep).
+- **Code token and noun.** `writing.md` "Wrap code tokens in backticks followed by a noun" has no mechanical check and the ratified `types.ts` uses the bare-token pattern throughout. Ruled 2026-12-12 (`wf-decide-all` ruling 4, plan K31): apply the letter of the rule, one sweep over `src` in `wf-document`, with a comment-stripped digest equal before and after. `.claude/rules/writing.md` leaves the rule itself to its owner: scaffold's own `src/core/types.ts` follows the purpose reading (70 of 110 token lines match a bare-token pattern, a Grep reading of 2026-12-12).
 
 ### UP20: `policy/no-test-helper` passes repeated inline infrastructure
 
@@ -295,19 +301,47 @@ The Orchestrator's interim ruling follows each reading, so you can overrule it w
   - Event orders to keep: fan-out `start, unit, unit, settle, settle, finish`; spawn adds `spawn` after the parent `unit`; a handler failure emits `fail` then `abort` with the verbatim rejection; a retry emits `unit` again with the same id. This package renamed `unit` to `launch` and `settle` to `complete`.
 - **Open for the agent campaign.** Whether `AgentRunnerInterface extends FlowRunnerInterface` with no added member counts as an alias under `AGENTS.md` "zero aliases"; whether to add `AgentPacer`; the absent `AgentController` class.
 - **Open for you.** The `Flow` prefix and the absent `AgentController` class stay overrulable.
-- **Trace back here.** `plan.md` K10, K16, K21 and § State (`wf-baseline`, the Flow-rename lines).
+- **Ruled 2026-12-12 (`wf-decide-all` ruling 2, plan K35).** An `Agent*` declaration that adds no member or behavior is an alias and is refused, so `AgentRunnerInterface extends FlowRunnerInterface` with an empty body is out; the migration writes an `Agent*` name only with its first added member or behavior, and plan D13 holds a controller factory seam for the case that a member appears. The Orchestrator owns the migration in this campaign (R12 revised).
+- **Trace back here.** `plan.md` K10, K16, K21, K35 and § State (`wf-baseline`, the Flow-rename lines).
 
 ### UP36: agent trial branch readings
 
 - **Finding.** The branch `claude/agent-on-workflow-reason` on `orkestrel/agent` (commit `1895560`, from `main` at release 0.0.58) runs agent on a packed build of this package (0.0.1) through `"@orkestrel/workflow": "file:vendor/orkestrel-workflow-0.0.1.tgz"`, with the mechanical rename and no alias or wrapper (ruling R12). Against the baseline clone on 0.0.37, the agent gates read the same: 3867 source, 207 policy (1 skipped), 686 config (16 skipped), 358 setup, 212 guide, and 8 tree tests pass; `npm run check`, `format:check`, `lint:check`, and `build` exit 0. Rename census (sites): `createRunner` to `createFlowRunner` (38), `SchedulerInterface` to `FlowPacerInterface` (26), `createScheduler` to `createFlowPacer` (10), `RunnerInterface` to `FlowRunnerInterface` (7), `ControllerInterface` to `FlowControllerInterface` (6), `SchedulerOptions` to `FlowPacerOptions` (3), `createNodeScheduler` to `createNodePacer` (2), and `RunnerOptions` to `FlowRunnerOptions` (1). One agent test changed outcome: `tests/src/core/agents/factories.test.ts` "bounds each unit with the runner's per-attempt timeout and cancels its agent" now reads a `SCHEDULE` `WorkflowError` whose `cause` is the `QueueError` (K16).
 - **Open for the agent campaign.**
-  - `npm run test:distribution` fails in the trial (the baseline passes 13): the packed agent archive cannot install its nested `file:vendor/...` dependency (`ENOENT`), so the gate needs this package on the registry.
+  - `npm run test:distribution` fails in the trial (the baseline passes 13): the packed agent archive cannot install its nested relative `file:vendor/...` dependency (`ENOENT`). `release.md` requires an absolute `file:` spec, which `swap.js --pin` writes and keeps uncommitted, so `wf-agent-migrate` takes the reading through the pin and the gate needs no registry publication (`wf-decide-all` ruling 7); the registry range replaces the pin only at release.
   - Withdrawn (2026-12-12, user): the reading that `@orkestrel/reason` entering agent through this package breaks the layer law. The `AGENT_FORBIDDEN_DEPENDENCIES` entry means agent takes no direct dependency on reason; this package was never a reason dependent, agent uses it for the runner, and a transitive copy is fine. The trial leaves the list and its tests alone.
   - Closed in the trial branch (commit `cf3f8cf`, `wf-agent-trial-fix`): `@orkestrel/pool` installed three times (root 0.0.26 from the dev dependency `@orkestrel/probe` 0.0.36, and 0.0.27 under `@orkestrel/workflow` and `@orkestrel/worker`); `@orkestrel/probe` 0.0.37 depends on `pool ^0.0.27`, and `npm ls @orkestrel/pool` now reads one copy. Probe 0.0.37 differs from 0.0.36 only by its version string and its transitive tree (declarations and core code are byte-identical), so the paired bench differs from the baseline clone in the probe version as well as the workflow build. Other duplicates remain and need no change here: `@orkestrel/scaffold` 0.0.162 (the latest release) holds `contract` ^0.0.29, `emitter` ^0.0.21, `console`, `markdown`, `process`, and `html` at older ranges, and `@orkestrel/ollama` 0.0.52 and `@orkestrel/study` 0.0.38 pin `agent` ^0.0.57. Bumping `ollama` to ^0.0.53 and `study` to ^0.0.39 clears the ollama and study duplicates but changes the `StudyAgentJudge` constructor from `(judge, latch)` to `(judge, options)` and breaks three agent call sites (`studies/chat/sessions/StudyChatSession.ts`, `studies/memory/sessions/StudyMemorySession.ts`, `tests/studies/chat/integration.test.ts`), so it belongs to the agent campaign.
   - The stale names in `guides/agent.md` (7 names on 6 lines), `guides/README.md` (2 names), and five `src` comments are replaced in commit `cf3f8cf`. Two stale places remain and wait for the guide: the `guides/workflow.md` mirror of the 0.0.37 guide, and the workflow versions in `.claude/agents/orkestrel.md` (lines 105 and 111), which is scaffold-owned.
   - Mirror parity (read from the agent's code, no swap probe run): no test compares `guides/workflow.md` byte for byte. `tests/policy.test.ts:959` requires every top-level `guides/<name>.md` other than the package's own guide and the README to be a row of the `## Package catalog` in `.claude/agents/orkestrel.md`; a catalog mirror skips the prose sweep; the guide gate compares only `## Surface` sections. The replacement must keep the file name `guides/workflow.md` and the catalog row. This package ships only `dist/src` and `README.md` and holds no `guides/workflow.md` yet, so `wf-document` must write that guide in this repository (the mirror then refreshes by one file copy), and `guides/README.md` lines 114 to 119 in the agent already name `FlowPacerInterface` and `FlowRunner` ahead of the 0.0.37 mirror text.
-  - The agent's own names (`scheduler` options, `RecordedSchedulerInterface`, `createFailingScheduler`) stay as they are; renaming them, and `AgentPacer`, `AgentRunner`, and `AgentController`, belong to the agent campaign.
+  - The agent's own names (`scheduler` options, `RecordedSchedulerInterface`, `createFailingScheduler`) stay as they are; renaming them (UP37) and writing `AgentPacer`, `AgentRunner`, or `AgentController` belong to the `agent` migration in this campaign and follow plan K35.
 - **Trace back here.** `plan.md` § State (`wf-agent-trial`), `tmp/units/wf-agent-trial-brief.md`, and the measured series in the State line that follows it.
+
+### UP37: the built agent declarations carry this package's type names
+
+- **Finding.** A comparison on 2026-12-12 of the built `dist/src/core/index.d.ts` of the baseline clone (agent 0.0.58 on workflow 0.0.37) and the trial clone (commit `cf3f8cf`) shows the same 648 export names and 8 declaration lines that differ, each a workflow type name: `AgentFanout.execute` and its twin take `FlowControllerInterface` in place of `ControllerInterface`; `AgentOptions.scheduler`, the registry member `scheduler(name)` (two interfaces), and the `schedulers` record carry `FlowPacerInterface` in place of `SchedulerInterface`; `createAgentRunner` returns `FlowRunnerInterface` in place of `RunnerInterface`. The option and member names `scheduler` and `schedulers` stay.
+- **Consequence.** A consumer that names none of those eight members compiles unchanged, and every consumer that installs the republished `agent` also resolves the `FlowPacerInterface`, `FlowControllerInterface`, and `FlowRunnerInterface` types from `@orkestrel/workflow`, which `agent` already lists as a dependency.
+- **Open for you.** Whether the `agent` options and members `scheduler`, `schedulers`, and `scheduler(name)` rename to `pacer` in this republish. The rename breaks any caller that sets the option, so it ships in the same release as the workflow names or not at all; no published dependent reads the member (UP38). The Orchestrator keeps the names until a ruling.
+- **Trace back here.** `tmp/census/exports.ts` (the export comparison), `tmp/agent-baseline` and `tmp/agent-trial` (the builds), `upstream.md` UP36.
+
+### UP38: published dependents of `workflow` and `agent`
+
+- **Finding.** The registry manifests of the 59 packages in the `wave.js --plan` layer list (read 2026-12-12) show these runtime edges to `@orkestrel/workflow` or `@orkestrel/agent`; the list comes from the same layer plan, and the registry search CLI returned no names to cross-check it.
+
+  | Package | Tip | Edge | Names read from `agent` | Owes after the republish |
+  | --- | --- | --- | --- | --- |
+  | `@orkestrel/agent` | 0.0.58 | `workflow` ^0.0.37 | n/a | the migration (R12 revised), a bump, and a republish |
+  | `@orkestrel/ollama` | 0.0.53 | `agent` ^0.0.58 | judge and provider names | re-pin, gates, bump, republish |
+  | `@orkestrel/infer` | 0.0.11 | `agent` ^0.0.58 | judge, provider, message, and think-splitter names | re-pin, gates, bump, republish |
+  | `@orkestrel/study` | 0.0.39 | peer `agent` ^0.0.58, runtime `ollama` ^0.0.53 | request-measure and ledger names | re-pin (takes the republished `ollama`), gates, bump, republish |
+  | `@orkestrel/train` | 0.0.9 | `agent` ^0.0.58, `infer` ^0.0.10, `worker` ^0.0.33 | judgment and conversation names | re-pin, gates, bump, republish; its `infer` range trails the 0.0.11 tip |
+  | `@orkestrel/toolbox` | 0.0.44 | `agent` ^0.0.58, `workflow` ^0.0.37 | agent registry and caller names | deferred (UP39) |
+
+- **Reading.** `ollama`, `infer`, `study`, and `train` import none of the eight changed `agent` declaration lines (UP37) and import no name from `@orkestrel/workflow`, so none needs a source edit for the republish. Each still obeys `release.md` § What a bump obliges: a `0.0.x` caret pins one exact release, so each re-pins `agent`, re-runs its gates, bumps, and republishes in layer order, and a dependent left on `agent` ^0.0.58 beside the republished `agent` installs two copies. `@orkestrel/brief` 0.0.32 holds no edge, and `supervisor` and `taverna` return 404 on the registry, so no registry release depends on them.
+- **Reach of the local checkouts.** This session reaches `infer`, `study`, and `train` (GitHub scope) and can prove their gates against pinned tarballs in a fresh worktree under `tmp/`; `ollama` and `toolbox` are outside that scope, so only a tarball reading backs them, and their owner runs the re-pin.
+- **Layer reading.** `wave.js --plan` on 2026-12-12 places `workflow` at layer 4, `agent` at 5, `infer`, `ollama`, and `toolbox` at 6, and `study` and `train` at 7. This package keeps layer 4 only if `@orkestrel/worker` leaves its `dependencies` (plan K34): an unused `worker` dependency at layer 4 would lift this package, `agent`, and every dependent one layer. The release visit rederives the order; this entry fixes none.
+- **Version.** The registry tip of this package is 0.0.37 and the trial manifest holds 0.0.1, so the release version must exceed 0.0.37; the next `0.0.x` patch is 0.0.38, and `agent` follows at 0.0.59. The release visit sets both.
+- **Open for you.** Whether `ollama` (outside this session's scope) takes its re-pin from you in a separate session, and whether the `agent` call-site fixes for `ollama` ^0.0.53 and `study` ^0.0.39 ship in the same `agent` release (the plan assumes yes: `wf-agent-migrate`).
+- **Trace back here.** `tmp/census/` (the registry readings, `imports.ts`, and `exports.ts`), `plan.md` K34 and § Sequence (`wf-agent-migrate`, `wf-propagate`).
 
 ## `@orkestrel/brief` and consumers
 
@@ -318,6 +352,23 @@ The Orchestrator's interim ruling follows each reading, so you can overrule it w
 ### UP25: end consumers
 
 - **Finding.** `@orkestrel/toolbox`, `supervisor`, `taverna`, and `@orkestrel/brief` are end consumers that follow the packages (rulings R10, R11, R13); they bound no lower-level name. Each needs the renames before it bumps this package: `Scheduler` to `Pacer` and the `Flow*` trio for anything that read the 0.0.37 generic runner.
+- **Census 2026-12-12.** Only `@orkestrel/toolbox` among them is a published package with an edge to `workflow` (UP38); `@orkestrel/brief` 0.0.32 holds none; `supervisor` and `taverna` return 404 on the registry. The user deferred `toolbox` the same day (UP39).
+
+### UP39: `toolbox` migration list (deferred)
+
+- **Finding.** `@orkestrel/toolbox` 0.0.44 imports 12 names from `@orkestrel/workflow` (a tarball reading on 2026-12-12; the user deferred this package, so nothing here blocks a release). Five of them are absent from this package's declarations:
+
+  | 0.0.37 name | Replacement in this package | Note |
+  | --- | --- | --- |
+  | `createWorkflowContract()` | `workflowDefinitionContract` | a constant of type `ContractInterface<WorkflowDefinition>`, not a factory; `is`, `audit`, and `schema` stay |
+  | `MAX_TIMER_MS` | `MAX_TIMEOUT_MS` from `@orkestrel/timeout` | both equal 0x7fffffff |
+  | `WorkflowStoreInterface` | `WorkflowStorage` (journal, snapshots, and jobs) | a different shape, not a rename |
+  | `createInMemoryWorkflowStore` | `createInMemoryWorkflowStorage` | returns that `WorkflowStorage` |
+  | the per-run `store` option of `execute` | `storage` injected into `createWorkflowRunner` | storage belongs to the runner, so a toolbox tool that checkpoints per run builds a runner per storage |
+
+- **Kept.** `createWorkflowRunner`, `WorkflowRunnerInterface`, `WorkflowDefinition`, `WorkflowFault`, `WorkflowFunction`, `WorkflowRegistry`, `WorkflowResult`, `LifecycleStatus`, `PhaseDefinition`, and `TaskDefinition` keep their names; the declared shapes of `WorkflowFault`, `WorkflowResult`, and `LifecycleStatus` are equal, and `WorkflowFunction` gains a resource type parameter that defaults to `undefined`. `isWorkflowLineage` is a function `toolbox` defines itself and imports nothing from here.
+- **Not read.** The members of `WorkflowRunOptions` beyond `store`, and the behavior of a `toolbox` tool run against this package; the owner checks both.
+- **Status.** Deferred by you on 2026-12-12; no release of this package waits on it.
 
 ## Readings the running units owe
 
@@ -328,4 +379,4 @@ The Orchestrator's interim ruling follows each reading, so you can overrule it w
 
 ## Release cascade
 
-Order of release when you choose to ship: `@orkestrel/contract` (UP1 to UP3), `@orkestrel/emitter` (UP7), `@orkestrel/scaffold` (UP13 and the rule items), then `@orkestrel/workflow`, then `@orkestrel/agent` and the end consumers. This branch is a trial (ruling R8): `main` stays at 0.0.37 until you rule the package stable and production ready.
+The release order comes from `wave.js --plan` at the visit and never from this file (`release.md` § What a bump obliges). The open items that precede this package are `@orkestrel/scaffold` (UP13 blocks `prepublishOnly`; the rule items follow) and the `@orkestrel/contract` and `@orkestrel/emitter` entries, each of which holds a recorded workaround and blocks nothing by itself. After this package, `@orkestrel/agent` and the dependents of UP38 follow in the layers the plan derives. This branch is a trial (ruling R8): `main` stays at 0.0.37 until you rule the package stable and production ready, and each upload needs your word and credentials.
