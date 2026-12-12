@@ -1,4 +1,5 @@
 import type {
+	LifecycleStatus,
 	PhaseInterface,
 	TaskInterface,
 	TaskResult,
@@ -582,6 +583,66 @@ describe('Workflow', () => {
 		const restored = new Workflow(snapshot, { lifecycle: LIFECYCLE_FIXTURE, now: () => 0 })
 		expect(restored.snapshot()).toEqual(snapshot)
 	})
+
+	it('derives each restored phase from its tasks inside a task listener after a restore', () => {
+		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE_FIXTURE })
+		requireValue(workflow.phase('build')?.task('compile')).start()
+		const restored = new Workflow(workflow.snapshot(), {
+			lifecycle: LIFECYCLE_FIXTURE,
+			now: () => 0,
+		})
+		const build = requireValue(restored.phase('build'))
+		const compile = requireValue(build.task('compile'))
+		const log = createRecorder<readonly [phase: LifecycleStatus, workflow: LifecycleStatus]>()
+		compile.emitter.on('complete', () => log.handler(build.status, restored.status))
+		build.emitter.on('complete', () => log.handler(build.status, restored.status))
+		compile.complete(null)
+		expect(log.calls).toStrictEqual([
+			['completed', 'running'],
+			['completed', 'running'],
+		])
+		expect([build.status, restored.status]).toStrictEqual(['completed', 'running'])
+	})
+
+	it.for([2, 8])(
+		'derives one phase and then the workflow per task transition in a tree of %s phases',
+		(count) => {
+			const derives = createRecorder<readonly [level: string]>()
+			const workflow = createWorkflow(
+				{
+					id: 'tall',
+					name: 'Tall',
+					phases: Array.from({ length: count }, (_, index) => ({
+						id: `p${index}`,
+						name: `P${index}`,
+						tasks: [{ id: `t${index}`, name: `T${index}` }],
+					})),
+				},
+				{
+					lifecycle: {
+						definitions: LIFECYCLE_FIXTURE.definitions,
+						transition: (subject) => LIFECYCLE_FIXTURE.transition(subject),
+						derive: (presence) => {
+							derives.handler(presence.level)
+							return LIFECYCLE_FIXTURE.derive(presence)
+						},
+						admit: (subject) => LIFECYCLE_FIXTURE.admit(subject),
+						settle: (subject) => LIFECYCLE_FIXTURE.settle(subject),
+					},
+				},
+			)
+			const tasks = workflow.phases.phases().flatMap((phase) => phase.tasks.tasks())
+			const readings = tasks
+				.flatMap((task) => [() => task.start(), () => task.complete(null)])
+				.map((move) => {
+					derives.clear()
+					move()
+					return derives.calls.flat()
+				})
+			expect(workflow.status).toBe('completed')
+			expect(readings).toStrictEqual(Array.from({ length: 2 * count }, () => ['phase', 'workflow']))
+		},
+	)
 
 	it('names the workflow, the edit, and each position outside the pending suffix in a refusal', () => {
 		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE_FIXTURE })

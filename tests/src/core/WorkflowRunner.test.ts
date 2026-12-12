@@ -379,6 +379,43 @@ describe('WorkflowRunner', () => {
 		await runner.destroy()
 	})
 
+	it.for([2, 8])(
+		'derives each phase once at construction and once per task transition in a run of %s phases',
+		async (count) => {
+			const derives = createRecorder<readonly [level: string]>()
+			const runner = createWorkflowRunner({
+				lifecycle: {
+					definitions: LIFECYCLE_FIXTURE.definitions,
+					transition: (subject) => LIFECYCLE_FIXTURE.transition(subject),
+					derive: (presence) => {
+						derives.handler(presence.level)
+						return LIFECYCLE_FIXTURE.derive(presence)
+					},
+					admit: (subject) => LIFECYCLE_FIXTURE.admit(subject),
+					settle: (subject) => LIFECYCLE_FIXTURE.settle(subject),
+				},
+				functions: { pass: () => 'done' },
+			})
+			const result = await runner.execute({
+				id: 'tall',
+				name: 'Tall',
+				phases: Array.from({ length: count }, (_, index) => ({
+					id: `p${index}`,
+					name: `P${index}`,
+					tasks: ['first', 'second'].map((id) => ({
+						id: `${id}${index}`,
+						name: `${id} ${index}`,
+						behavior: 'pass',
+					})),
+				})),
+			})
+			await runner.destroy()
+			expect(result.status).toBe('completed')
+			expect(result.results).toHaveLength(2 * count)
+			expect(derives.calls.filter(([level]) => level === 'phase')).toHaveLength(5 * count)
+		},
+	)
+
 	it('settles a bailing run failed, stops the sibling, and skips the later phase', async () => {
 		const runner = createWorkflowRunner({
 			functions: {

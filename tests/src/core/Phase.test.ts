@@ -242,6 +242,50 @@ describe('Phase', () => {
 		expect(completes.count).toBe(1)
 	})
 
+	it('reads the status its tasks derive inside a task listener, before the phase emits its own event', () => {
+		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE_FIXTURE })
+		const phase = requireValue(workflow.phase('build'))
+		const compile = requireValue(phase.task('compile'))
+		const lint = requireValue(phase.task('lint'))
+		const log =
+			createRecorder<readonly [event: string, phase: LifecycleStatus, workflow: LifecycleStatus]>()
+		compile.emitter.on('start', () => log.handler('task start', phase.status, workflow.status))
+		phase.emitter.on('start', () => log.handler('phase start', phase.status, workflow.status))
+		lint.emitter.on('complete', () => log.handler('task complete', phase.status, workflow.status))
+		phase.emitter.on('complete', () => log.handler('phase complete', phase.status, workflow.status))
+		compile.start()
+		lint.start()
+		compile.complete(null)
+		lint.complete(null)
+		expect(log.calls).toStrictEqual([
+			['task start', 'running', 'running'],
+			['phase start', 'running', 'running'],
+			['task complete', 'completed', 'completed'],
+			['phase complete', 'completed', 'completed'],
+		])
+	})
+
+	it('derives its status over the tasks each edit leaves, through every later transition', () => {
+		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE_FIXTURE })
+		const phase = requireValue(workflow.phase('build'))
+		expect(phase.add({ id: 'docs', name: 'Docs' }).success).toBe(true)
+		expect(phase.move('docs', 0).success).toBe(true)
+		expect(phase.update('docs', { name: 'Docs again' }).success).toBe(true)
+		expect(phase.remove('lint').success).toBe(true)
+		phase.patch({ bail: false })
+		expect([phase.status, workflow.status]).toStrictEqual(['pending', 'pending'])
+		const compile = requireValue(phase.task('compile'))
+		compile.start()
+		expect(phase.add({ id: 'notes', name: 'Notes' }).success).toBe(true)
+		compile.complete(null)
+		expect([phase.status, workflow.status]).toStrictEqual(['running', 'running'])
+		for (const task of ['docs', 'notes'].map((id) => requireValue(phase.task(id)))) {
+			task.start()
+			task.fail({ origin: 'handler', message: 'broken' })
+		}
+		expect([phase.status, workflow.status]).toStrictEqual(['failed', 'completed'])
+	})
+
 	it('emits the `fail` event with the failed result after its tasks settle under a `bail` policy of `false`', () => {
 		const workflow = createWorkflow(RELEASE, { lifecycle: LIFECYCLE_FIXTURE, bail: false })
 		const phase = requireValue(workflow.phase('build'))

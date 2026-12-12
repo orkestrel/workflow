@@ -105,6 +105,9 @@ export class Phase implements PhaseInterface {
 	#concurrency: number | undefined
 	#override: LifecycleStatus | undefined
 	#status: LifecycleStatus
+	// The task statuses of the last derivation and its table answer, reused while they stay equal.
+	#statuses: readonly LifecycleStatus[]
+	#derived: LifecycleStatus
 	#paused = false
 
 	constructor(snapshot: PhaseSnapshot, mount: PhaseMountOptions) {
@@ -178,7 +181,9 @@ export class Phase implements PhaseInterface {
 			const own = tasks !== undefined && isString(id) && Object.hasOwn(tasks, id)
 			this.#tasks.append(this.#mint(task, own ? tasks[id] : undefined))
 		}
-		const status = this.status
+		this.#statuses = this.#tasks.tasks().map((task) => task.status)
+		this.#derived = computePhaseStatus(this.#statuses, this.#lifecycle)
+		const status = this.#override ?? this.#derived
 		if (status !== fields.status) {
 			throw new WorkflowError(
 				`Phase snapshot ${preview(fields.id)} records ${fields.status}, but its tasks derive ${status}`,
@@ -220,13 +225,7 @@ export class Phase implements PhaseInterface {
 	}
 
 	get status(): LifecycleStatus {
-		return (
-			this.#override ??
-			computePhaseStatus(
-				this.#tasks.tasks().map((task) => task.status),
-				this.#lifecycle,
-			)
-		)
+		return this.#override ?? this.#derive(this.#tasks.tasks().map((task) => task.status))
 	}
 
 	get bail(): boolean {
@@ -352,7 +351,12 @@ export class Phase implements PhaseInterface {
 
 	// The cascade step each task calls: re-derive, emit on a change, then always escalate.
 	#recompute(): void {
-		const next = this.status
+		if (this.#override === undefined) {
+			const statuses = this.#tasks.tasks().map((task) => task.status)
+			this.#derived = this.#derive(statuses)
+			this.#statuses = statuses
+		}
+		const next = this.#override ?? this.#derived
 		if (next !== this.#status) {
 			this.#status = next
 			if (matchesTerminal(next)) this.#paused = false
@@ -364,6 +368,15 @@ export class Phase implements PhaseInterface {
 	#force(status: LifecycleStatus): void {
 		this.#override = status
 		this.#recompute()
+	}
+
+	// Answers the table's status over the task statuses, reusing the stored answer for the same list.
+	#derive(statuses: readonly LifecycleStatus[]): LifecycleStatus {
+		const recorded = this.#statuses
+		return statuses.length === recorded.length &&
+			statuses.every((status, index) => status === recorded[index])
+			? this.#derived
+			: computePhaseStatus(statuses, this.#lifecycle)
 	}
 
 	#announce(status: LifecycleStatus): void {
