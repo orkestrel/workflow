@@ -21,6 +21,7 @@ import {
 	createReason,
 	createRule,
 	extractConclusions,
+	isLogicalDefinition,
 	isReasonError,
 	matchesFrozenTree,
 } from '@orkestrel/reason'
@@ -50,6 +51,14 @@ describe('Lifecycle', () => {
 			expect(Object.isFrozen(lifecycle.definitions)).toBe(true)
 			expect(
 				lifecycle.definitions.map((definition) => matchesFrozenTree(definition)),
+			).toStrictEqual([true, true, true, true])
+		})
+
+		it('holds tables the `isLogicalDefinition` guard admits', () => {
+			expect(
+				[TASK_TRANSITIONS, STATUS_DERIVATIONS, RUN_ADMISSIONS, ATTEMPT_SETTLEMENTS].map(
+					isLogicalDefinition,
+				),
 			).toStrictEqual([true, true, true, true])
 		})
 

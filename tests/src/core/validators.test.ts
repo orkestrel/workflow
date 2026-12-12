@@ -25,6 +25,7 @@ import {
 	isWorkflowStorage,
 } from '@src/core'
 import {
+	ATTEMPT_SETTLEMENTS,
 	createLifecycle,
 	createWorkflow,
 	isClock,
@@ -33,6 +34,9 @@ import {
 	isSnapshotStore,
 	isTask,
 	isWorkflow,
+	RUN_ADMISSIONS,
+	STATUS_DERIVATIONS,
+	TASK_TRANSITIONS,
 } from '@src/core'
 import {
 	isPhaseDefinition,
@@ -180,6 +184,28 @@ describe('isReasonHolder', () => {
 			false,
 		])
 	})
+
+	it('admits extra members and refuses a missing or mistyped `reason` member', () => {
+		const { proxy, revoke } = Proxy.revocable({ reason: Math.abs }, {})
+		revoke()
+		const refused = [
+			{},
+			{ reason: 'logical' },
+			Object.assign([], { reason: Math.abs }),
+			Object.defineProperty({}, 'reason', UNREADABLE),
+			proxy,
+			null,
+		]
+		expect(
+			[
+				{ reason: Math.abs },
+				{ reason: Math.abs, name: 'engine' },
+				Object.create({ reason: Math.abs }),
+				Object.assign(() => undefined, { reason: Math.abs }),
+			].map(isReasonHolder),
+		).toStrictEqual([true, true, true, true])
+		expect(refused.map(isReasonHolder)).toStrictEqual(refused.map(() => false))
+	})
 })
 
 describe('isLifecycleStatus', () => {
@@ -191,6 +217,25 @@ describe('isLifecycleStatus', () => {
 			false,
 			false,
 		])
+	})
+
+	it('accepts exactly the six status strings and refuses near spellings and other values', () => {
+		const refused = [
+			'Running',
+			' running',
+			'paused',
+			'',
+			0,
+			-0,
+			Number.NaN,
+			true,
+			null,
+			['running'],
+		]
+		expect(
+			['pending', 'running', 'completed', 'failed', 'skipped', 'stopped'].map(isLifecycleStatus),
+		).toStrictEqual([true, true, true, true, true, true])
+		expect(refused.map(isLifecycleStatus)).toStrictEqual(refused.map(() => false))
 	})
 })
 
@@ -209,6 +254,18 @@ describe('isLifecycleEvent', () => {
 			['execute', 'add', 'remove', 'move', 'update', 'pause', 'resume', 'restore'],
 		])
 		expect([isLifecycleEvent('running'), isLifecycleEvent(undefined)]).toStrictEqual([false, false])
+	})
+
+	it('accepts exactly the five event strings and refuses near spellings and other values', () => {
+		const refused = ['Fail', 'fail ', 'restore', '', 0, Number.NaN, false, null, ['fail']]
+		expect(['start', 'complete', 'fail', 'skip', 'stop'].map(isLifecycleEvent)).toStrictEqual([
+			true,
+			true,
+			true,
+			true,
+			true,
+		])
+		expect(refused.map(isLifecycleEvent)).toStrictEqual(refused.map(() => false))
 	})
 })
 
@@ -761,6 +818,54 @@ describe('isLifecycle', () => {
 	])('rejects %s', (_label, value) => {
 		expect(isLifecycle(value)).toBe(false)
 	})
+
+	it('admits an evaluator whose definitions are the four shipped tables', () => {
+		expect([
+			isLifecycle(createLifecycle()),
+			isLifecycle({
+				...LIFECYCLE_MEMBERS,
+				definitions: [TASK_TRANSITIONS, STATUS_DERIVATIONS, RUN_ADMISSIONS, ATTEMPT_SETTLEMENTS],
+			}),
+		]).toStrictEqual([true, true])
+	})
+
+	it('refuses a copy of a shipped table that carries one malformed rule', () => {
+		const [first, ...rest] = TASK_TRANSITIONS.rules
+		const copy = { ...TASK_TRANSITIONS, rules: [{ ...first, premises: 'pending' }, ...rest] }
+		expect(
+			isLifecycle({
+				...LIFECYCLE_MEMBERS,
+				definitions: [copy, STATUS_DERIVATIONS, RUN_ADMISSIONS, ATTEMPT_SETTLEMENTS],
+			}),
+		).toBe(false)
+	})
+
+	it('admits extra members and a valid copy of a shipped table and refuses each missing or mistyped member', () => {
+		const { proxy, revoke } = Proxy.revocable({ ...LIFECYCLE_MEMBERS }, {})
+		revoke()
+		const names = ['definitions', 'transition', 'derive', 'admit', 'settle']
+		const refused = [
+			...names.map((name) =>
+				Object.fromEntries(Object.entries(LIFECYCLE_MEMBERS).filter(([key]) => key !== name)),
+			),
+			...names.map((name) => ({ ...LIFECYCLE_MEMBERS, [name]: 'lifecycle' })),
+			{ ...LIFECYCLE_MEMBERS, definitions: [TASK_TRANSITIONS, undefined] },
+			{ ...LIFECYCLE_MEMBERS, definitions: [{ ...TASK_TRANSITIONS, reasoning: 'deductive' }] },
+			Object.assign([], LIFECYCLE_MEMBERS),
+			Object.defineProperty({ ...LIFECYCLE_MEMBERS }, 'definitions', UNREADABLE),
+			proxy,
+			null,
+		]
+		expect(
+			[
+				{ ...LIFECYCLE_MEMBERS, definitions: [{ ...TASK_TRANSITIONS }] },
+				{ ...LIFECYCLE_MEMBERS, definitions: [STATUS_DERIVATIONS], trace: false },
+				Object.create(LIFECYCLE_MEMBERS),
+				Object.assign(() => undefined, LIFECYCLE_MEMBERS),
+			].map(isLifecycle),
+		).toStrictEqual([true, true, true, true])
+		expect(refused.map(isLifecycle)).toStrictEqual(refused.map(() => false))
+	})
 })
 
 describe('isPhase', () => {
@@ -808,6 +913,31 @@ describe('isPhase', () => {
 		)
 		expect(isPhase(value)).toBe(false)
 	})
+
+	it('admits extra members and refuses each missing or mistyped member', () => {
+		const members = { context: PHASE_CONTEXT, workflow: {} }
+		const { proxy, revoke } = Proxy.revocable({ ...members }, {})
+		revoke()
+		const refused = [
+			{ workflow: {} },
+			{ context: PHASE_CONTEXT },
+			{ ...members, context: TASK_CONTEXT },
+			{ ...members, workflow: 'release' },
+			Object.assign([], members),
+			Object.defineProperty({ workflow: {} }, 'context', UNREADABLE),
+			proxy,
+			'build',
+		]
+		expect(
+			[
+				members,
+				{ ...members, status: 'pending' },
+				Object.create(members),
+				Object.assign(() => undefined, members),
+			].map(isPhase),
+		).toStrictEqual([true, true, true, true])
+		expect(refused.map(isPhase)).toStrictEqual(refused.map(() => false))
+	})
 })
 
 describe('isTask', () => {
@@ -841,6 +971,33 @@ describe('isTask', () => {
 		revoke()
 		const throwing = Object.defineProperty({ ...TASK_SHELL }, 'emitter', UNREADABLE)
 		expect([isTask(proxy), isTask(throwing)]).toStrictEqual([false, false])
+	})
+
+	it('admits extra members and refuses each missing or mistyped member', () => {
+		const refused = [
+			...Object.keys(TASK_MEMBERS).map((name) =>
+				Object.fromEntries(Object.entries(TASK_MEMBERS).filter(([key]) => key !== name)),
+			),
+			{ ...TASK_MEMBERS, snapshot: 'snapshot' },
+			{ ...TASK_MEMBERS, context: PHASE_CONTEXT },
+			{ ...TASK_MEMBERS, status: 'paused' },
+			{ ...TASK_MEMBERS, phase: 'build' },
+			{ ...TASK_MEMBERS, workflow: 'release' },
+			{ ...TASK_MEMBERS, paused: 0 },
+			{ ...TASK_MEMBERS, emitter: null },
+			Object.assign([], TASK_MEMBERS),
+			'compile',
+		]
+		expect(
+			[
+				TASK_MEMBERS,
+				{ ...TASK_MEMBERS, attempts: 1 },
+				Object.create(TASK_MEMBERS),
+				Object.assign(() => undefined, TASK_MEMBERS),
+			].map(isTask),
+		).toStrictEqual([true, true, true, true])
+		expect(refused).toHaveLength(16)
+		expect(refused.map(isTask)).toStrictEqual(refused.map(() => false))
 	})
 })
 
@@ -916,6 +1073,32 @@ describe('isWorkflow', () => {
 		)
 		expect(isWorkflow(value)).toBe(false)
 	})
+
+	it('admits extra members and refuses each missing or mistyped member', () => {
+		const members = { context: WORKFLOW_CONTEXT, status: 'running', phases: { phases: Math.abs } }
+		const refused = [
+			{ status: 'running', phases: { phases: Math.abs } },
+			{ context: WORKFLOW_CONTEXT, phases: { phases: Math.abs } },
+			{ context: WORKFLOW_CONTEXT, status: 'running' },
+			{ ...members, context: PHASE_CONTEXT },
+			{ ...members, status: 'paused' },
+			{ ...members, phases: 'phases' },
+			{ ...members, phases: {} },
+			{ ...members, phases: { phases: 'build' } },
+			{ ...members, phases: Object.defineProperty({}, 'phases', UNREADABLE) },
+			Object.assign([], members),
+			null,
+		]
+		expect(
+			[
+				members,
+				{ ...members, paused: false, phases: { phases: Math.abs, count: 0 } },
+				Object.create(members),
+				Object.assign(() => undefined, members),
+			].map(isWorkflow),
+		).toStrictEqual([true, true, true, true])
+		expect(refused.map(isWorkflow)).toStrictEqual(refused.map(() => false))
+	})
 })
 
 describe('isSnapshotStore', () => {
@@ -954,6 +1137,23 @@ describe('isSnapshotStore', () => {
 			},
 		)
 		expect(isSnapshotStore(value)).toBe(false)
+	})
+
+	it('admits extra members and refuses each missing or mistyped member', () => {
+		const refused = [
+			{ set: Math.abs, delete: Math.abs },
+			{ get: Math.abs, delete: Math.abs },
+			{ get: Math.abs, set: Math.abs },
+			{ ...STORE_MEMBERS, get: 'get' },
+			{ ...STORE_MEMBERS, set: {} },
+			{ ...STORE_MEMBERS, delete: null },
+			Object.assign([], STORE_MEMBERS),
+			'store',
+		]
+		expect(
+			[STORE_MEMBERS, { ...STORE_MEMBERS, clear: Math.abs }].map(isSnapshotStore),
+		).toStrictEqual([true, true])
+		expect(refused.map(isSnapshotStore)).toStrictEqual(refused.map(() => false))
 	})
 })
 
@@ -1001,6 +1201,31 @@ describe('isAbortHandle', () => {
 		)
 		expect(isAbortHandle(value)).toBe(false)
 	})
+
+	it('admits extra members and refuses each missing or mistyped member', () => {
+		const members = { aborted: false, abort: Math.abs }
+		const { proxy, revoke } = Proxy.revocable({ ...members }, {})
+		revoke()
+		const refused = [
+			{ abort: Math.abs },
+			{ aborted: false },
+			{ ...members, aborted: 0 },
+			{ ...members, abort: 'abort' },
+			Object.assign([], members),
+			Object.defineProperty({ abort: Math.abs }, 'aborted', UNREADABLE),
+			proxy,
+			null,
+		]
+		expect(
+			[
+				members,
+				{ ...members, aborted: true, id: 'unit' },
+				Object.create(members),
+				Object.assign(() => undefined, members),
+			].map(isAbortHandle),
+		).toStrictEqual([true, true, true, true])
+		expect(refused.map(isAbortHandle)).toStrictEqual(refused.map(() => false))
+	})
 })
 
 describe('isAttempt', () => {
@@ -1040,6 +1265,27 @@ describe('isFlowPacer', () => {
 		revoke()
 		const throwing = Object.defineProperty({ yield: () => Promise.resolve() }, 'delay', UNREADABLE)
 		expect([isFlowPacer(proxy), isFlowPacer(throwing)]).toStrictEqual([false, false])
+	})
+
+	it('admits extra members and refuses each missing or mistyped member', () => {
+		const members = { yield: Math.abs, delay: Math.abs }
+		const refused = [
+			{ delay: Math.abs },
+			{ yield: Math.abs },
+			{ ...members, yield: 'now' },
+			{ ...members, delay: 5 },
+			Object.assign([], members),
+			'pacer',
+		]
+		expect(
+			[
+				members,
+				{ ...members, start: Math.abs },
+				Object.create(members),
+				Object.assign(() => undefined, members),
+			].map(isFlowPacer),
+		).toStrictEqual([true, true, true, true])
+		expect(refused.map(isFlowPacer)).toStrictEqual(refused.map(() => false))
 	})
 })
 
@@ -1439,6 +1685,14 @@ describe('isWorkflowDatabase', () => {
 		revoke()
 		expect(isWorkflowDatabase(proxy)).toBe(false)
 	})
+
+	it('admits extra members and refuses a missing or mistyped `table` member', () => {
+		const refused = [{ tables: WORKFLOW_TABLES }, { table: WORKFLOW_TABLES }, { table: 'entries' }]
+		expect(
+			[{ table: Math.abs }, { table: Math.abs, tables: WORKFLOW_TABLES }].map(isWorkflowDatabase),
+		).toStrictEqual([true, true])
+		expect(refused.map(isWorkflowDatabase)).toStrictEqual(refused.map(() => false))
+	})
 })
 
 // === Runner
@@ -1530,6 +1784,40 @@ describe('isWorkflowStorage', () => {
 		const { proxy, revoke } = Proxy.revocable(createInMemoryWorkflowStorage(), {})
 		revoke()
 		expect(isWorkflowStorage(proxy)).toBe(false)
+	})
+
+	it('admits extra members and refuses each missing or mistyped store or store member', () => {
+		const stores = ['journal', 'jobs']
+		const methods = ['save', 'load', 'remove', 'clear']
+		const refused = [
+			...Object.keys(STORAGE_MEMBERS).map((name) =>
+				Object.fromEntries(Object.entries(STORAGE_MEMBERS).filter(([key]) => key !== name)),
+			),
+			...Object.keys(STORAGE_MEMBERS).map((name) => ({ ...STORAGE_MEMBERS, [name]: name })),
+			...stores.flatMap((store) =>
+				methods.map((method) => ({
+					...STORAGE_MEMBERS,
+					[store]: Object.fromEntries(
+						Object.entries(JOURNAL_MEMBERS).filter(([key]) => key !== method),
+					),
+				})),
+			),
+			...stores.flatMap((store) =>
+				methods.map((method) => ({
+					...STORAGE_MEMBERS,
+					[store]: { ...JOURNAL_MEMBERS, [method]: method },
+				})),
+			),
+			{ ...STORAGE_MEMBERS, snapshots: { get: Math.abs, set: Math.abs, delete: 'delete' } },
+		]
+		expect(
+			[
+				STORAGE_MEMBERS,
+				{ ...STORAGE_MEMBERS, journal: { ...JOURNAL_MEMBERS, count: Math.abs }, lease: {} },
+			].map(isWorkflowStorage),
+		).toStrictEqual([true, true])
+		expect(refused).toHaveLength(23)
+		expect(refused.map(isWorkflowStorage)).toStrictEqual(refused.map(() => false))
 	})
 })
 
