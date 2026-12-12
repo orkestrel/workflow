@@ -32,9 +32,7 @@ const optimizeDeps = {
 		'@orkestrel/queue',
 		'@orkestrel/reason',
 		'@orkestrel/timeout',
-		'@orkestrel/worker',
 		'@orkestrel/database/browser',
-		'@orkestrel/worker/browser',
 	],
 }
 
