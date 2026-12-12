@@ -61,6 +61,7 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 | UP43 | `@orkestrel/contract` | the `publicDoors` registry in `tests/setup.ts` documents itself as the complete list of public doors but omits `resolveOptions`, `refuseValue`, `optionFaultToError`, `requiredOption`, `pickDefined`, `contain`, and `cloneJSONValueAs`, and no test checks completeness | deferred |
 | UP44 | `@orkestrel/contract` | `resolveOptionFields` throws a raw `TypeError` when `Object.prototype.get` or `set` is polluted and a source is supplied | deferred |
 | UP45 | `@orkestrel/database` | readings from the `wf-up-d` round: the weak settled-scope leg, the inline SQLite codes, and a `NOT NULL` failure read as `CONFLICT` | info |
+| UP46 | `@orkestrel/database` | a `table.add` migration step runs `CREATE TABLE IF NOT EXISTS` and adopts a table that already exists outside the stored schema without `#validateTable`, so a required column can hold `NULL` and the bare bound of UP33 then misses that row | open (unit `wf-up-d2`) |
 
 **Landed on branch `claude/workflow-upstream` (2026-12-12; unpublished, unpinned in this package until the release visit).** `@orkestrel/contract`: UP2 (`cloneJSONValueAs`), UP35 (the `; expected` suffix), and UP41 (the `resolveOptionFields` speed-up, 70 to 82 percent per call on five loads in one solo window) at `d7c3840`, `f6ae755`, and `68d0199`. `@orkestrel/queue`: UP8 (`QueueContext.attempt`) and UP29 (the id-live contract, documented and pinned) at `57c6cbe` and `99ad3ff`. `@orkestrel/timeout`: UP30 (`TimeoutError` reason) at `9cda523`. `@orkestrel/database`: UP28 (`context.duplicate`) and UP33 (a bare bound on a required column, same rows) at `bd83857`. `@orkestrel/scaffold`: UP13 (the `brief` mirror at 0.0.32) at `806fb19`. Not applied by ruling: UP1, UP4, UP7, UP26, UP40 (by design), UP3, UP14, UP16, UP18, UP19, UP20, UP22 (deferred).
 
@@ -336,7 +337,16 @@ This list orders every open item by what an owner can do with it, so you can tak
 - **Finding 2.** The in-memory and IndexedDB drivers declare no `transaction`, so the settled leg runs only on the JSON and SQLite drivers.
 - **Finding 3.** The SQLite codes 1555 (primary key) and 2067 (unique) are inline literals in `#guard` (`src/server/drivers/SQLiteDriver.ts`); a named constant belongs in `src/server/constants.ts` and adds a public export.
 - **Finding 4.** A raw driver insert that omits a required column reads `CONFLICT` (errcode 1299, `NOT NULL`) with no `duplicate` mark; the owner can rule whether it belongs under `VALIDATION`.
+- **Finding 5.** The 2067 mark can label a unique index over a non-key column as a duplicate; the ruling for UP28 sanctions it, because the driver cannot tell a key from a unique index.
 - **Status.** `info`; every finding is report-only for this package.
+
+### UP46: `table.add` adopts an existing table without validating it
+
+- **Finding.** The `wf-up-d-review` round read that a `table.add` migration step runs `CREATE TABLE IF NOT EXISTS`, so a table that already exists physically and lies outside the stored schema (reachable through the public `stamp` with a schema that omits the table) is adopted as the projected schema without `#validateTable` (`/home/user/database/src/server/drivers/SQLiteDriver.ts` lines 466 to 491, 489, and 1209 to 1212). A column the schema calls required can then hold `NULL`, and the bare `<` of UP33 misses that row where the earlier text and the core engine returned it. The defect predates `bd83857`; the bare bound widens its effect.
+- **Premise correction (UP33).** The pinned `age` case in the compiler tests names a required column, so the unit restated it as the bare form and pins the nullable `meta` column as the kept-term case.
+- **Close by.** Run `#validateTable` against the step's schema on `table.add` and refuse a mismatch, with a failing-first driver test.
+- **Then change here.** Nothing; this package never calls `stamp`.
+- **Status.** `open`; unit `wf-up-d2`.
 
 ## `@orkestrel/scaffold`
 
