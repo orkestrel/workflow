@@ -29,7 +29,7 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 | UP11 | database-family campaign | its `.orkestrel` records are not on any reachable branch | open (you) |
 | UP12 | `@orkestrel/database` | the journal batch gap (DW1): ruled out, one transition is one entry | closed |
 | UP27 | `@orkestrel/database` | driver readings: `-0`, busy `open()`, full scans on range reads, JSON growth 2.58 | info |
-| UP28 | `@orkestrel/database` | a `CONFLICT` from a root operation during a transaction might read as a lost claim | open (probe owed) |
+| UP28 | `@orkestrel/database` | a `CONFLICT` from a root operation during a transaction might read as a lost claim | open (probe read 2026-12-12; hazard confirmed) |
 | UP13 | `@orkestrel/scaffold` | the vendored brief guide still lists `Task`, so the offline policy test reads one red | waiting |
 | UP14 | `@orkestrel/scaffold` | `scaffold surface` reports a hard-linked file as "not readable text" | open |
 | UP15 | `@orkestrel/scaffold` | `scaffold surface` reads no name from `tests/setup.ts` | info |
@@ -55,6 +55,7 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 | UP37 | `@orkestrel/agent` | the built `agent` declarations carry eight lines of workflow type names, with no export name change | info |
 | UP38 | dependents | the published packages with a runtime edge to `workflow` or `agent`, and what each owes after the republish | open |
 | UP39 | `@orkestrel/toolbox` | the migration list for the three removed workflow names and the per-run `store` option | deferred (user, 2026-12-12) |
+| UP40 | `@orkestrel/database` | the SQLite driver ships a busy timeout of 0, so a second writer process on one file meets unbounded immediate refusals | info |
 
 ## `@orkestrel/contract`
 
@@ -214,11 +215,24 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 ### UP28: a transaction-scope `CONFLICT` might read as a lost claim
 
 - **Finding.** The journal store maps a `CONFLICT` from `Table.add` to `WorkflowError('CLAIM')` (plan K12). `guides/database.md` lines 1023 to 1024 and 1117 to 1118 say a root operation on the JSON driver, and a root table during an active transaction, also throw `CONFLICT`. If the error context cannot tell a duplicate key from a lost transaction scope, a lost scope reads as a lost claim and the runner then stops a run another writer does not hold.
-- **Evidence.** The `wf-audit-stores-classes` Unknown 1 (no probe run yet). A probe is owed: a root-table `add` during `database.transaction` on the JSON driver, reading `context` of the `CONFLICT`.
+- **Evidence.** The `wf-audit-stores-classes` Unknown 1, then the probe in the `Reading` bullet that follows.
 - **Trace back here.** `src/core/stores/DatabaseWorkflowJournalStore.ts` (the `CONFLICT` branch of `save`) and `src/core/helpers.ts` `buildClaimError`.
-- **Assigned.** `wf-probe-journal` takes this reading with the `JOURNAL_RETRIES` bound (plan K33).
+- **Reading 2026-12-12 (`tmp/probes/journal/conflict.ts`, rerun by the Orchestrator as lane `journal-up28`, output in `tmp/runs/journal-up28.jsonl`).** On the JSON driver and on the SQLite driver, a root-table `add` during `database.transaction` raises `CONFLICT` with the message `Database 'database' has an active transaction` and the context `{ name: 'database' }`; through the journal store the same call became `CLAIM` with the message `Journal entry "..." is already stored` and that `CONFLICT` as `cause`, although the transaction fulfilled and the table held only the earlier row. A duplicate-key `add` also raises `CONFLICT`, with the message `Row '...' already exists in table 'entries'` and the context `{ table, key }` on the JSON driver, and with the message `UNIQUE constraint failed: entries.id` and a context holding the `SQLiteError` cause and `code: 'CONSTRAINT'` on the SQLite driver. The `message` text differs between the two causes, but no documented field of `code` or `context` does, so a caller that branches on `code` cannot tell them apart. The hazard is confirmed on both drivers. This package's runner and stores never open a transaction, so the hazard needs a caller that calls the journal store inside its own `database.transaction`; the guide states that (`wf-document`).
 - **Close by.** Give the `CONFLICT` context a field that names the cause (duplicate key or transaction scope), or document that the store never opens a transaction on a root table.
 - **Then change here.** Map only the duplicate-key `CONFLICT` to `CLAIM`.
+
+### UP40: the SQLite driver ships a busy timeout of 0
+
+- **Finding.** `createSQLiteDriver` in `@orkestrel/database/server` 0.0.35 (over `@orkestrel/sqlite` 0.0.24 and `node:sqlite`) opens a WAL database with a busy timeout of 0, so a second writer process on one file meets `database is locked` on any write that overlaps another writer's commit. `wf-probe-journal` measured it on 2026-12-12 (Linux 6.18, 4 cores, Node 22.23.5; 500 back-to-back journal writes per writer and repeat; readings under `tmp/probes/journal/results/`, written by `measure.ts`):
+  - one writer (`w1.json`): 0 refusals over 10,000 writes;
+  - two writers (`w2.json`, 20,000 writes): 15,672 writes needed 0 repeats and 4,328 needed 1 to 21; the per-run maxima ranged 10 to 21, so no count bound is safe (`b24-w2.json`: a bound of 24 still exhausted one write);
+  - eight writers (`w8.json`, 96,000 writes): the per-run maxima ranged 324 to 558 repeats (`w8-n1000.json` reached 560); with a `setImmediate` yield between repeats (`y8.json`) one write needed 4,610 repeats and took 1,487 ms;
+  - every refusal was a `STORAGE` error over a retryable `DRIVER` error with the message `database is locked` that `matchesRetryableRefusal` accepts, and every refused member was `save`;
+  - the shipped retry bound of 3 exhausted a write in every two-writer repeat (`b3-w2.json`) and 7 writes in every eight-writer repeat (`b3-w8.json`);
+  - with the driver `timeout` of 1000 ms and the bound of 3 (`t1000-b3-w8.json`), eight writers saw 0 refusals over 20,000 writes, and the longest write took 8.19 ms.
+- **Consequence here.** A count bound and a yield cannot stop the tail, so this package keeps `JOURNAL_RETRIES` at 3 as a backstop (plan K33) and the guide states that a second process on one SQLite file needs the driver `timeout`. Only 1000 ms was measured; the smallest working timeout and a Windows host are unread, and the guide says the wait blocks the event loop.
+- **Open for you.** Whether `@orkestrel/database` documents the timeout as a requirement for multi-process use, defaults it to a nonzero value, or exposes a cross-process write claim (plan D6 holds the conditional-write request). `@orkestrel/database` is your package; nothing here blocks on it.
+- **Trace back here.** `tmp/probes/journal/` (`writer.ts`, `measure.ts`, `conflict.ts`, `bounds/`, `results/`), `plan.md` K33 and D6, UP27, UP28.
 
 ## `@orkestrel/scaffold`
 
