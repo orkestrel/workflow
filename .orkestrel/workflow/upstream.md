@@ -50,6 +50,7 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 | UP33 | `@orkestrel/database` | a range read compiles its upper bound as `("id" <= ? OR "id" IS NULL)`, so SQLite searches the index from the lower bound to the end of the table | open |
 | UP35 | `@orkestrel/contract` | a missing required option reads with its key path and no expected shape, so every required mount field shares the gap | open |
 | UP34 | `@orkestrel/queue` | `restore()` swallows the promises of the entries it re-adds, and `stop`, `abort`, `clear`, `destroy`, and a settled entry remove the stored job, so a durable caller must re-enqueue by itself and read the job store once | info |
+| UP36 | `@orkestrel/agent` | the trial branch on the agent origin: the distribution gate, the transitive layer law, the duplicate `pool`, and the stale guide and prose lines | open (own campaign) |
 
 ## `@orkestrel/contract`
 
@@ -295,6 +296,17 @@ The Orchestrator's interim ruling follows each reading, so you can overrule it w
 - **Open for the agent campaign.** Whether `AgentRunnerInterface extends FlowRunnerInterface` with no added member counts as an alias under `AGENTS.md` "zero aliases"; whether to add `AgentPacer`; the absent `AgentController` class.
 - **Open for you.** The `Flow` prefix and the absent `AgentController` class stay overrulable.
 - **Trace back here.** `plan.md` K10, K16, K21 and § State (`wf-baseline`, the Flow-rename lines).
+
+### UP36: agent trial branch readings
+
+- **Finding.** The branch `claude/agent-on-workflow-reason` on `orkestrel/agent` (commit `1895560`, from `main` at release 0.0.58) runs agent on a packed build of this package (0.0.1) through `"@orkestrel/workflow": "file:vendor/orkestrel-workflow-0.0.1.tgz"`, with the mechanical rename and no alias or wrapper (ruling R12). Against the baseline clone on 0.0.37, the agent gates read the same: 3867 source, 207 policy (1 skipped), 686 config (16 skipped), 358 setup, 212 guide, and 8 tree tests pass; `npm run check`, `format:check`, `lint:check`, and `build` exit 0. Rename census (sites): `createRunner` to `createFlowRunner` (38), `SchedulerInterface` to `FlowPacerInterface` (26), `createScheduler` to `createFlowPacer` (10), `RunnerInterface` to `FlowRunnerInterface` (7), `ControllerInterface` to `FlowControllerInterface` (6), `SchedulerOptions` to `FlowPacerOptions` (3), `createNodeScheduler` to `createNodePacer` (2), and `RunnerOptions` to `FlowRunnerOptions` (1). One agent test changed outcome: `tests/src/core/agents/factories.test.ts` "bounds each unit with the runner's per-attempt timeout and cancels its agent" now reads a `SCHEDULE` `WorkflowError` whose `cause` is the `QueueError` (K16).
+- **Open for the agent campaign.**
+  - `npm run test:distribution` fails in the trial (the baseline passes 13): the packed agent archive cannot install its nested `file:vendor/...` dependency (`ENOENT`), so the gate needs this package on the registry.
+  - `@orkestrel/reason` is in `AGENT_FORBIDDEN_DEPENDENCIES` (`tests/setupServer.ts` lines 695 to 705) and now enters agent's runtime graph through this package; `test:tree` stays green only because it reads direct dependencies. Rule whether the layer law covers transitive dependencies.
+  - `@orkestrel/pool` 0.0.27 installs twice because the dev dependency `@orkestrel/probe` 0.0.36 holds `pool` 0.0.26.
+  - Stale names in `guides/agent.md` (lines 820, 2707, 3003, 3620, 4541, 4553), `guides/README.md` (116 to 117), the `guides/workflow.md` mirror of the 0.0.37 guide (most of the surface and pattern sections), bare "Runner's" prose in `src/core/agents/helpers.ts:595`, `errors.ts:15` and `:29`, `types.ts:1440`, `factories.ts:285`, and the workflow versions in `.claude/agents/orkestrel.md` (lines 105 and 111).
+  - The agent's own names (`scheduler` options, `RecordedSchedulerInterface`, `createFailingScheduler`) stay as they are; renaming them, and `AgentPacer`, `AgentRunner`, and `AgentController`, belong to the agent campaign.
+- **Trace back here.** `plan.md` § State (`wf-agent-trial`), `tmp/units/wf-agent-trial-brief.md`, and the measured series in the State line that follows it.
 
 ## `@orkestrel/brief` and consumers
 
