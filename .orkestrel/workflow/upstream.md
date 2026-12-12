@@ -21,7 +21,7 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 | UP3 | `@orkestrel/contract` | no uniqueness fault, so admission scans repeated ids itself | open |
 | UP4 | `@orkestrel/reason` | a matrix `yes` cell compiles to the string `'yes'`, which the parity test maps to `true` | open (owner to confirm) |
 | UP5 | `@orkestrel/reason` | a conclusion cannot assert boolean `false` | closed (option 1B) |
-| UP6 | `@orkestrel/interpret` | `Narrator.audit` reports 16 label gaps without a caller glossary; the family entry (D9) waits | info |
+| UP6 | `@orkestrel/interpret` | `Narrator.audit` reports 16 label gaps without a caller glossary; the workflow entry landed on `claude/workflow-upstream` at `869cbcf`, `41ead79`, `7919d58`, and `c902c70` (unpublished) | info |
 | UP7 | `@orkestrel/emitter` | no teardown hook, so the `destroy` order between emitters is unobservable | open |
 | UP8 | `@orkestrel/queue` | the queue reports no attempt number, so the runner derives one | landed on `claude/workflow-upstream` at `57c6cbe` on queue (unpublished) |
 | UP9 | `@orkestrel/database` | the JSON driver is one process per file and rewrites the whole document on each write | landed on `claude/workflow-upstream` at `85013cb` on database (unpublished): a two-instance server case and one guide sentence |
@@ -112,7 +112,7 @@ This list orders every open item by what an owner can do with it, so you can tak
 | UP31 | `@orkestrel/budget` | one budget serves one in-flight request (`start()` re-arms the signal) | the budget registry in `src/core/WorkflowRunner.ts` |
 | UP32 | `@orkestrel/pool`: `dist/src/core/index.js` line 339 | `destroy` disposes leased records, so a destroy count cannot show a lease leak | the lease cases in `tests/src/core/WorkflowRunner.test.ts` |
 | UP26 | `@orkestrel/pool`, `@orkestrel/queue`, `@orkestrel/timeout` | readings the runner unit owes, and the pool `min` hang that `wf-perf-probe` reads (`guides/pool.md` lines 113 and 114) | `src/core/WorkflowRunner.ts` |
-| UP6 | `@orkestrel/interpret` | `Narrator.audit` reports 16 label gaps without a glossary; the family entry (D9) waits for your acceptance | `tests/tree.test.ts:1154-1170` |
+| UP6 | `@orkestrel/interpret` | `Narrator.audit` reports 16 label gaps without a glossary; the workflow entry landed after your acceptance (ruling R16) | `tests/tree.test.ts:1154-1170` |
 
 ### scaffold rule and tool items
 
@@ -207,7 +207,7 @@ This list orders every open item by what an owner can do with it, so you can tak
 ### UP6: `Narrator.audit` reports 16 label gaps without a glossary
 
 - **Finding.** `Narrator` `describe`, `narrate`, `verify`, and `explain` pass over the four tables. `audit` reports 16 label gaps unless the caller supplies a glossary, and `@orkestrel/interpret` ships none for a reason family package.
-- **Trace back here.** `tests/tree.test.ts:1154-1170` (the audit case reads no gap under the workflow glossary and 16 gaps without it). The family entry (D9) waits for your acceptance of the design (ruling R3); apply it in `@orkestrel/interpret` as for any reason family package.
+- **Trace back here.** `tests/tree.test.ts:1154-1170` (the audit case reads no gap under the workflow glossary and 16 gaps without it). The workflow entry landed in `@orkestrel/interpret` after your acceptance of the design (rulings R3 and R16): its commits `869cbcf`, `41ead79`, `7919d58`, and `c902c70` sit on `claude/workflow-upstream`, unpublished; `ROADMAP.md` item 3 of that package holds the `verify` and read-back follow-up.
 
 ## `@orkestrel/emitter`
 
