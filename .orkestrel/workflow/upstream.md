@@ -236,7 +236,8 @@ This list orders every open item by what an owner can do with it, so you can tak
 - **Trace back here.** `src/core/WorkflowRunner.ts` (the `TaskFailure` message for an expired attempt; the fix round reads `settlement.origin` instead).
 - **Close by.** The timeout aborts with a typed reason that carries the deadline, as `@orkestrel/budget` does with `BudgetError`.
 - **Then change here.** Read the reason in place of the origin projection.
-- **Status.** `open`.
+- **Adoption 2026-12-12 (`wf-up-adopt`).** On the pinned `@orkestrel/timeout` an expired attempt's `controller.signal.reason` passes `isTimeoutError` with `{ id, ms }`, and the failure already reads origin `timeout` with the message `Attempt 1 of task "wait" passed its 5 ms deadline`. The origin projection (`settlement.origin === 'timeout'` in `src/core/WorkflowRunner.ts`) holds exactly when no handler outcome exists and the attempt's own `TimeoutError` is the first abort of the linked signal, so a reason read matches it on every reachable state and no case can be red on the untouched tree; a broad `isTimeoutError(outcome.error)` read would mislabel a handler that rejects with its own `TimeoutError` (`TaskFailure` has no slot for the typed reason, `types.ts` line 522). The Orchestrator ruled that this package needs no change and keeps the projection.
+- **Status.** `closed` for this package: the reason reaches handlers and consumers through the landed `@orkestrel/timeout` change (`9cda523`); no source edit follows here.
 
 ### UP31: a budget serves one in-flight request
 
