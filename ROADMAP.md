@@ -14,3 +14,4 @@ stays true.
 - **10.** When a `restore` growth reading exceeds 2.5 as the task count doubles, or a consumer reports a slow `restore` call, make the replay fold linear (read 2026-12-12: 1.906 for twice the runs).
 - **11.** When a consumer account must name a faulted task in a workflow whose phases share a task id, add a `phase` member to the `WorkflowFault` type under Checkpoint A.
 - **12.** When `@orkestrel/contract` publishes a uniqueness fault, delete the `scanDuplicateIds` function and read the fault from the `context.faults` field.
+- **13.** When `scaffold audit` still asks for a proof of the `tests/setupBrowser.ts` file, add a `tests/setupBrowser.test.ts` file that exercises each `HostGlobals` method (`wrap` of a function and of a member, `stub`, `remove`, and `restore` of an accessor and of an absent member), and wire the `setup:browser` project that `.claude/rules/tests.md` lines 64 and 113 place it in.
