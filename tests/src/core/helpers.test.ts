@@ -25,6 +25,7 @@ import {
 	foldTaskEntry,
 	inferCheckpoint,
 	matchesRetryableRefusal,
+	matchesSequence,
 	matchesStructural,
 	normalizeSnapshot,
 	phaseSnapshotToDefinition,
@@ -823,7 +824,7 @@ describe('admitDefinition', () => {
 	})
 
 	it.for(limits)(
-		'admits no repeated phase id when the phases repeat for the first %i reads only',
+		'admits no repeated phase id when the phases repeat for the first %s reads only',
 		(limit) => {
 			const reads = createRecorder()
 			const changing = Object.defineProperty({ id: 'release', name: 'Release' }, 'phases', {
@@ -1581,7 +1582,7 @@ describe('computeWorkflowStatus', () => {
 })
 
 describe('computeWorkflowPresence', () => {
-	it('reads a failed phase as halted under a `bail` policy of `true` and as completed under a `bail` policy of `false`', () => {
+	it('sets the `halted` flag of a failed phase under a `bail` policy of `true` and the `completed` flag under a `bail` policy of `false`', () => {
 		const records = [
 			computeWorkflowPresence([{ status: 'failed', bail: true }]),
 			computeWorkflowPresence([
@@ -1660,7 +1661,7 @@ describe('computeBoundary', () => {
 		[['completed', 'running', 'pending'], 2],
 		[['completed', 'pending', 'running', 'pending'], 3],
 		[['completed', 'skipped'], 2],
-	] as const)('places the pending suffix of %j at %s', (statuses, boundary) => {
+	] as const)('places the pending suffix of %s at %s', (statuses, boundary) => {
 		expect(computeBoundary(statuses)).toBe(boundary)
 	})
 })
@@ -2271,7 +2272,7 @@ describe('computeRunReadiness', () => {
 		]).toStrictEqual(['unresolved', 'empty'])
 	})
 
-	it('reads a started tree as running and a forced tree as terminal', () => {
+	it('reads a started tree as the `running` readiness and a forced tree as the `terminal` readiness', () => {
 		const started = createWorkflow(RUNNER_DEFINITION)
 		started.phase('build')?.task('compile')?.start()
 		const stopped = createWorkflow(RUNNER_DEFINITION)
@@ -2658,20 +2659,30 @@ describe('buildReplayFailure', () => {
 	})
 })
 
-describe('buildSequenceFailure', () => {
-	it('returns undefined for the entry after the snapshot and a failure for a gap or a repeat', () => {
+describe('matchesSequence', () => {
+	it('accepts the entry after the snapshot and refuses a gap or a repeat', () => {
 		const opening = createWorkflow(FOLD_DEFINITION).snapshot()
-		const gap = buildSequenceFailure(opening, { ...FOLD_START, sequence: 2 })
-		const repeat = buildSequenceFailure(opening, { ...FOLD_START, sequence: 0 })
 		expect([
-			buildSequenceFailure(opening, FOLD_START),
-			gap?.error.message,
-			repeat?.error.code,
-		]).toStrictEqual([
-			undefined,
+			matchesSequence(opening, FOLD_START),
+			matchesSequence(opening, { ...FOLD_START, sequence: 2 }),
+			matchesSequence(opening, { ...FOLD_START, sequence: 0 }),
+		]).toStrictEqual([true, false, false])
+	})
+})
+
+describe('buildSequenceFailure', () => {
+	it('builds the `RESTORE` failure naming the sequence after the snapshot for a gap or a repeat', () => {
+		const opening = createWorkflow(FOLD_DEFINITION).snapshot()
+		const entry = { ...FOLD_START, sequence: 2 }
+		const gap = buildSequenceFailure(opening, entry)
+		const repeat = buildSequenceFailure(opening, { ...FOLD_START, sequence: 0 })
+		expect([gap.error.message, repeat.error.code]).toStrictEqual([
 			expect.stringContaining('it does not carry the expected sequence 1'),
 			'RESTORE',
 		])
+		expect(gap).toStrictEqual(
+			buildReplayFailure(entry, 'it does not carry the expected sequence 1'),
+		)
 	})
 })
 
@@ -2952,7 +2963,7 @@ describe('matchesRetryable', () => {
 		[1, undefined, false],
 		[2, 2, true],
 		[3, 2, false],
-	])('reads %i launches under %s retries as retryable %s', ([attempts, retries, expected]) => {
+	])('reads %s launches under %s retries as retryable %s', ([attempts, retries, expected]) => {
 		expect(matchesRetryable(attempts, retries)).toBe(expected)
 	})
 })

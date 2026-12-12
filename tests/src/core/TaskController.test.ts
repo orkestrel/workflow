@@ -172,7 +172,7 @@ describe('TaskController', () => {
 	})
 
 	it.for<'workflow' | 'phase' | 'task'>(['workflow', 'phase', 'task'])(
-		'reads paused while the %s gate alone is closed',
+		'sets its `paused` flag while the %s gate alone is closed and clears it on the resume',
 		(gate) => {
 			const workflow = createWorkflow(PIPELINE, { lifecycle: LIFECYCLE_FIXTURE })
 			const phase = requireValue(workflow.phase('build'))

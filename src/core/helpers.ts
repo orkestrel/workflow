@@ -1660,27 +1660,45 @@ export function buildReplayFailure(entry: WorkflowEntry, reason: string): Failur
 }
 
 /**
- * Builds the failure that refuses a journal entry that does not follow a snapshot's `sequence`
- * field by one, the continuity every replayed entry keeps.
+ * Checks whether a journal entry follows a snapshot's `sequence` field by one, the continuity
+ * every replayed entry keeps.
  *
  * @param snapshot - The fold of every entry before this one
  * @param entry - The entry to replay
- * @returns The failure when the entry does not follow the snapshot, or the `undefined` value when
- * it does
+ * @returns True if the entry's `sequence` field is one past the snapshot's; false otherwise
  *
  * @example
  * ```ts
  * // OPENING_SNAPSHOT: a snapshot at sequence 0; START_ENTRY: a journal entry at sequence 1
- * buildSequenceFailure(OPENING_SNAPSHOT, START_ENTRY) // undefined
+ * matchesSequence(OPENING_SNAPSHOT, START_ENTRY) // true
+ * ```
+ */
+export function matchesSequence(snapshot: WorkflowSnapshot, entry: WorkflowEntry): boolean {
+	return entry.sequence === snapshot.sequence + 1
+}
+
+/**
+ * Builds the failure that refuses a journal entry that does not follow a snapshot's `sequence`
+ * field by one, naming the sequence the entry must carry.
+ *
+ * @param snapshot - The fold of every entry before this one
+ * @param entry - The entry the {@link matchesSequence} check refused
+ * @returns The failure
+ *
+ * @example
+ * ```ts
+ * // OPENING_SNAPSHOT: a snapshot at sequence 0; GAP_ENTRY: a journal entry at sequence 2
+ * buildSequenceFailure(OPENING_SNAPSHOT, GAP_ENTRY).error.code // 'RESTORE'
  * ```
  */
 export function buildSequenceFailure(
 	snapshot: WorkflowSnapshot,
 	entry: WorkflowEntry,
-): Failure<WorkflowError> | undefined {
-	return entry.sequence === snapshot.sequence + 1
-		? undefined
-		: buildReplayFailure(entry, `it does not carry the expected sequence ${snapshot.sequence + 1}`)
+): Failure<WorkflowError> {
+	return buildReplayFailure(
+		entry,
+		`it does not carry the expected sequence ${snapshot.sequence + 1}`,
+	)
 }
 
 /**
@@ -1756,8 +1774,7 @@ export function foldEntry(
 	entry: WorkflowEntry,
 	lifecycle: LifecycleInterface,
 ): Result<WorkflowSnapshot, WorkflowError> {
-	const gap = buildSequenceFailure(snapshot, entry)
-	if (gap !== undefined) return gap
+	if (!matchesSequence(snapshot, entry)) return buildSequenceFailure(snapshot, entry)
 	const stamped = {
 		...snapshot,
 		sequence: entry.sequence,

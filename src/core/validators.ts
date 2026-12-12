@@ -22,6 +22,7 @@ import type {
 	WorkflowContext,
 	WorkflowEntry,
 	WorkflowInterface,
+	WorkflowJournalStoreInterface,
 	WorkflowRegistry,
 	WorkflowSnapshot,
 	WorkflowSnapshotStoreInterface,
@@ -32,6 +33,7 @@ import type { AbortInterface } from '@orkestrel/abort'
 import type { Guard } from '@orkestrel/contract'
 import type { DatabaseInterface } from '@orkestrel/database'
 import type { EmitterErrorHandler, EmitterHooks, EventMap } from '@orkestrel/emitter'
+import type { QueueStoreInterface } from '@orkestrel/queue'
 import type { LogicalDefinition, ReasonInterface } from '@orkestrel/reason'
 import {
 	arrayOf,
@@ -63,7 +65,7 @@ import {
 	TASK_TRANSITIONS,
 	WORKFLOW_ENTRY_EVENTS,
 } from './constants.js'
-import { buildEntryId, matchesContext, matchesKeys } from './helpers.js'
+import { buildEntryId, matchesContext, matchesKeys, matchesStructural } from './helpers.js'
 
 /**
  * Checks whether a value carries a function-valued `reason` member, the one member the lifecycle
@@ -1019,11 +1021,12 @@ export function isWorkflowEntry(value: unknown): value is WorkflowEntry {
 		}
 		const { id, run, sequence, event, rule, owner, timestamp, path } = value
 		const { attempt, result, snapshot, definition, index, patch } = value
+		const literal = WORKFLOW_ENTRY_EVENTS.find((candidate) => candidate === event)
 		if (
 			!isNonEmptyString(run) ||
 			!isSequence(sequence) ||
 			id !== buildEntryId(run, sequence) ||
-			!WORKFLOW_ENTRY_EVENTS.some((literal) => literal === event) ||
+			literal === undefined ||
 			(rule !== undefined && !isNonEmptyString(rule)) ||
 			!isNonEmptyString(owner) ||
 			!isFiniteNumber(timestamp) ||
@@ -1037,8 +1040,7 @@ export function isWorkflowEntry(value: unknown): value is WorkflowEntry {
 		const nested = path.length === 2
 		const gated =
 			event === 'execute' || event === 'restore' || event === 'pause' || event === 'resume'
-		const structural =
-			event === 'add' || event === 'remove' || event === 'move' || event === 'update'
+		const structural = matchesStructural(literal)
 		return (
 			(!gated || path.length === 0) &&
 			(!structural || rule === undefined) &&
@@ -1118,10 +1120,33 @@ export function isWorkflowRegistry(value: unknown): value is WorkflowRegistry {
 }
 
 /**
+ * Checks whether a value carries the four function-valued members of a bulk-restore store: `save`,
+ * `load`, `remove`, and `clear`, the members a journal store and a run queue job store share.
+ *
+ * @remarks
+ * Reads each member through the `Reflect.get` function, so a prototype method satisfies the
+ * check. A revoked proxy or a throwing accessor yields `false` rather than a throw.
+ *
+ * @param value - The value to check
+ * @returns True if `value` is a non-array object or function whose `save`, `load`, `remove`, and
+ * `clear` members are functions; false otherwise
+ *
+ * @example
+ * ```ts
+ * isBulkStore(createInMemoryWorkflowJournalStore()) // true
+ * isBulkStore(createInMemoryWorkflowSnapshotStore()) // false
+ * ```
+ */
+export const isBulkStore: Guard<WorkflowJournalStoreInterface | QueueStoreInterface<string>> =
+	whereOf<object, WorkflowJournalStoreInterface | QueueStoreInterface<string>>(
+		objectOf({ save: isFunction, load: isFunction, remove: isFunction, clear: isFunction }),
+		(_candidate): _candidate is WorkflowJournalStoreInterface | QueueStoreInterface<string> => true,
+	)
+
+/**
  * Checks whether a value carries the three stores of a {@link WorkflowStorage}: a `journal` member
- * whose `save`, `load`, `remove`, and `clear` members are functions, a `snapshots` member the
- * {@link isSnapshotStore} guard admits, and a `jobs` member whose `save`, `load`, `remove`, and
- * `clear` members are functions.
+ * and a `jobs` member the {@link isBulkStore} guard admits, and a `snapshots` member the
+ * {@link isSnapshotStore} guard admits.
  *
  * @remarks
  * Reads each member through the `Reflect.get` function, so a prototype method satisfies the
@@ -1138,16 +1163,7 @@ export function isWorkflowRegistry(value: unknown): value is WorkflowRegistry {
  * ```
  */
 export const isWorkflowStorage: Guard<WorkflowStorage> = whereOf<object, WorkflowStorage>(
-	objectOf({
-		journal: objectOf({
-			save: isFunction,
-			load: isFunction,
-			remove: isFunction,
-			clear: isFunction,
-		}),
-		snapshots: isSnapshotStore,
-		jobs: objectOf({ save: isFunction, load: isFunction, remove: isFunction, clear: isFunction }),
-	}),
+	objectOf({ journal: isBulkStore, snapshots: isSnapshotStore, jobs: isBulkStore }),
 	(_candidate): _candidate is WorkflowStorage => true,
 )
 

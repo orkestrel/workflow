@@ -17,6 +17,7 @@ import type {
 	WorkflowInterface,
 	WorkflowOptions,
 	WorkflowPersistenceInterface,
+	WorkflowPersistenceOptions,
 	WorkflowRegistry,
 	WorkflowResult,
 	WorkflowRunnerEventMap,
@@ -77,6 +78,7 @@ import {
 	foldEntry,
 	matchesRetryable,
 	matchesRunBounds,
+	matchesSequence,
 	matchesStructural,
 	matchesTerminal,
 	normalizeTaskFailure,
@@ -165,7 +167,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 	readonly #functions: WorkflowRegistry<TResource>
 	readonly #lifecycle: LifecycleInterface
 	readonly #now: () => number
-	readonly #durability: { readonly storage: WorkflowStorage; readonly owner: string } | undefined
+	readonly #durability: Pick<WorkflowPersistenceOptions, 'storage' | 'owner'> | undefined
 	readonly #runs = new Map<string, WorkflowInterface>()
 	readonly #deferreds = new Map<WorkflowInterface, PromiseWithResolvers<WorkflowResult>>()
 	readonly #dispatched = new Map<WorkflowInterface, Promise<unknown>>()
@@ -330,7 +332,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 	restore(): Promise<readonly WorkflowResult[]> {
 		const durability = this.#durability
 		if (durability === undefined) return Promise.resolve([])
-		return this.#recover(durability.storage)
+		return this.#recover(durability)
 	}
 
 	/**
@@ -404,20 +406,20 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		const snapshot = workflow.snapshot()
 		const { signal, timeout, budget } = resolved
 		const holder = Array.from(this.#budgets).find(([, held]) => held === budget)?.[0]
-		const admitted = this.#assess(workflow, snapshot, false, timeout, holder !== undefined)
+		const assessment = this.#assess(workflow, snapshot, false, timeout, holder !== undefined)
 		const admission = this.#lifecycle.admit({
-			...admitted,
+			...assessment,
 			// A budget at its ceiling aborts on its `start` call, so it reads as a bound that already fired.
 			aborted:
 				signal?.aborted === true || budget?.signal.aborted === true || budget?.exhausted === true,
 		})
 		if (!admission.admitted) {
-			throw new WorkflowError(this.#describe(workflow, admission.rule, admitted, holder, false), {
+			throw new WorkflowError(this.#describe(workflow, admission.rule, assessment, holder, false), {
 				code: admission.code ?? 'INVARIANT',
 				context: pickDefined({
 					workflow: workflow.id,
 					rule: admission.rule,
-					tree: admitted.tree,
+					tree: assessment.tree,
 					holder: holder?.id,
 				}),
 			})
@@ -428,14 +430,16 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		// Each bound arms a fresh signal on its `start` call, so the fold reads the signals after it.
 		deadline?.start()
 		budget?.start()
-		const folded = linkSignal(
+		const link = linkSignal(
 			linkSignal(linkSignal(run.signal, signal), deadline?.signal),
 			budget?.signal,
 		)
 		if (deadline !== undefined) this.#timeouts.set(workflow, deadline)
 		if (budget !== undefined) this.#budgets.set(workflow, budget)
-		const settlement = this.#enroll(workflow, run, folded)
-		const persistence = this.#bind(workflow, undefined)
+		const settlement = this.#enroll(workflow, run, link)
+		const durability = this.#durability
+		const persistence =
+			durability === undefined ? undefined : this.#bind(workflow, undefined, durability)
 		if (persistence === undefined) {
 			this.#emitter.emit('start', workflow)
 			this.#open(workflow, admission.stopped)
@@ -486,9 +490,8 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 	#bind(
 		workflow: WorkflowInterface,
 		sequence: number | undefined,
-	): WorkflowPersistenceInterface | undefined {
-		const durability = this.#durability
-		if (durability === undefined) return undefined
+		durability: Pick<WorkflowPersistenceOptions, 'storage' | 'owner'>,
+	): WorkflowPersistenceInterface {
 		const persistence = new WorkflowPersistence({
 			workflow,
 			storage: durability.storage,
@@ -536,7 +539,10 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 
 	// The run queue's `restore` method swallows each re-added entry's promise, so the runner reads
 	// the job store once and enqueues each id itself.
-	async #recover(storage: WorkflowStorage): Promise<readonly WorkflowResult[]> {
+	async #recover(
+		durability: Pick<WorkflowPersistenceOptions, 'storage' | 'owner'>,
+	): Promise<readonly WorkflowResult[]> {
+		const { storage } = durability
 		const jobs = await settle(() => storage.jobs.load())
 		if (!jobs.success) {
 			throw new WorkflowError('WorkflowRunner.restore could not read the run queue job store', {
@@ -554,7 +560,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		const trees = reads.flatMap((read) =>
 			read.status === 'fulfilled' ? [this.#revive(...read.value)] : [],
 		)
-		const outcomes = await Promise.allSettled(trees.map((tree) => this.#adopt(...tree)))
+		const outcomes = await Promise.allSettled(trees.map((tree) => this.#adopt(durability, ...tree)))
 		const rejection = outcomes.find((outcome) => outcome.status === 'rejected')
 		if (rejection !== undefined) throw rejection.reason
 		return Object.freeze(
@@ -590,24 +596,22 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		base: WorkflowSnapshot,
 		entries: readonly WorkflowEntry[],
 	): readonly [WorkflowInterface, number, WorkflowError | undefined] {
-		const [folded, refusal] = entries.reduce<
-			readonly [WorkflowSnapshot, WorkflowError | undefined]
-		>(
+		const [fold, refusal] = entries.reduce<readonly [WorkflowSnapshot, WorkflowError | undefined]>(
 			(state, entry) => (state[1] === undefined ? this.#replay(state[0], entry) : state),
 			[base, undefined],
 		)
-		const workflow = new Workflow(folded, { lifecycle: this.#lifecycle, now: this.#now })
-		return [workflow, folded.sequence, refusal]
+		const workflow = new Workflow(fold, { lifecycle: this.#lifecycle, now: this.#now })
+		return [workflow, fold.sequence, refusal]
 	}
 
 	#replay(
 		snapshot: WorkflowSnapshot,
 		entry: WorkflowEntry,
 	): readonly [WorkflowSnapshot, WorkflowError | undefined] {
-		const folded = matchesStructural(entry.event)
+		const outcome = matchesStructural(entry.event)
 			? this.#readmit(snapshot, entry)
 			: foldEntry(snapshot, entry, this.#lifecycle)
-		return folded.success ? [folded.value, undefined] : [snapshot, folded.error]
+		return outcome.success ? [outcome.value, undefined] : [snapshot, outcome.error]
 	}
 
 	// Re-admits one structural edit through the entity that owns it, over a tree stamped at the entry time.
@@ -615,8 +619,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		snapshot: WorkflowSnapshot,
 		entry: WorkflowEntry,
 	): Result<WorkflowSnapshot, WorkflowError> {
-		const gap = buildSequenceFailure(snapshot, entry)
-		if (gap !== undefined) return gap
+		if (!matchesSequence(snapshot, entry)) return buildSequenceFailure(snapshot, entry)
 		const replay = attempt(() => {
 			const tree = new Workflow(snapshot, {
 				lifecycle: this.#lifecycle,
@@ -680,6 +683,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 	// Admits a recovered tree through the `RUN_ADMISSIONS` table, reading a `running` tree as ready;
 	// a tree whose journal did not replay settles with its refusal and starts nothing.
 	#adopt(
+		durability: Pick<WorkflowPersistenceOptions, 'storage' | 'owner'>,
 		workflow: WorkflowInterface,
 		sequence: number,
 		refusal: WorkflowError | undefined,
@@ -687,27 +691,24 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		if (refusal !== undefined) {
 			return Promise.resolve(buildWorkflowResult(workflow, false, buildFault('initial', refusal)))
 		}
-		const admitted = this.#assess(workflow, workflow.snapshot(), true, undefined, false)
-		const admission = this.#lifecycle.admit({ ...admitted, aborted: false })
+		const assessment = this.#assess(workflow, workflow.snapshot(), true, undefined, false)
+		const admission = this.#lifecycle.admit({ ...assessment, aborted: false })
 		// A tree that already reads terminal crashed after its final entry, so its claim only retires its job.
-		const retired = admitted.tree === 'terminal' && admitted.claim === 'claimed'
+		const retired = assessment.tree === 'terminal' && assessment.claim === 'claimed'
 		if (!admission.admitted && !retired) {
-			const message = this.#describe(workflow, admission.rule, admitted, undefined, true)
+			const message = this.#describe(workflow, admission.rule, assessment, undefined, true)
 			return Promise.resolve(buildWorkflowResult(workflow, false, buildFault('initial', message)))
 		}
 		const run = createAbort({ id: workflow.id })
 		const settlement = this.#enroll(workflow, run, run.signal)
-		const persistence = this.#bind(workflow, sequence)
-		if (persistence !== undefined) {
-			void this.#claim(
-				workflow,
-				persistence,
-				{ event: 'restore', path: [] },
-				retired
-					? this.#retire.bind(this, workflow)
-					: this.#reopen.bind(this, workflow, admission.stopped),
-			)
-		}
+		void this.#claim(
+			workflow,
+			this.#bind(workflow, sequence, durability),
+			{ event: 'restore', path: [] },
+			retired
+				? this.#retire.bind(this, workflow)
+				: this.#reopen.bind(this, workflow, admission.stopped),
+		)
 		return settlement
 	}
 
@@ -809,7 +810,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		})
 	}
 
-	#watch(workflow: WorkflowInterface, folded: AbortSignal): void {
+	#watch(workflow: WorkflowInterface, signal: AbortSignal): void {
 		const pause = this.#pace.bind(this, workflow, 'pause')
 		const resume = this.#pace.bind(this, workflow, 'resume')
 		const stop = this.#stop.bind(this, workflow)
@@ -819,7 +820,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		workflow.emitter.on('resume', resume)
 		workflow.emitter.on('add', observe)
 		workflow.emitter.on('remove', forget)
-		folded.addEventListener('abort', stop, { once: true })
+		signal.addEventListener('abort', stop, { once: true })
 		this.#subscriptions.set(workflow, [
 			this.#listen(workflow),
 			() => {
@@ -827,7 +828,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 				workflow.emitter.off('resume', resume)
 				workflow.emitter.off('add', observe)
 				workflow.emitter.off('remove', forget)
-				folded.removeEventListener('abort', stop)
+				signal.removeEventListener('abort', stop)
 			},
 		])
 		for (const phase of workflow.phases.phases()) this.#observe(phase)

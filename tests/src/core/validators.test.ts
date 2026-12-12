@@ -22,6 +22,7 @@ import {
 	createInMemoryWorkflowJournalStore,
 	createInMemoryWorkflowSnapshotStore,
 	createInMemoryWorkflowStorage,
+	isBulkStore,
 	isWorkflowStorage,
 } from '@src/core'
 import {
@@ -1717,6 +1718,42 @@ describe('isWorkflowRegistry', () => {
 		const { proxy, revoke } = Proxy.revocable({ compile: () => null }, {})
 		revoke()
 		expect(isWorkflowRegistry(proxy)).toBe(false)
+	})
+})
+
+describe('isBulkStore', () => {
+	it('accepts the in-memory journal and job stores and a store whose members sit on a prototype', () => {
+		const storage = createInMemoryWorkflowStorage()
+		expect([
+			isBulkStore(storage.journal),
+			isBulkStore(storage.jobs),
+			isBulkStore(
+				Object.create({ save: Math.abs, load: Math.abs, remove: Math.abs, clear: Math.abs }),
+			),
+		]).toStrictEqual([true, true, true])
+	})
+
+	it.for<[string, unknown]>([
+		['a snapshot store', createInMemoryWorkflowSnapshotStore()],
+		['a store without a `save` member', { load: Math.abs, remove: Math.abs, clear: Math.abs }],
+		['a store without a `load` member', { save: Math.abs, remove: Math.abs, clear: Math.abs }],
+		['a store without a `remove` member', { save: Math.abs, load: Math.abs, clear: Math.abs }],
+		['a store without a `clear` member', { save: Math.abs, load: Math.abs, remove: Math.abs }],
+		[
+			'a store whose `load` member is no function',
+			{ save: Math.abs, load: 'load', remove: Math.abs, clear: Math.abs },
+		],
+		[
+			'a store whose `load` accessor throws',
+			Object.defineProperty(
+				{ save: Math.abs, remove: Math.abs, clear: Math.abs },
+				'load',
+				UNREADABLE,
+			),
+		],
+		['a null value', null],
+	])('rejects %s', ([, value]) => {
+		expect(isBulkStore(value)).toBe(false)
 	})
 })
 

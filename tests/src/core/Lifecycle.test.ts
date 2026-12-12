@@ -261,7 +261,7 @@ describe('Lifecycle', () => {
 			])
 		})
 
-		it('ends a pending task on skip and stop without running it', () => {
+		it('ends a pending task on the `skip` and `stop` events without running it', () => {
 			const lifecycle = new Lifecycle()
 			expect(
 				(['skip', 'stop'] as const).map((event) =>
@@ -326,7 +326,7 @@ describe('Lifecycle', () => {
 			{ from: 'pending', event: 'start', retryable: Number.NaN },
 			null,
 			'pending',
-		])('throws an `INVARIANT` error naming the method for the subject %j', (subject) => {
+		])('throws an `INVARIANT` error naming the method for the subject %s', (subject) => {
 			const lifecycle = new Lifecycle()
 			expect(() => Reflect.apply(lifecycle.transition, lifecycle, [subject])).toThrow(
 				expect.objectContaining({
@@ -339,7 +339,7 @@ describe('Lifecycle', () => {
 	})
 
 	describe('derive', () => {
-		it('derives pending for a phase whose tasks never started', () => {
+		it('derives the `pending` status for a phase whose tasks never started', () => {
 			const lifecycle = new Lifecycle()
 			expect(
 				lifecycle.derive({
@@ -353,7 +353,7 @@ describe('Lifecycle', () => {
 			).toStrictEqual({ status: 'pending', rule: 'statusDerivation-1' })
 		})
 
-		it('derives running for a started phase with an open task even after a failure', () => {
+		it('derives the `running` status for a started phase with an open task even after a failure', () => {
 			expect(
 				new Lifecycle().derive({
 					level: 'phase',
@@ -366,7 +366,7 @@ describe('Lifecycle', () => {
 			).toStrictEqual({ status: 'running', rule: 'statusDerivation-2' })
 		})
 
-		it('ranks failed over stopped over completed over skipped for a closed phase', () => {
+		it('ranks the `failed`, `stopped`, `completed`, and `skipped` statuses in that order for a closed phase', () => {
 			const lifecycle = new Lifecycle()
 			expect(
 				[
@@ -385,7 +385,7 @@ describe('Lifecycle', () => {
 			])
 		})
 
-		it('derives failed for a halted workflow whatever its other flags', () => {
+		it('derives the `failed` status for a halted workflow whatever its other flags', () => {
 			const lifecycle = new Lifecycle()
 			const halted = PRESENCE_SUBJECTS.filter(
 				(presence) => presence.level === 'workflow' && presence.halted,
@@ -427,7 +427,7 @@ describe('Lifecycle', () => {
 			},
 			{ level: 'workflow', started: true, open: true, stopped: false, completed: false },
 			{ level: 'task', started: true, open: true, stopped: false, completed: false },
-		])('throws an `INVARIANT` error naming the method for the presence %j', (presence) => {
+		])('throws an `INVARIANT` error naming the method for the presence %s', (presence) => {
 			const lifecycle = new Lifecycle()
 			expect(() => Reflect.apply(lifecycle.derive, lifecycle, [presence])).toThrow(
 				expect.objectContaining({

@@ -168,6 +168,7 @@ describe('src core entry', () => {
 				'matchesRunBounds',
 				'rejectFailure',
 				'wrapPoolError',
+				'isBulkStore',
 				'isWorkflowStorage',
 				// === Persistence
 				'JOURNAL_RETRIES',
@@ -185,6 +186,7 @@ describe('src core entry', () => {
 				'foldTaskEntry',
 				'inferCheckpoint',
 				'matchesRetryableRefusal',
+				'matchesSequence',
 				'matchesStructural',
 				'normalizeSnapshot',
 				'phaseSnapshotToDefinition',
