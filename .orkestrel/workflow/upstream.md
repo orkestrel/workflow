@@ -17,20 +17,20 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 | ID | Owner | Finding | Status |
 | --- | --- | --- | --- |
 | UP1 | `@orkestrel/contract` | `cloneJSONValue` drops the underlying fault, so a store fault never reaches an `open` caller | open |
-| UP2 | `@orkestrel/contract` | no guard-taking clone returns `T`, so the four tables stay hand-frozen | open |
+| UP2 | `@orkestrel/contract` | no guard-taking clone returns `T`, so the four tables stay hand-frozen | landed on `claude/workflow-upstream` at `d7c3840` and `f6ae755` on contract (unpublished) |
 | UP3 | `@orkestrel/contract` | no uniqueness fault, so admission scans repeated ids itself | open |
 | UP4 | `@orkestrel/reason` | a matrix `yes` cell compiles to the string `'yes'`, which the parity test maps to `true` | open (owner to confirm) |
 | UP5 | `@orkestrel/reason` | a conclusion cannot assert boolean `false` | closed (option 1B) |
 | UP6 | `@orkestrel/interpret` | `Narrator.audit` reports 16 label gaps without a caller glossary; the family entry (D9) waits | info |
 | UP7 | `@orkestrel/emitter` | no teardown hook, so the `destroy` order between emitters is unobservable | open |
-| UP8 | `@orkestrel/queue` | the queue reports no attempt number, so the runner derives one | info |
+| UP8 | `@orkestrel/queue` | the queue reports no attempt number, so the runner derives one | landed on `claude/workflow-upstream` at `57c6cbe` on queue (unpublished) |
 | UP9 | `@orkestrel/database` | the JSON driver is one process per file and rewrites the whole document on each write | info |
 | UP10 | `@orkestrel/database` | the IndexedDB driver has no measured claim exclusion across tabs | open |
 | UP11 | database-family campaign | its `.orkestrel` records are not on any reachable branch | open (you) |
 | UP12 | `@orkestrel/database` | the journal batch gap (DW1): ruled out, one transition is one entry | closed |
 | UP27 | `@orkestrel/database` | driver readings: `-0`, busy `open()`, full scans on range reads, JSON growth 2.58 | info |
-| UP28 | `@orkestrel/database` | a `CONFLICT` from a root operation during a transaction might read as a lost claim | open (probe read 2026-12-12; hazard confirmed) |
-| UP13 | `@orkestrel/scaffold` | the vendored brief guide still lists `Task`, so the offline policy test reads one red | waiting |
+| UP28 | `@orkestrel/database` | a `CONFLICT` from a root operation during a transaction might read as a lost claim | landed on `claude/workflow-upstream` at `bd83857` on database (unpublished) |
+| UP13 | `@orkestrel/scaffold` | the vendored brief guide still lists `Task`, so the offline policy test reads one red | landed on `claude/workflow-upstream` at `806fb19` on scaffold (unpublished) |
 | UP14 | `@orkestrel/scaffold` | `scaffold surface` reports a hard-linked file as "not readable text" | open |
 | UP15 | `@orkestrel/scaffold` | `scaffold surface` reads no name from `tests/setup.ts` | info |
 | UP16 | `@orkestrel/scaffold` | `policy/no-mocking` bans `vi.stubGlobal`, and no rule names the way to test an absent host global | open |
@@ -44,26 +44,26 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 | UP24 | `@orkestrel/brief` | `Task` renamed to `Directive` in 0.0.32 | closed |
 | UP25 | consumers | `toolbox` (deferred), `supervisor`, and `taverna` follow the packages | info |
 | UP26 | `@orkestrel/pool`, `@orkestrel/queue`, `@orkestrel/timeout` | the readings `wf-runner-core` owes | open (pending) |
-| UP29 | `@orkestrel/queue` | a handler's promise resolves a few microtask hops before the queue releases the live entry id, so a caller that awaits the handler then re-adds the id is refused as a duplicate | open |
-| UP30 | `@orkestrel/timeout` | a `Timeout` aborts its signal with no reason, so a consumer cannot tell a deadline abort from another abort | open |
+| UP29 | `@orkestrel/queue` | a handler's promise resolves a few microtask hops before the queue releases the live entry id, so a caller that awaits the handler then re-adds the id is refused as a duplicate | landed on `claude/workflow-upstream` at `57c6cbe` and `99ad3ff` on queue (unpublished) |
+| UP30 | `@orkestrel/timeout` | a `Timeout` aborts its signal with no reason, so a consumer cannot tell a deadline abort from another abort | landed on `claude/workflow-upstream` at `9cda523` on timeout (unpublished) |
 | UP31 | `@orkestrel/budget` | `start()` replaces the signal, so one budget cannot serve two in-flight requests | info |
 | UP32 | `@orkestrel/pool` | `destroy` disposes a leased record along with idle ones, so a destroy count cannot show a lease leak | info |
-| UP33 | `@orkestrel/database` | a range read compiles its upper bound as `("id" <= ? OR "id" IS NULL)`, so SQLite searches the index from the lower bound to the end of the table | open |
-| UP35 | `@orkestrel/contract` | a missing required option reads with its key path and no expected shape, so every required mount field shares the gap | open |
+| UP33 | `@orkestrel/database` | a range read compiles its upper bound as `("id" <= ? OR "id" IS NULL)`, so SQLite searches the index from the lower bound to the end of the table | landed on `claude/workflow-upstream` at `bd83857` on database (unpublished) |
+| UP35 | `@orkestrel/contract` | a missing required option reads with its key path and no expected shape, so every required mount field shares the gap | landed on `claude/workflow-upstream` at `f6ae755` on contract (unpublished) |
 | UP34 | `@orkestrel/queue` | `restore()` swallows the promises of the entries it re-adds, and `stop`, `abort`, `clear`, `destroy`, and a settled entry remove the stored job, so a durable caller must re-enqueue by itself and read the job store once | info |
 | UP36 | `@orkestrel/agent` | the trial branch on the agent origin: the distribution gate, the transitive layer law, the duplicate `pool`, and the stale guide and prose lines | open (this campaign, R12 revised) |
 | UP37 | `@orkestrel/agent` | the built `agent` declarations carry eight lines of workflow type names, with no export name change | info |
 | UP38 | dependents | the published packages with a runtime edge to `workflow` or `agent`, and what each owes after the republish | open |
 | UP39 | `@orkestrel/toolbox` | the migration list for the three removed workflow names and the per-run `store` option | deferred (user, 2026-12-12) |
 | UP40 | `@orkestrel/database` | the SQLite driver ships a busy timeout of 0, so a second writer process on one file meets unbounded immediate refusals | info |
-| UP41 | `@orkestrel/contract` | `resolveOptionFields` costs 15.8 µs per runner construction and 19.9 to 37.9 µs per controller bag | open |
+| UP41 | `@orkestrel/contract` | `resolveOptionFields` costs 15.8 µs per runner construction and 19.9 to 37.9 µs per controller bag | landed on `claude/workflow-upstream` at `68d0199` on contract (unpublished) |
 | UP42 | `@orkestrel/agent` | agent-side performance readings: `scanJobTree` per attempt, the `#spawned` copy, and the per-batch construction cost | info |
 | UP43 | `@orkestrel/contract` | the `publicDoors` registry in `tests/setup.ts` documents itself as the complete list of public doors but omits `resolveOptions`, `refuseValue`, `optionFaultToError`, `requiredOption`, `pickDefined`, `contain`, and `cloneJSONValueAs`, and no test checks completeness | deferred |
 | UP44 | `@orkestrel/contract` | `resolveOptionFields` throws a raw `TypeError` when `Object.prototype.get` or `set` is polluted and a source is supplied | deferred |
 | UP45 | `@orkestrel/database` | readings from the `wf-up-d` round: the weak settled-scope leg, the inline SQLite codes, and a `NOT NULL` failure read as `CONFLICT` | info |
-| UP46 | `@orkestrel/database` | a `table.add` migration step runs `CREATE TABLE IF NOT EXISTS` and adopts a table that already exists outside the stored schema without `#validateTable`, so a required column can hold `NULL` and the bare bound of UP33 then misses that row | open (unit `wf-up-d2`) |
+| UP46 | `@orkestrel/database` | a `table.add` migration step runs `CREATE TABLE IF NOT EXISTS` and adopts a table that already exists outside the stored schema without `#validateTable`, so a required column can hold `NULL` and the bare bound of UP33 then misses that row | landed on `claude/workflow-upstream` at `3e88427` (unpublished) |
 
-**Landed on branch `claude/workflow-upstream` (2026-12-12; unpublished, unpinned in this package until the release visit).** `@orkestrel/contract`: UP2 (`cloneJSONValueAs`), UP35 (the `; expected` suffix), and UP41 (the `resolveOptionFields` speed-up, 70 to 82 percent per call on five loads in one solo window) at `d7c3840`, `f6ae755`, and `68d0199`. `@orkestrel/queue`: UP8 (`QueueContext.attempt`) and UP29 (the id-live contract, documented and pinned) at `57c6cbe` and `99ad3ff`. `@orkestrel/timeout`: UP30 (`TimeoutError` reason) at `9cda523`. `@orkestrel/database`: UP28 (`context.duplicate`) and UP33 (a bare bound on a required column, same rows) at `bd83857`. `@orkestrel/scaffold`: UP13 (the `brief` mirror at 0.0.32) at `806fb19`. Not applied by ruling: UP1, UP4, UP7, UP26, UP40 (by design), UP3, UP14, UP16, UP18, UP19, UP20, UP22 (deferred).
+**Landed on branch `claude/workflow-upstream` (2026-12-12; unpublished, unpinned in this package until the release visit).** `@orkestrel/contract`: UP2 (`cloneJSONValueAs`), UP35 (the `; expected` suffix), and UP41 (the `resolveOptionFields` speed-up, 70 to 82 percent per call on five loads in one solo window) at `d7c3840`, `f6ae755`, and `68d0199`. `@orkestrel/queue`: UP8 (`QueueContext.attempt`) and UP29 (the id-live contract, documented and pinned) at `57c6cbe` and `99ad3ff`. `@orkestrel/timeout`: UP30 (`TimeoutError` reason) at `9cda523`. `@orkestrel/database`: UP28 (`context.duplicate`) and UP33 (a bare bound on a required column, same rows) at `bd83857`, and UP46 (`table.add` validates an existing table) at `3e88427`. `@orkestrel/scaffold`: UP13 (the `brief` mirror at 0.0.32) at `806fb19`. Not applied by ruling: UP1, UP4, UP7, UP26, UP40 (by design), UP3, UP14, UP16, UP18, UP19, UP20, UP22 (deferred).
 
 ## Action list by owner
 
@@ -346,7 +346,8 @@ This list orders every open item by what an owner can do with it, so you can tak
 - **Premise correction (UP33).** The pinned `age` case in the compiler tests names a required column, so the unit restated it as the bare form and pins the nullable `meta` column as the kept-term case.
 - **Close by.** Run `#validateTable` against the step's schema on `table.add` and refuse a mismatch, with a failing-first driver test.
 - **Then change here.** Nothing; this package never calls `stamp`.
-- **Status.** `open`; unit `wf-up-d2`.
+- **Reading 2026-12-12 (`wf-up-d` round 3).** On the unfixed source a physical `logs` table with a nullable `value` column holding `NULL` in one row, plus a `table.add` of a schema that declares `value` required, migrated without refusal, and a `below 10` read returned only the row with a value, where the core engine over a scan returned both rows. After the fix `#applyPlan` in `src/server/drivers/SQLiteDriver.ts` runs `#validateTable` on each `table.add` step before its DDL, so a mismatch raises the `DRIVER` error that `open` raises (`context.aspect`) and the plan rolls back; a `table.add` over a missing table and over a matching table still pass. The same round pins the two-sided plan (`SEARCH ... USING INDEX ... (position>? AND position<?)`) on a required indexed column, and the optional column reads a `MULTI-INDEX OR` plan with a second arm that searches for the `NULL` case.
+- **Status.** `landed` on branch `claude/workflow-upstream` at `3e88427` (unpublished; the release visit publishes `@orkestrel/database`).
 
 ## `@orkestrel/scaffold`
 
