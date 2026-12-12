@@ -70,6 +70,8 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 
 **Landed on branch `claude/workflow-upstream` (2026-12-12; unpublished, unpinned in this package until the release visit).** `@orkestrel/contract`: UP2 (`cloneJSONValueAs`), UP35 (the `; expected` suffix), and UP41 (the `resolveOptionFields` speed-up, 70 to 82 percent per call on five loads in one solo window) at `d7c3840`, `f6ae755`, and `68d0199`. `@orkestrel/queue`: UP8 (`QueueContext.attempt`) and UP29 (the id-live contract, documented and pinned) at `57c6cbe` and `99ad3ff`. `@orkestrel/timeout`: UP30 (`TimeoutError` reason) at `9cda523`. `@orkestrel/database`: UP28 (`context.duplicate`) and UP33 (a bare bound on a required column, same rows) at `bd83857`, UP46 (`table.add` validates an existing table) at `3e88427`, and UP9 and UP10 (the JSON one-process rule and the IndexedDB connection claim, each with a case and one guide sentence) at `85013cb`. `@orkestrel/scaffold`: UP13 (the `brief` mirror at 0.0.32) at `806fb19`. Not applied by ruling: UP1, UP4, UP7, UP26, UP40 (by design), UP3, UP14, UP16, UP18, UP19, UP20, UP22 (deferred).
 
+**Carried to the owners' roadmaps (2026-12-12; unpublished branch commits).** `@orkestrel/scaffold` `ROADMAP.md` items 219 to 232 at `c3cf89c` on `claude/workflow-upstream`: UP14 (219), UP16 (220), UP18 (221), UP19 (222), UP20 (223), UP22 (224), the UP49 leftovers (225 the `pins` subject match, 226 the agent-session reporter), UP51 (227), UP45 (228), UP47 (229), UP48 (230), the `BudgetError` shape (231, owner budget), and V1 with V2 (232, owner the user); item 131 names `FlowPacer.yield` and no longer claims a `MessageChannel` backend in the workflow documentation. `@orkestrel/contract` `ROADMAP.md` items 4 (UP43, with an eighth omitted name, `resolveOptionFields`) and 5 (UP44) at `3993e50`. UP49's classes (a) to (e) are fixed on the scaffold branch in `6dc39ad`. UP50 (`train`) has no roadmap item; its owner reads the ledger entry.
+
 ## Action list by owner
 
 This list orders every open item by what an owner can do with it, so you can take one block into one session. The fix location names the file or member in the owner package as the entry reads it (a dist line is a reading of the version the entry names, not a source line); the change-here column names the files in this package that follow the fix. Each entry later in this file holds the evidence.
@@ -531,7 +533,7 @@ The Orchestrator's interim ruling follows each reading, so you can overrule it w
   3. A source directory inside another git checkout records that checkout's `HEAD` as its source commit, so `--status` later reads `moved` for every pin when that checkout advances (6 drifts, exit 3, each `moved` only).
   4. `--pin` rewrites `dependencies` and `devDependencies` and never `peerDependencies`, and the generated distribution consumer carries no overrides, so a distribution test cannot read a pin.
 - **Reading.** `lane.js` refuses the brief's `--cap 900` under `--role opus` (the unit cap is 300 s) and defaults its role to `orchestrator` when none is set; the charter says to stop at `T1` while a brief can assign `T2` to `T4` readings.
-- **Owner action.** Rule each behavior in a scaffold roadmap item (the `wf-carriers` unit appends them after UP22 and UP49), or document each as designed.
+- **Owner action.** Rule each behavior, or document each as designed; scaffold `ROADMAP.md` item 227 carries the four (`c3cf89c` on `claude/workflow-upstream`).
 - **Status.** open (`@orkestrel/scaffold`).
 
 ## `@orkestrel/brief` and consumers
