@@ -30,7 +30,7 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 | UP12 | `@orkestrel/database` | the journal batch gap (DW1): ruled out, one transition is one entry | closed |
 | UP27 | `@orkestrel/database` | driver readings: `-0`, busy `open()`, full scans on range reads, JSON growth 2.58 | info |
 | UP28 | `@orkestrel/database` | a `CONFLICT` from a root operation during a transaction might read as a lost claim | landed on `claude/workflow-upstream` at `bd83857` on database (unpublished) |
-| UP13 | `@orkestrel/scaffold` | the vendored brief guide still lists `Task`, so the offline policy test reads one red | landed on `claude/workflow-upstream` at `806fb19` on scaffold (unpublished) |
+| UP13 | `@orkestrel/scaffold` | the vendored brief guide still lists `Task`, so the offline policy test reads one red | published as scaffold 0.0.163 on 2026-12-12 (its `dist/host/guides/brief.md` lists `Directive` 39 times and no `Task` row); closes after this package bumps the development dependency and `tests/policy.test.ts` reads green |
 | UP14 | `@orkestrel/scaffold` | `scaffold surface` reports a hard-linked file as "not readable text" | open |
 | UP15 | `@orkestrel/scaffold` | `scaffold surface` reads no name from `tests/setup.ts` | info |
 | UP16 | `@orkestrel/scaffold` | `policy/no-mocking` bans `vi.stubGlobal`, and no rule names the way to test an absent host global | open |
