@@ -59,6 +59,69 @@ Every unit that reports a cross-package finding appends an entry. The Orchestrat
 | UP41 | `@orkestrel/contract` | `resolveOptionFields` costs 15.8 µs per runner construction and 19.9 to 37.9 µs per controller bag | open |
 | UP42 | `@orkestrel/agent` | agent-side performance readings: `scanJobTree` per attempt, the `#spawned` copy, and the per-batch construction cost | info |
 
+## Action list by owner
+
+This list orders every open item by what an owner can do with it, so you can take one block into one session. The fix location names the file or member in the owner package as the entry reads it (a dist line is a reading of the version the entry names, not a source line); the change-here column names the files in this package that follow the fix. Each entry later in this file holds the evidence.
+
+### Blocks the release
+
+| ID | Owner and fix location | Issue | Change here after the fix | Other downstream |
+| --- | --- | --- | --- | --- |
+| UP13 | `@orkestrel/scaffold`: the vendored `dist/host/guides/brief.md` (release a scaffold that vendors the `@orkestrel/brief` 0.0.32 guide) | `scaffold surface --offline` reads `Task` and `isTask` as collisions with `brief`, so `test:policy` fails and `prepublishOnly` refuses | bump the `@orkestrel/scaffold` development dependency; rerun `tests/policy.test.ts` (the `surface` assertion on `src/core/Task.ts`); `src/core/validators.ts` holds `isTask` | none |
+
+### A fix deletes a workaround in this package
+
+| ID | Owner and fix location | Issue | Change here after the fix | Other downstream |
+| --- | --- | --- | --- | --- |
+| UP1 | `@orkestrel/contract`: `cloneJSONValue` | a throwing traversal rejects with `ContractError` code `clone` and no `cause`, so a store fault never reaches the caller of `WorkflowManager.open` | assert the exact fault in `tests/src/core/WorkflowManager.test.ts:275`; the wrap sites `src/core/cloners.ts:30,67,103` and `src/core/helpers.ts:1101` keep the clone failure as `cause` | none read |
+| UP2 | `@orkestrel/contract`: a guard-taking clone that returns `T` | the four tables stay hand-frozen because `cloneJSONValue` returns `JSONValue` (`TS2322` on a typed table) | rebuild the tables on the reason builders: `src/core/constants.ts` lines 166, 1061, 1410, 1713; compare by deep equality; deferral D11 | none read |
+| UP3 | `@orkestrel/contract`: the fault vocabulary | no uniqueness fault for a repeated id | delete the local scan in `src/core/helpers.ts:341-364,421-444` and read the fault at `src/core/factories.ts:97` | none read |
+| UP35 | `@orkestrel/contract`: `resolveOptions` and `resolveOptionFields`, the `missing` fault | a missing required option names its key path and no expected shape (`documentation.md` line 59 asks for both) | pass the shape through `buildWorkflowOptionError` in `src/core/helpers.ts` for the constructors of `Workflow`, `Phase`, `Task`, `WorkflowManager`, `WorkflowPersistence`, and `WorkflowRunner` | each package that builds constructor refusals on the same helpers reads the same gap (not read here) |
+| UP41 | `@orkestrel/contract`: `resolveOptionFields` (frames `iterateIndices`, `buildChildPath`, `readValue.subject`) | 15.8 µs per `FlowRunner` construction and 19.9 to 37.9 µs per controller bag | none: rerun the construction and B1 and B3 cells against the release | `agent` builds one `FlowRunner` per delegate batch, so every `agent` batch pays it; every contract-resolved constructor in the fleet shares the cost |
+| UP4 | `@orkestrel/reason` compiler or the scaffold `orkestrel-matrix` skill (owner unconfirmed) | a matrix `yes` cell compiles to the string `'yes'` | delete the `'yes'` to `true` mapping at `tests/tree.test.ts:783` and the inverse at `tests/tree.test.ts:70-73` | `tests/fixtures/matrices/*.md` |
+| UP7 | `@orkestrel/emitter` | no teardown hook, so the `destroy` order between emitters is unobservable | extend the case at `tests/src/core/Workflow.test.ts:415`; `src/core/Workflow.ts` `destroy` | none read |
+| UP8 | `@orkestrel/queue` | a queue attempt carries no number, so the runner derives it | delete `generateAttempts` in `src/core/helpers.ts` and `#attempts` in `src/core/FlowRunner.ts` | none read |
+| UP29 | `@orkestrel/queue` 0.0.31: `dist/src/core/index.js` lines 794-797, 873-884, 953-958 (the release of the live id) and 447-450 (the duplicate refusal) | a handler's promise resolves about three microtask hops before the queue releases the live entry id, so a caller that adds the same id again is refused | none if the runner keeps settling from the entry promise (`src/core/WorkflowRunner.ts`, the run-queue entry id is the workflow id); until then an `execute` of a held id rejects `CLAIM` with `runAdmission-7`, and the `execute` TSDoc states it | `agent` and any caller that re-adds an id after awaiting its handler |
+| UP30 | `@orkestrel/timeout`: `dist/src/core/index.js` line 186 | a deadline aborts the signal with no `reason` | read the reason in place of the origin projection in `src/core/WorkflowRunner.ts` (the `TaskFailure` message for an expired attempt) | every consumer that must tell a deadline from another abort |
+| UP28 | `@orkestrel/database`: the `CONFLICT` raised by a root-table `add` | a transaction-scope `CONFLICT` and a duplicate-key `CONFLICT` carry no distinguishing `code` or `context` field on the JSON and SQLite drivers (confirmed 2026-12-12) | map only the duplicate-key `CONFLICT` to `CLAIM` in `src/core/stores/DatabaseWorkflowJournalStore.ts` (`save`) and `src/core/helpers.ts` `buildClaimError` | any caller that maps `CONFLICT` to a lost claim |
+| UP33 | `@orkestrel/database` 0.0.35: the SQLite range statement | the upper bound compiles to `("id" <= ? OR "id" IS NULL)`, so the engine can search from the lower bound to the end of the table | `src/core/helpers.ts` `buildEntryQuery`; the rows-read case in `tests/src/core/stores/DatabaseWorkflowJournalStore.test.ts` | every ranged read on SQLite |
+
+### An owner can answer or document, with no change here
+
+| ID | Owner | Issue | Where it bites here |
+| --- | --- | --- | --- |
+| UP40 | `@orkestrel/database` | the SQLite driver ships a busy timeout of 0, so a second writer process on one file meets unbounded immediate refusals (a `timeout` of 1000 ms read 0 refusals) | `JOURNAL_RETRIES` (K33), the guide caveat, deferral D6 |
+| UP27 | `@orkestrel/database` | `-0` reads back as `0`; `open()` refuses overlapping calls as busy; the memory and JSON drivers scan every row on a range read; JSON growth 2.58 on doubling | `tests/src/core/stores/DatabaseWorkflowJournalStore.test.ts`, `.bench.ts`, `tests/src/server/integration.test.ts` |
+| UP9 | `@orkestrel/database` | state in the guide that the JSON driver is one process per file and rewrites its document on each write | plan Claims 3 and Exclusions |
+| UP10 | `@orkestrel/database` | no measured claim exclusion across IndexedDB tabs | plan § Supported hosts; `wf-indexeddb-instrument` and `wf-verify` read it |
+| UP11 | you | the database family `.orkestrel` records are on no reachable branch | plan § Database campaign tenets |
+| UP34 | `@orkestrel/queue` | `restore()` swallows entry promises, and `stop`, `abort`, `clear`, `destroy`, and a settled entry remove the stored job | `src/core/WorkflowRunner.ts` (`restore`, `destroy`), `src/core/WorkflowPersistence.ts` |
+| UP31 | `@orkestrel/budget` | one budget serves one in-flight request (`start()` re-arms the signal) | the budget registry in `src/core/WorkflowRunner.ts` |
+| UP32 | `@orkestrel/pool`: `dist/src/core/index.js` line 339 | `destroy` disposes leased records, so a destroy count cannot show a lease leak | the lease cases in `tests/src/core/WorkflowRunner.test.ts` |
+| UP26 | `@orkestrel/pool`, `@orkestrel/queue`, `@orkestrel/timeout` | readings the runner unit owes, and the pool `min` hang that `wf-perf-probe` reads (`guides/pool.md` lines 113 and 114) | `src/core/WorkflowRunner.ts` |
+| UP6 | `@orkestrel/interpret` | `Narrator.audit` reports 16 label gaps without a glossary; the family entry (D9) waits for your acceptance | `tests/tree.test.ts:1154-1170` |
+
+### scaffold rule and tool items
+
+| ID | Fix location in `@orkestrel/scaffold` | Issue | Where it bites here |
+| --- | --- | --- | --- |
+| UP14 | `dist/src/server/index.js:1157` (`readFileHex`) | a hard-linked manifest reads as "not readable text" and breaks every `scaffold surface` run | probe trees that hard-link `node_modules` |
+| UP16 | the template `vite.config.ts` (a browser setup project) and a rule that names the way to test an absent host global | `policy/no-mocking` bans `vi.stubGlobal` and no rule names the sanctioned form | `tests/setupBrowser.ts`, `tests/src/browser/*Pacer.test.ts`, `tests/src/server/NodePacer.test.ts` |
+| UP18 | `.claude/rules/typescript.md` against the `array-simple` lint rule | the rule text says `readonly T[]` and the lint gate refuses it | `src/core/constants.ts:100` |
+| UP19 | `architecture.md`, `names.md`, `typescript.md`, `documentation.md`, `writing.md` | seven rule readings the audits could not settle, each with an interim ruling | the faces and every `@example` and doc block |
+| UP20 | `policy/no-test-helper` | repeated inline test infrastructure passes the rule | `tests/src/server/NodePacer.test.ts:173-188`, `tests/src/browser/BrowserPacer.test.ts:253-268`, `IdlePacer.test.ts:218-233`, `FramePacer.test.ts:218-233`, `tests/src/core/HostOperation.test.ts:160-180` |
+| UP22 | `lane.js` and the package template | an untracked `releases/` folder, progress files under `tmp/runs/`, and one `--solo` window per 1800 s | the Stop hook, every timing unit |
+| UP15, UP17, UP21 | `scaffold surface` (names in `tests/setup.ts`), the `orkestrel-matrix` scanner (`owed` on single-outcome rows), `tests.md` (`rejects.toThrow('TEXT')` passes for `undefined`) | readings with no action owed | `tests/setup.ts`, `tests/fixtures/matrices/`, rejection assertions |
+
+### `agent`, the packages that depend on it, and the republish
+
+| ID | Package | Issue | Locations |
+| --- | --- | --- | --- |
+| UP23, UP36, UP37 | `@orkestrel/agent` (trial branch `claude/agent-on-workflow-reason`) | the migration to the `Flow*` trio, the `scheduler` to `pacer` rename (plan K41, the job field included), the distribution gate on a relative `file:` spec, the three `StudyAgentJudge` call sites for `ollama` ^0.0.53 and `study` ^0.0.39 (`studies/chat/sessions/StudyChatSession.ts`, `studies/memory/sessions/StudyMemorySession.ts`, `tests/studies/chat/integration.test.ts`), the guide mirror `guides/workflow.md`, and the stale workflow versions in the scaffold-owned `.claude/agents/orkestrel.md` lines 105 and 111 | `src/core/agents/types.ts` line 1306, `shapers.ts` line 42, `constants.ts` lines 191 and 259, `AgentFanout.ts` line 107, `helpers.ts` lines 771-773, `tests/setup.ts` lines 1177, 3508-3571, 15586, and `tests/src/core/agents/factories.test.ts` line 932 |
+| UP42 | `@orkestrel/agent` | `scanJobTree` per attempt, the `#spawned` copy per parent, and the per-batch runner construction cost (readings, no change owed) | `AgentFanout.ts` line 116 |
+| UP38 | `ollama` 0.0.53, `infer` 0.0.11, `study` 0.0.39, `train` 0.0.9 | each re-pins `agent`, re-runs its gates, bumps, and republishes in the order `wave.js --plan` derives at the visit; none needs a source edit, and none imports an eight-line changed `agent` declaration or any `@orkestrel/workflow` name; `ollama` is outside this session's GitHub scope, and `train`'s `infer` range trails the `infer` tip | `package.json` pins of each; the release order comes from `wave.js --plan` only |
+| UP39 | `@orkestrel/toolbox` 0.0.44 | deferred by you: five of its 12 imported names are absent (`createWorkflowContract`, `MAX_TIMER_MS`, `WorkflowStoreInterface`, `createInMemoryWorkflowStore`, and the per-run `store` option) | the table in UP39 |
+
 ## `@orkestrel/contract`
 
 ### UP1: `cloneJSONValue` drops the underlying fault
@@ -409,6 +472,7 @@ The Orchestrator's interim ruling follows each reading, so you can overrule it w
 ### UP26: `pool`, `queue`, and `timeout`
 
 - **Pending from `wf-runner-core`.** The error classes `@orkestrel/pool` acquire and release can reject with and the `WorkflowError` code each maps to; whether queue `pause` parks a phase without parking attempts already in flight; the exact queue `restore` and `drain` semantics the run queue needs; how the task silence window arms and clears its timer against the injected clock. Append each upstream defect the report names.
+- **Reading from `wf-perf-probe` (2026-12-12, run).** `@orkestrel/pool` with `min: 1` creates no record for a queued acquire, so a lease parks forever until the caller starts the pool (`guides/pool.md` lines 113 and 114 say so): a `WorkflowRunner` built with `pool: { create, min: 1, restarts: 0 }` hung on a one-task workflow in 10 of 10 runs, with 0 creates and 0 handler calls. The fix is in this package (`wf-fix-pool`: await `pool.start()` once before the first lease). Separately, `{ create, min: 0, restarts: 0 }` is refused at construction with `SCHEDULE` and the message "pool input is invalid"; whether `restarts: 0` with `min: 0` is a documented refusal is a question for the `@orkestrel/pool` owner (`tmp/probes/perf/probe/results/r1/pool-zero.json`).
 - **Source readings from `wf-perf-decide`, marked `unverified` (read from source, not run).** The queue `saveAttempt` await and the pool `#state` descriptor reads; neither rules a row.
 - **Pending from the faces audit.** `src/core/factories.ts` `createHostDelay` has no test that proves it clears its timer on abort (`tests/src/core/factories.test.ts:325-343`). This one belongs to this package, and the fix round carries it.
 
