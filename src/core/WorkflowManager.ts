@@ -36,11 +36,11 @@ import { Workflow } from './Workflow.js'
  * @remarks
  * - **Registry.** The `add` method mints a tree from a definition over the manager's shared
  *   evaluator and clock and overwrites an id already registered.
- * - **Open and save.** The `open` method resolves a registered id or hydrates one snapshot from
- *   the store; same-id misses share one read, and a later `add`, `remove`, or `clear` call wins
- *   over an earlier pending read, whether that read resolves or rejects. The `save` method
- *   captures a snapshot at invocation and writes same-id snapshots in invocation order. Without a
- *   store, the `open` method resolves registered ids only and the `save` method resolves `false`.
+ * - **Open and save.** The `open` method resolves a registered id or hydrates one snapshot from the
+ *   store; same-id misses share one read, and a later `add`, `remove`, or `clear` call wins over an
+ *   earlier pending read, whether that read resolves or rejects. The `save` method captures a
+ *   snapshot at invocation and writes same-id snapshots in invocation order. Without a store, the
+ *   `open` method resolves registered ids only and the `save` method resolves the `false` value.
  * - **Storage faults.** A store rejection reaches the caller as a `STORAGE` {@link WorkflowError}
  *   carrying the rejection as its `cause` property; a rejection that is already a
  *   {@link WorkflowError}, such as the `RESTORE` error of a corrupt row, passes unchanged.

@@ -6,7 +6,7 @@ import { isFunction } from '@orkestrel/contract'
  *
  * @param requestName - The name of the member that arms a callback and returns a numeric handle
  * @param clearName - The name of the member that withdraws the request a handle names
- * @returns The pair, or `undefined` when either member is absent or is not a function
+ * @returns The pair, or the `undefined` value when either member is absent or is not a function
  *
  * @example
  * ```ts

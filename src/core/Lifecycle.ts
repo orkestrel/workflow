@@ -151,7 +151,7 @@ export class Lifecycle implements LifecycleInterface {
 		return this.#find(this.#settlements, subject, 'settle')
 	}
 
-	// Refuses through `findSubjectAnswer` over no answers, so a refusal carries the sorted key's cause.
+	// Refuses through the `findSubjectAnswer` function over no answers, so a refusal carries the sorted key's cause.
 	#find<TResult>(
 		tables: ReadonlyArray<readonly [readonly string[], ReadonlyMap<string, TResult>]>,
 		subject: unknown,

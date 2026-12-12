@@ -228,7 +228,7 @@ export class FlowRunner<TInput, TResult> implements FlowRunnerInterface<TInput, 
 		return barrier.promise
 	}
 
-	// Emits `abort` last, so a listener observes the run already ended and every unit aborted.
+	// Emits the `abort` event last, so a listener observes the run already ended and every unit aborted.
 	#abort(reason: unknown): Promise<void> {
 		if (this.#aborting !== undefined) return this.#aborting
 		const barrier = Promise.withResolvers<void>()
@@ -294,7 +294,7 @@ export class FlowRunner<TInput, TResult> implements FlowRunnerInterface<TInput, 
 		return outcome.catch((error: unknown) => this.#record(error))
 	}
 
-	// Routes a handler-spawned sibling through `#launch`, refusing it outside an accepting run.
+	// Routes a handler-spawned sibling through the `#launch` method, refusing it outside an accepting run.
 	#spawn(input: TInput, parent: string): Promise<TResult> {
 		if (!this.#accepts()) {
 			throw new WorkflowError('Spawn is unavailable outside an active run', {

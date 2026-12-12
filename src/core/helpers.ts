@@ -186,7 +186,7 @@ export function findSubjectAnswer<TResult>(
  * @param conclusions - The conclusion fields the rule asserts
  * @param answer - The answer noun the message names, such as the `transition` noun
  * @returns The {@link WorkflowError} instance, carrying the rule's `id` field and the conclusion
- * fields under `context`
+ * fields under the `context` field
  *
  * @example
  * ```ts
@@ -210,7 +210,8 @@ export function buildRuleError(
  *
  * @remarks
  * Reads the conclusion's `to` status and exactly one complementary flag: the `accepted` flag
- * asserted `true` for an accepted event, or the `refused` flag asserted `true` for a refused one.
+ * asserted as the `true` value for an accepted event, or the `refused` flag asserted as the `true`
+ * value for a refused one.
  *
  * @param rule - A rule concluding the `to` field and one of the `accepted` and `refused` fields
  * @returns The frozen answer, carrying the rule's `id` field
@@ -259,9 +260,10 @@ export function ruleToDerivation(rule: Rule): DerivationResult {
  * Projects a `RUN_ADMISSIONS` table rule into the {@link AdmissionResult} it answers.
  *
  * @remarks
- * Reads one of two shapes. A refused run asserts the `refused` flag `true` and the `code` field it
- * rejects with, and never stops. An admitted run asserts the `admitted` flag `true` and exactly
- * one of the complementary `stopped` and `dispatched` flags `true`, and carries no `code` field.
+ * Reads one of two shapes. A refused run asserts the `refused` flag set to the `true` value and the
+ * `code` field it rejects with, and never stops. An admitted run asserts the `admitted` flag set to
+ * the `true` value and exactly one of the complementary `stopped` and `dispatched` flags set to the
+ * `true` value, and carries no `code` field.
  *
  * @param rule - A rule concluding the `refused` and `code` fields, or the `admitted` field and one
  * of the `stopped` and `dispatched` fields
@@ -325,7 +327,7 @@ export function ruleToSettlement(rule: Rule): SettlementResult {
  *
  * @param value - The object whose keys are read
  * @param keys - The declared keys
- * @returns True if `value` holds no undeclared key; false otherwise
+ * @returns True if the `value` parameter holds no undeclared key; false otherwise
  *
  * @example
  * ```ts
@@ -355,16 +357,16 @@ export function matchesContext(left: WorkflowContext, right: WorkflowContext): b
 
 /**
  * Describes the refusal of a definition or a patch, one line per correction, within the
- * `FAULT_TEXT_LIMIT` constant of `@orkestrel/contract`.
+ * `FAULT_TEXT_LIMIT` constant of the `@orkestrel/contract` package.
  *
  * @remarks
  * The repeated ids come first because no contract fault states them; the `describeFaults` text of
- * `@orkestrel/contract` follows, encoding caller text and naming omitted faults.
+ * the `@orkestrel/contract` package follows, encoding caller text and naming omitted faults.
  *
  * @param subject - The value the refusal names, such as the `Workflow definition` subject
  * @param schema - The schema the value is held to
  * @param faults - The contract faults, empty when the value could not be read
- * @param duplicates - The path of each repeated id, as `scanDuplicateIds` returns them
+ * @param duplicates - The path of each repeated id, as the `scanDuplicateIds` function returns them
  * @returns The refusal text
  *
  * @example
@@ -396,15 +398,15 @@ export function describeWorkflowFaults(
 }
 
 /**
- * Returns the path of each `id` that repeats an earlier one among the phases of a definition, the
- * tasks of one phase, or the tasks of a phase definition.
+ * Returns the path of each `id` field that repeats an earlier one among the phases of a definition,
+ * the tasks of one phase, or the tasks of a phase definition.
  *
  * @remarks
  * A schema states no uniqueness, so admission runs this scan beside the contract. One task id in
  * two phases is no repeat. Total: an unreadable value yields no path.
  *
  * @param value - The workflow or phase definition to scan, unchecked
- * @returns The path of each repeated `id`, phases first, in order
+ * @returns The path of each repeated `id` field, phases first, in order
  *
  * @example
  * ```ts
@@ -442,10 +444,11 @@ export function scanDuplicateIds(value: unknown): ReadonlyArray<readonly string[
  * fault listed.
  *
  * @remarks
- * Admission is strict through `admitValue`: an undeclared key, a missing member, and a value a
- * lossless repair would fix all refuse. The scan reads the owned value the contract admitted, so a
- * value whose reads change admits no repeated id. The refusal carries `faults` and `duplicates`
- * under `context`, and the contract read failure of an unreadable value as `cause`.
+ * Admission is strict through the `admitValue` function: an undeclared key, a missing member, and a
+ * value a lossless repair would fix all refuse. The scan reads the owned value the contract
+ * admitted, so a value whose reads change admits no repeated id. The refusal carries the `faults`
+ * and `duplicates` fields under the `context` field, and the contract read failure of an unreadable
+ * value as the `cause` option.
  *
  * @typeParam T - The definition the contract describes
  * @param contract - The compiled contract of the definition
@@ -485,7 +488,7 @@ export function admitDefinition<T>(
  *
  * @remarks
  * An undeclared key, a value of the wrong type, and an empty patch, which changes nothing, all
- * refuse. The refusal carries `id` and `faults` under `context`.
+ * refuse. The refusal carries the `id` and `faults` fields under the `context` field.
  *
  * @typeParam T - The patch the contract describes
  * @param contract - The compiled contract of the patch
@@ -534,7 +537,7 @@ export function admitPatch<T>(
  * @param code - The code the refusal carries
  * @param door - The constructor the refusal names, such as the `new Phase` door
  * @param fault - The option fault the resolver observed
- * @returns The error, carrying `door` under `context`
+ * @returns The error, carrying the `door` parameter under the `context` field
  *
  * @example
  * ```ts
@@ -551,7 +554,8 @@ export function buildWorkflowOptionError(
 }
 
 /**
- * Builds the frozen {@link WorkflowContext} of a node from its `id`, `name`, and `description`.
+ * Builds the frozen {@link WorkflowContext} of a node from its `id`, `name`, and `description`
+ * fields.
  *
  * @param node - A definition, a snapshot node, or a context
  * @returns The context, omitting an absent description
@@ -606,18 +610,18 @@ export function buildTaskContext(phase: PhaseContext, node: WorkflowContext): Ta
 
 /**
  * Projects a {@link WorkflowDefinition} to the all-`pending` {@link WorkflowSnapshot} a fresh tree
- * builds from, at sequence `0`.
+ * builds from, at the `0` sequence.
  *
  * @remarks
- * Every phase records the effective `bail` it runs under, its own `bail` or else the workflow
- * `bail`; `concurrency`, `behavior`, `retries`, and `timeout` carry over when present. The
- * snapshot shares no object with the definition.
+ * Every phase records the effective `bail` parameter it runs under, its own `bail` parameter or
+ * else the workflow `bail` parameter; the `concurrency`, `behavior`, `retries`, and `timeout`
+ * fields carry over when present. The snapshot shares no object with the definition.
  *
  * @param definition - The admitted definition
- * @param now - The time in milliseconds since the epoch that stamps `created` and `updated`
- * @param bail - If `true`, the first failure stops the workflow; if `false`, a failed task is
- * recorded and the workflow completes. Default: the definition `bail` field, else the
- * `DEFAULT_BAIL` constant
+ * @param now - The time in milliseconds since the epoch that stamps `created` and `updated` fields
+ * @param bail - If set to the `true` value, the first failure stops the workflow; if set to the
+ * `false` value, a failed task is recorded and the workflow completes. Default: the definition
+ * `bail` field, else the `DEFAULT_BAIL` constant
  * @returns The fresh snapshot
  *
  * @example
@@ -648,8 +652,8 @@ export function definitionToSnapshot(
  * Projects a {@link PhaseDefinition} to its all-`pending` {@link PhaseSnapshot}.
  *
  * @param definition - The admitted phase definition
- * @param bail - If `true`, the first failure stops a phase that declares no `bail` field; if
- * `false`, such a phase records a failed task and completes
+ * @param bail - If set to the `true` value, the first failure stops a phase that declares no `bail`
+ * field; if set to the `false` value, such a phase records a failed task and completes
  * @returns The fresh phase snapshot
  *
  * @example
@@ -702,8 +706,8 @@ export function taskDefinitionToSnapshot(definition: TaskDefinition): TaskSnapsh
  * Names the first phase, and the first task within it, that fails its snapshot guard.
  *
  * @param value - The snapshot a guard refused, unchecked
- * @returns The `phase` and `task` ids it could read, or `undefined` when every phase passes or the
- * value cannot be read
+ * @returns The `phase` and `task` ids it could read, or the `undefined` value when every phase
+ * passes or the value cannot be read
  *
  * @example
  * ```ts
@@ -726,10 +730,10 @@ export function scanSnapshotContext(value: unknown): Readonly<Record<string, str
 }
 
 /**
- * Finds the first result whose boxed outcome is a `Failure`.
+ * Finds the first result whose boxed outcome is a `Failure` result.
  *
  * @param results - The results to read, in positional order
- * @returns The first failed result, or `undefined` when none failed
+ * @returns The first failed result, or the `undefined` value when none failed
  *
  * @example
  * ```ts
@@ -761,12 +765,12 @@ export function moveEntry<T>(entries: readonly T[], from: number, to: number): r
 }
 
 /**
- * Returns a copy of a list with the entry whose `id` matches replaced.
+ * Returns a copy of a list with the entry whose `id` field matches replaced.
  *
  * @typeParam T - The entry type
  * @param entries - The list, left unchanged
- * @param entry - The entry that replaces the one with its `id`; an `id` absent from the list
- * replaces nothing
+ * @param entry - The entry that replaces the one with its `id` field; an `id` field absent from the
+ * list replaces nothing
  * @returns The list with the entry replaced
  *
  * @example
@@ -834,11 +838,11 @@ export function computePhasePresence(statuses: readonly LifecycleStatus[]): Phas
  * statuses and effective `bail` policies of a workflow's phases.
  *
  * @remarks
- * A phase in the `failed` status sets the `halted` flag under a `bail` policy of `true` and the
- * `completed` flag under a `bail` policy of `false`, so both flags read the policy. The other
- * flags read the status alone: the `started` flag (a phase left the `pending` status), the `open`
- * flag (a phase holds the `pending` or `running` status), the `stopped` flag, and the `completed`
- * flag for a phase in the `completed` status.
+ * A phase in the `failed` status sets the `halted` flag under a `bail` policy of the `true` value
+ * and the `completed` flag under a `bail` policy of the `false` value, so both flags read the
+ * policy. The other flags read the status alone: the `started` flag (a phase left the `pending`
+ * status), the `open` flag (a phase holds the `pending` or `running` status), the `stopped` flag,
+ * and the `completed` flag for a phase in the `completed` status.
  *
  * @param phases - Each phase's status beside its effective `bail` policy, in any order
  * @returns The frozen workflow presence subject
@@ -929,13 +933,13 @@ export function computeBoundary(statuses: readonly LifecycleStatus[]): number {
  * Checks whether the phases of a workflow snapshot stand in an order a run can reach.
  *
  * @remarks
- * Phases run in order, so a started phase (one in the `running`, `completed`, or `failed`
- * status with a task whose `attempts` count is above 0) never follows a phase that still blocks
- * the run: one with tasks in the `pending` or `running` status, or in the `failed` status under a
- * `bail` policy of `true`. A forced phase, one whose `override` field is in force, neither blocks
- * nor counts as started, and a phase with no tasks never blocks, because a run moves past it while
- * it stays in the `pending` status. At most one started phase holds the `running` status. A phase
- * whose task a caller forced before the phase started derives the `running` status with no
+ * Phases run in order, so a started phase (one in the `running`, `completed`, or `failed` status
+ * with a task whose `attempts` count is above 0) never follows a phase that still blocks the run:
+ * one with tasks in the `pending` or `running` status, or in the `failed` status under a `bail`
+ * policy of the `true` value. A forced phase, one whose `override` field is in force, neither
+ * blocks nor counts as started, and a phase with no tasks never blocks, because a run moves past it
+ * while it stays in the `pending` status. At most one started phase holds the `running` status. A
+ * phase whose task a caller forced before the phase started derives the `running` status with no
  * attempt, so it counts as started for neither rule and still blocks a later phase.
  *
  * @param phases - The phase snapshots, in positional order
@@ -1071,8 +1075,8 @@ export function wrapSnapshotError(
  *
  * @param error - The queue error a queue raised for an option, an entry, a stop, a timeout, or
  * its job store
- * @returns The error, carrying the queue error's message, the queue error as the `cause`
- * property, and the queue `code` under the `context.queue` field
+ * @returns The error, carrying the queue error's message, the queue error as the `cause` property,
+ * and the queue `code` field under the `context.queue` field
  *
  * @example
  * ```ts
@@ -1111,14 +1115,15 @@ export function buildEntryId(run: string, sequence: number): string {
  * Builds the read of one run's journal rows past the `after` bound, in ascending id order.
  *
  * @remarks
- * The two `id` bounds span the run's own ids, so a driver that answers a read natively searches
- * its primary-key index from the lower bound; the `run` condition drops a row of another run whose
- * id falls inside the bounds, such as a row of run `release:1` inside the range of run `release`.
+ * The two `id` bounds span the run's own ids, so a driver that answers a read natively searches its
+ * primary-key index from the lower bound; the `run` condition drops a row of another run whose id
+ * falls inside the bounds, such as a row of the `release:1` run inside the range of the `release`
+ * run.
  *
  * @param run - The run id to read
  * @param after - The `after` bound: the last sequence the caller holds, which the read skips.
  * Default: every entry of the run
- * @returns The read, as the `QueryInput` type of `@orkestrel/database` declares it
+ * @returns The read, as the `QueryInput` type of the `@orkestrel/database` package declares it
  *
  * @example
  * ```ts
@@ -1160,8 +1165,8 @@ export function buildEntryQuery(run: string, after?: number): QueryInput {
  * @param guard - The guard the copy must pass
  * @param code - The code a refusal carries
  * @param subject - The name a refusal gives the value, such as the `Journal entry` subject
- * @returns The owned copy, or a failure carrying the clone failure as `cause` when the value is not
- * plain JSON data
+ * @returns The owned copy, or a failure carrying the clone failure as the `cause` option when the
+ * value is not plain JSON data
  *
  * @example
  * ```ts
@@ -1197,7 +1202,7 @@ export function admitJSONValue<T>(
  * @param subject - The name a refusal gives the value, such as the `Journal entry` subject
  * @returns The owned, deeply frozen copy
  * @throws Thrown when the value is not plain JSON data or the guard rejects the copy, as a
- * {@link WorkflowError} carrying `code`
+ * {@link WorkflowError} carrying the `code` parameter
  *
  * @example
  * ```ts
@@ -1223,7 +1228,7 @@ export function requireJSONValue<T>(
  * @param row - The stored row
  * @param entry - The admitted entry of that row
  * @returns The name of the first of the `id`, `run`, and `sequence` columns whose value differs
- * from the entry's field, or `undefined` when all three agree
+ * from the entry's field, or the `undefined` value when all three agree
  *
  * @example
  * ```ts
@@ -1246,12 +1251,13 @@ export function findEntryMismatch(
  *
  * @remarks
  * A key belongs to the run when it equals the `buildEntryId` value of the run and the sequence its
- * suffix spells, so a key of a run whose id extends this one, such as run `release:1` beside run
- * `release`, never matches.
+ * suffix spells, so a key of a run whose id extends this one, such as the `release:1` run beside
+ * the `release` run, never matches.
  *
  * @param key - The primary key to check
  * @param run - The run id
- * @returns True if `key` is the id of an entry of `run`; false otherwise
+ * @returns True if the `key` parameter is the id of an entry of the `run` parameter; false
+ * otherwise
  *
  * @example
  * ```ts
@@ -1271,7 +1277,7 @@ export function matchesEntryKey(key: unknown, run: string): boolean {
  *
  * @param id - The entry id another write stored first
  * @param cause - The storage refusal that reported the stored id, when one did
- * @returns The error, carrying `id` under `context`
+ * @returns The error, carrying the `id` parameter under the `context` field
  *
  * @example
  * ```ts
@@ -1297,7 +1303,7 @@ export function buildClaimError(id: string, cause?: unknown): WorkflowError {
  * @param error - The value the storage rejected with
  * @param operation - The store method that rejected
  * @param id - The entry id a `save` call names, or the run id a `load` or `remove` call names;
- * omitted for `clear`
+ * omitted for the `clear` method
  * @returns The error, carrying the rejection as the `cause` property and the `operation` and `id`
  * values under the `context` field
  *
@@ -1333,10 +1339,10 @@ export function wrapJournalError(
  * @param guard - The guard the argument must pass
  * @param door - The method the refusal names, such as the `Journal store load` method
  * @param argument - The name of the parameter
- * @param expected - What the parameter takes, such as `a non-empty string`
+ * @param expected - What the parameter takes, such as the `a non-empty string` text
  * @returns The argument, narrowed by the guard
  * @throws Thrown when the guard rejects the argument, as an `INVARIANT` {@link WorkflowError}
- * carrying `door` and `argument` under `context`
+ * carrying the `door` and `argument` parameters under the `context` field
  *
  * @example
  * ```ts
@@ -1360,8 +1366,8 @@ export function requireArgument<T>(
  * @param door - The method the refusal names, such as the `Journal store load` method
  * @param argument - The name of the refused parameter
  * @param value - The refused value, previewed in the message
- * @param expected - What the parameter takes, such as `a non-empty string`
- * @returns The error, carrying `door` and `argument` under `context`
+ * @param expected - What the parameter takes, such as the `a non-empty string` text
+ * @returns The error, carrying the `door` and `argument` parameters under the `context` field
  *
  * @example
  * ```ts
@@ -1388,7 +1394,8 @@ export function buildArgumentError(
  * @param subject - The name of the store, such as the `Journal` subject
  * @param id - The run id, which is the workflow id, that the read named
  * @param cause - The database refusal, which lists the row's faults
- * @returns The error, carrying the refusal as the `cause` property and `id` under `context`
+ * @returns The error, carrying the refusal as the `cause` property and the `id` parameter under the
+ * `context` field
  *
  * @example
  * ```ts
@@ -1412,7 +1419,8 @@ export function buildRowFaultError(subject: string, id: string, cause: unknown):
  * @param column - The column that disagrees, such as the `run` column
  * @param value - The disagreeing value: the field of the held value that the column contradicts,
  * or the column's own value when it contradicts the key
- * @returns The error, carrying `key`, `column`, and `value` under `context`
+ * @returns The error, carrying the `key`, `column`, and `value` parameters under the `context`
+ * field
  *
  * @example
  * ```ts
@@ -1444,7 +1452,7 @@ export function buildRowMismatchError(
  *
  * @param error - The pool error a pool raised for an option, a lease, or a teardown
  * @returns The error, carrying the pool error's message, the pool error as the `cause` property,
- * and the pool `code` under the `context.pool` field
+ * and the pool `code` field under the `context.pool` field
  *
  * @example
  * ```ts
@@ -1463,19 +1471,20 @@ export function wrapPoolError(error: PoolError): WorkflowError {
  * Computes the `tree` axis the `RUN_ADMISSIONS` table reads for one workflow snapshot.
  *
  * @remarks
- * Reads in the order `destroyed`, `running`, `terminal`, `empty`, `unresolved`, then `ready`. A
- * task is unresolved when it can still run and names a `behavior` field absent from the `behaviors`
- * list; a task without a `behavior` field resolves to the `null` value. A recovered tree that a
- * crash left in the `running` status skips the `running` step, so it reads `ready` unless it holds
- * no task or an unresolved one.
+ * Reads in the order `destroyed`, `running`, `terminal`, `empty`, `unresolved` readinesses, then
+ * the `ready` readiness. A task is unresolved when it can still run and names a `behavior` field
+ * absent from the `behaviors` list; a task without a `behavior` field resolves to the `null` value.
+ * A recovered tree that a crash left in the `running` status skips the `running` step, so it reads
+ * the `ready` readiness unless it holds no task or an unresolved one.
  *
  * @param snapshot - The snapshot of the tree the run would enter
- * @param destroyed - If `true`, the tree can no longer run, because the workflow entity or the
- * runner is destroyed, and the readiness is the `destroyed` value; if `false`, the readiness is
- * read from the snapshot
+ * @param destroyed - If set to the `true` value, the tree can no longer run, because the workflow
+ * entity or the runner is destroyed, and the readiness is the `destroyed` value; if set to the
+ * `false` value, the readiness is read from the snapshot
  * @param behaviors - The registry keys the runner resolves behaviors from
- * @param recovered - If `true`, the tree was rebuilt from a journal and the `running` step is
- * skipped; if `false`, a `running` status reads `running`. Default: `false`.
+ * @param recovered - If set to the `true` value, the tree was rebuilt from a journal and the
+ * `running` step is skipped; if set to the `false` value, a `running` status reads the `running`
+ * status. Default: the `false` value.
  * @returns The readiness of the tree
  *
  * @example
@@ -1506,13 +1515,14 @@ export function computeRunReadiness(
 
 /**
  * Checks whether the journal write that a refusal rejected can be written again: a `STORAGE`
- * {@link WorkflowError} whose `cause` property carries a `context.retryable` field of `true`, the
- * shape a `DRIVER` refusal of `@orkestrel/database` takes.
+ * {@link WorkflowError} whose `cause` property carries a `context.retryable` field of the `true`
+ * value, the shape a `DRIVER` refusal of the `@orkestrel/database` package takes.
  *
  * @remarks
  * The `helpers.ts` module sits in the logic import set, and the runner modules import no
  * `@orkestrel/database` guard, so this check reads the cause structurally. It reads the `context`
- * and `retryable` members once each, and a revoked proxy or a throwing accessor yields `false`.
+ * and `retryable` members once each, and a revoked proxy or a throwing accessor yields the `false`
+ * value.
  *
  * @param error - The value a journal `save` call rejected with
  * @returns True if the refusal is a retryable storage refusal; false otherwise
@@ -1563,9 +1573,9 @@ export function inferCheckpoint(entry: WorkflowEntryInput): WorkflowCheckpoint {
  * Builds the frozen {@link WorkflowFault} a failed durable write settles its run with.
  *
  * @param checkpoint - The durability boundary the failed write names
- * @param error - The value the write rejected with; its message becomes the fault `message`
+ * @param error - The value the write rejected with; its message becomes the fault `message` field
  * @param entry - The journal entry whose write failed, if the write was a journal entry; a task
- * path adds its task id under `task`, and its `attempt` field carries over
+ * path adds its task id under the `task` field, and its `attempt` field carries over
  * @returns The fault
  *
  * @example
@@ -1593,11 +1603,11 @@ export function buildFault(
  * Builds the frozen {@link WorkflowResult} of a settled run from its tree.
  *
  * @param workflow - The tree the run settled
- * @param durable - If `true`, the run's final entry, snapshot, and job removal stored; if `false`,
- * a durable write failed; omit it for a run without storage, whose result carries no `durable` or
- * `fault` field
- * @param fault - The first durable write that failed, if one did; the function ignores it when
- * `durable` is omitted
+ * @param durable - If set to the `true` value, the run's final entry, snapshot, and job removal
+ * stored; if set to the `false` value, a durable write failed; omit it for a run without storage,
+ * whose result carries no `durable` or `fault` field
+ * @param fault - The first durable write that failed, if one did; the function ignores it when the
+ * `durable` parameter is omitted
  * @returns The result, reading the tree's status and task results at the call
  *
  * @example
@@ -1749,7 +1759,7 @@ export function normalizeSnapshot(
  *
  * @remarks
  * - A `restore` entry folds as the claim it is and changes no node.
- * - A `pause` or `resume` entry at `path: []` closes or opens the workflow dispatch gate.
+ * - A `pause` or `resume` entry at the `path: []` value closes or opens the workflow dispatch gate.
  * - A `stop` or `skip` entry at a workflow or phase path forces that node, which must not be terminal.
  * - A task entry folds through {@link foldTaskEntry}.
  *
@@ -1888,8 +1898,8 @@ export function foldTaskEntry(
 }
 
 /**
- * Projects a {@link PhaseSnapshot} to the {@link PhaseDefinition} that rebuilds it through
- * `phaseDefinitionToSnapshot`, the `definition` of a journaled phase `add` entry.
+ * Projects a {@link PhaseSnapshot} to the {@link PhaseDefinition} that rebuilds it through the
+ * `phaseDefinitionToSnapshot` function, the `definition` field of a journaled phase `add` entry.
  *
  * @param snapshot - The snapshot of a phase an `add` call admitted
  * @returns The definition, carrying the phase's effective `bail` policy
@@ -1911,8 +1921,8 @@ export function phaseSnapshotToDefinition(snapshot: PhaseSnapshot): PhaseDefinit
 }
 
 /**
- * Projects a {@link TaskSnapshot} to the {@link TaskDefinition} that rebuilds it through
- * `taskDefinitionToSnapshot`, the `definition` of a journaled task `add` entry.
+ * Projects a {@link TaskSnapshot} to the {@link TaskDefinition} that rebuilds it through the
+ * `taskDefinitionToSnapshot` function, the `definition` field of a journaled task `add` entry.
  *
  * @param snapshot - The snapshot of a task an `add` call admitted
  * @returns The definition
@@ -1934,8 +1944,8 @@ export function taskSnapshotToDefinition(snapshot: TaskSnapshot): TaskDefinition
 }
 
 /**
- * Checks whether the run `timeout` and every bound of a node that can still run are in range, the
- * `valid` axis the `RUN_ADMISSIONS` table reads.
+ * Checks whether the run `timeout` parameter and every bound of a node that can still run are in
+ * range, the `valid` axis the `RUN_ADMISSIONS` table reads.
  *
  * @remarks
  * A millisecond bound is an integer from 1 through the `limit` value; a task `retries` field is a
@@ -1981,8 +1991,8 @@ export function matchesRunBounds(
 }
 
 /**
- * Checks whether a task that consumed `attempts` launches can launch again, the `retryable` flag
- * the `ATTEMPT_SETTLEMENTS` table reads.
+ * Checks whether a task that consumed `attempts` parameter launches can launch again, the
+ * `retryable` flag the `ATTEMPT_SETTLEMENTS` table reads.
  *
  * @param attempts - The launches the task already consumed
  * @param retries - The extra attempts after the first, or the `undefined` value for none
@@ -2078,7 +2088,7 @@ export function collectTasks(phases: readonly PhaseInterface[]): readonly TaskIn
  * event, which replays through the entity that owns the edit rather than through the fold.
  *
  * @param event - The journal event to check
- * @returns True if `event` is a structural edit; false otherwise
+ * @returns True if the `event` parameter is a structural edit; false otherwise
  *
  * @example
  * ```ts
@@ -2158,8 +2168,8 @@ export function admitHandlerValue(
  * a failed call threw, so a synchronous throw and a rejection reach one handler.
  *
  * @typeParam T - The value the promise resolves to
- * @param result - The outcome of the synchronous call, as the `attempt` function of
- * `@orkestrel/contract` reports it
+ * @param result - The outcome of the synchronous call, as the `attempt` function of the
+ * `@orkestrel/contract` package reports it
  * @returns The produced promise, or a rejected promise carrying the thrown error
  *
  * @example
@@ -2179,7 +2189,8 @@ export function rejectFailure<T>(result: Result<Promise<T>, unknown>): Promise<T
  * A hook or a handler carries no checkable signature beyond callability, and the tree admits each
  * nested `phases` bag itself, so those fields check the outer shape only.
  *
- * @param silence - The guard a `silence` window passes, the `is` method of `silenceContract`
+ * @param silence - The guard a `silence` window passes, the `is` method of the `silenceContract`
+ * function
  * @returns The five optional option fields
  *
  * @example

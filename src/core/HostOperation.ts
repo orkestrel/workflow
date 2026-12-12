@@ -14,9 +14,9 @@ import { buildWorkflowOptionError } from './helpers.js'
  *
  * @remarks
  * - **Refusal.** A malformed option bag or `signal` option rejects the promise with a `SCHEDULE`
- *   {@link WorkflowError} before anything is armed, so a caller meets one settlement path and
- *   never a synchronous throw. A signal that passes the guard but cannot be linked rejects the
- *   same way, with the link failure as `cause`.
+ *   {@link WorkflowError} before anything is armed, so a caller meets one settlement path and never
+ *   a synchronous throw. A signal that passes the guard but cannot be linked rejects the same way,
+ *   with the link failure as the `cause` option.
  * - **Owned settlement.** A completion handle and a failure handle are linked to the optional
  *   caller signal before the `start` function runs, and the operation listens only on that owned
  *   composite, so a caller's listener methods are never called.

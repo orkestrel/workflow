@@ -6,10 +6,10 @@ import { holds, INTRINSICS, isFunction, isObject } from '@orkestrel/contract'
  *
  * @remarks
  * Each error carries a {@link WorkflowErrorCode} beside an optional `context` naming the node or
- * the parameter at fault; {@link WorkflowErrorCode} lists the codes.
- * A `catch` branches on `error.code` and never parses the message. The constructor takes the
- * message first, then one {@link WorkflowErrorOptions} object carrying `code`, `context`, and
- * the `cause` of a foreign error the runtime wraps.
+ * the parameter at fault; {@link WorkflowErrorCode} lists the codes. A `catch` clause branches on
+ * the `error.code` field and never parses the message. The constructor takes the message first,
+ * then one {@link WorkflowErrorOptions} object carrying the `code`, `context` fields, and the
+ * `cause` option of a foreign error the runtime wraps.
  *
  * @example
  * ```ts
@@ -41,7 +41,7 @@ export class WorkflowError extends Error {
  * callable context. Refuses transparent proxies and contains malformed reads.
  *
  * @param value - The value to test (typically a `catch` binding)
- * @returns True if `value` is a {@link WorkflowError}; false otherwise
+ * @returns True if the `value` parameter is a {@link WorkflowError}; false otherwise
  *
  * @example
  * ```ts

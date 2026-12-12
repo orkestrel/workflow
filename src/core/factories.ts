@@ -84,8 +84,8 @@ import { WorkflowRunner } from './WorkflowRunner.js'
  *
  * @param options - The {@link LifecycleOptions} bag
  * @returns The evaluated lifecycle
- * @throws Thrown when a table does not settle or an option is malformed, as an `INVARIANT`
- * `WorkflowError` instance
+ * @throws Thrown when a table does not settle or an option is malformed, as a `WorkflowError`
+ * instance with the `INVARIANT` code
  *
  * @example
  * ```ts
@@ -116,8 +116,8 @@ export function createLifecycle(options?: LifecycleOptions): LifecycleInterface 
  * @param options - The {@link WorkflowOptions} bag
  * @returns The live workflow
  * @throws Thrown when the definition is refused, listing every fault under the `context.faults`
- * field and every repeated id under the `context.duplicates` field, or when an option is
- * malformed or unknown, as a `SCHEDULE` `WorkflowError` instance
+ * field and every repeated id under the `context.duplicates` field, or when an option is malformed
+ * or unknown, as a `WorkflowError` instance with the `SCHEDULE` code
  *
  * @example
  * ```ts
@@ -172,8 +172,8 @@ export function createWorkflow(
  *
  * @param options - The {@link WorkflowManagerOptions} bag
  * @returns The empty manager
- * @throws Thrown when an option is malformed or unknown, as a `SCHEDULE` `WorkflowError` instance
- * whose `context.door` field names the `createWorkflowManager` factory
+ * @throws Thrown when an option is malformed or unknown, as a `WorkflowError` instance with the
+ * `SCHEDULE` code whose `context.door` field names the `createWorkflowManager` factory
  *
  * @example
  * ```ts
@@ -206,7 +206,8 @@ export function createWorkflowManager(options?: WorkflowManagerOptions): Workflo
  * @param options - The {@link FlowRunnerOptions} bag
  * @returns The idle runner
  * @throws Thrown when an option is missing, malformed, or unknown, or the queue refuses one, as a
- * `SCHEDULE` `WorkflowError` instance whose `cause` is the queue error when the queue refused it
+ * `WorkflowError` instance with the `SCHEDULE` code whose `cause` option is the queue error when
+ * the queue refused it
  *
  * @example
  * ```ts
@@ -267,7 +268,7 @@ export function createHostOperation(
  * @param ms - The delay in milliseconds
  * @param options - The {@link HostOperationOptions} bag
  * @returns A promise that resolves after the delay, or rejects with the abort reason or with a
- * `SCHEDULE` `WorkflowError` instance for a malformed option
+ * `WorkflowError` instance with the `SCHEDULE` code for a malformed option
  *
  * @example
  * ```ts
@@ -361,10 +362,10 @@ export function createDatabaseWorkflowSnapshotStore(
  *
  * @param options - The {@link WorkflowStorageOptions} bag
  * @returns The frozen stores
- * @throws Thrown when an option is missing, malformed, or unknown, as a `SCHEDULE`
- * `WorkflowError` instance whose `context.door` field names the `createWorkflowStorage` factory,
- * or when the database refuses a table handle, as a `STORAGE` `WorkflowError` instance whose
- * `cause` is the refusal
+ * @throws Thrown when an option is missing, malformed, or unknown, as a `WorkflowError` instance
+ * with the `SCHEDULE` code whose `context.door` field names the `createWorkflowStorage` factory, or
+ * when the database refuses a table handle, as a `WorkflowError` instance with the `STORAGE` code
+ * whose `cause` option is the refusal
  *
  * @example
  * ```ts
@@ -427,8 +428,8 @@ export function createInMemoryWorkflowStorage(): WorkflowStorage {
  *
  * @param options - The {@link WorkflowPersistenceOptions} bag
  * @returns The writer, observing the tree's structural edits
- * @throws Thrown when a field is missing, malformed, or unknown, as a `SCHEDULE`
- * `WorkflowError` instance
+ * @throws Thrown when a field is missing, malformed, or unknown, as a `WorkflowError` instance with
+ * the `SCHEDULE` code
  *
  * @example
  * ```ts
@@ -455,26 +456,35 @@ export function createWorkflowPersistence(
  * @remarks
  * Resolves the {@link WorkflowRunnerMountOptions} bag the `WorkflowRunner` constructor takes, with
  * these defaults:
- * - `pacer`: Default: `createFlowPacer()`.
- * - `functions`: Default: an empty registry.
- * - `lifecycle`: Default: one built evaluator.
- * - `now`: Default: the `Date.now` function.
- * - `owner`: Default: a random universally unique identifier (UUID).
- * - `pool`: Default: a stand-in pool whose `create` hook returns `undefined` and whose record count
- *   is unbounded, so every handler reads `controller.resource` as `undefined`.
+ * - `pacer` option: Default: the `createFlowPacer()` call.
+ * - `functions` option: Default: an empty registry.
+ * - `lifecycle` option: Default: one built evaluator.
+ * - `now` option: Default: the `Date.now` function.
+ * - `owner` field: Default: a random universally unique identifier (UUID).
+ * - `pool` option: Default: a stand-in pool whose `create` hook returns the `undefined` value and
+ *   whose record count is unbounded, so every handler reads the `controller.resource` field as the
+ *   `undefined` value.
  *
  * @param options - The {@link WorkflowRunnerOptions} or {@link PooledWorkflowRunnerOptions} bag
  * @returns The runner, holding no run
  * @throws Thrown when an option is malformed or unknown, or when the pool or the run queue refuses
- * an option, as a `SCHEDULE` `WorkflowError` instance
+ * an option, as a `WorkflowError` instance with the `SCHEDULE` code
  *
- * @example
+ * @example Run a workflow
  * ```ts
+ * import { createWorkflowRunner } from '@orkestrel/workflow'
+ *
  * const runner = createWorkflowRunner({ functions: { compile: () => 'built' } })
  * const result = await runner.execute({
  * 	id: 'release',
  * 	name: 'Release',
- * 	phases: [{ id: 'build', name: 'Build', tasks: [{ id: 'compile', name: 'Compile', behavior: 'compile' }] }],
+ * 	phases: [
+ * 		{
+ * 			id: 'build',
+ * 			name: 'Build',
+ * 			tasks: [{ id: 'compile', name: 'Compile', behavior: 'compile' }],
+ * 		},
+ * 	],
  * })
  * result.status // 'completed'
  * ```

@@ -14,7 +14,8 @@ import { MAX_TIMEOUT_MS } from '@orkestrel/timeout'
  *
  * @remarks
  * The `retries` setting is a non-negative safe integer and the `timeout` setting an integer from
- * `1` through the `MAX_TIMEOUT_MS` constant of `@orkestrel/timeout`. Undeclared keys refuse.
+ * the `1` value through the `MAX_TIMEOUT_MS` constant of the `@orkestrel/timeout` package.
+ * Undeclared keys refuse.
  *
  * @example
  * ```ts
@@ -101,8 +102,8 @@ export const workflowDefinitionShape = objectShape({
 })
 
 /**
- * Describes a {@link import('./types.js').TaskUpdate}: an optional `name` and `description` for a
- * pending task.
+ * Describes a {@link import('./types.js').TaskUpdate}: an optional `name` and `description` fields
+ * for a pending task.
  *
  * @remarks
  * Each field carries the constraint of its {@link taskDefinitionShape} counterpart.
@@ -119,7 +120,7 @@ export const taskUpdateShape = objectShape({
 
 /**
  * Describes a {@link import('./types.js').PhaseUpdate}: an optional `name`, `description`,
- * `concurrency`, and `bail` for a pending phase.
+ * `concurrency`, and `bail` fields for a pending phase.
  *
  * @remarks
  * Each field carries the constraint of its {@link phaseDefinitionShape} counterpart.
@@ -145,8 +146,8 @@ export const phaseUpdateShape = objectShape({
 // === Entities
 
 /**
- * Describes a silence window: an integer count of milliseconds from `1` through the
- * `MAX_TIMEOUT_MS` constant of `@orkestrel/timeout`.
+ * Describes a silence window: an integer count of milliseconds from the `1` value through the
+ * `MAX_TIMEOUT_MS` constant of the `@orkestrel/timeout` package.
  *
  * @remarks
  * The bound a task, a phase, and a workflow admit for the window the runner arms between two

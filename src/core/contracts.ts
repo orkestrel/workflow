@@ -29,7 +29,8 @@ export const workflowDefinitionContract: ContractInterface<WorkflowDefinition> =
 	createContract(workflowDefinitionShape)
 
 /**
- * Holds the compiled {@link PhaseDefinition} contract a workflow `add` admits a phase through.
+ * Holds the compiled {@link PhaseDefinition} contract a workflow the `add` method admits a phase
+ * through.
  *
  * @example
  * ```ts
@@ -40,7 +41,8 @@ export const phaseDefinitionContract: ContractInterface<PhaseDefinition> =
 	createContract(phaseDefinitionShape)
 
 /**
- * Holds the compiled {@link TaskDefinition} contract a phase `add` admits a task through.
+ * Holds the compiled {@link TaskDefinition} contract a phase the `add` method admits a task
+ * through.
  *
  * @example
  * ```ts
@@ -51,7 +53,7 @@ export const taskDefinitionContract: ContractInterface<TaskDefinition> =
 	createContract(taskDefinitionShape)
 
 /**
- * Holds the compiled {@link TaskUpdate} contract a task `update` admits a patch through.
+ * Holds the compiled {@link TaskUpdate} contract a task the `update` method admits a patch through.
  *
  * @example
  * ```ts
@@ -61,7 +63,8 @@ export const taskDefinitionContract: ContractInterface<TaskDefinition> =
 export const taskUpdateContract: ContractInterface<TaskUpdate> = createContract(taskUpdateShape)
 
 /**
- * Holds the compiled {@link PhaseUpdate} contract a phase `update` admits a patch through.
+ * Holds the compiled {@link PhaseUpdate} contract a phase the `update` method admits a patch
+ * through.
  *
  * @example
  * ```ts

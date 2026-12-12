@@ -72,12 +72,12 @@ import { buildEntryId, matchesContext, matchesKeys, matchesStructural } from './
  * calls on a borrowed engine.
  *
  * @remarks
- * Reads the `reason` member through the `Reflect.get` function, so a prototype method satisfies the check. A
- * revoked proxy or a throwing accessor yields `false` rather than a throw.
+ * Reads the `reason` member through the `Reflect.get` function, so a prototype method satisfies the
+ * check. A revoked proxy or a throwing accessor yields the `false` value rather than a throw.
  *
  * @param value - The value to check
- * @returns True if `value` is a non-array object or function whose `reason` member is a
- * function; false otherwise
+ * @returns True if the `value` parameter is a non-array object or function whose `reason` member is
+ * a function; false otherwise
  *
  * @example
  * ```ts
@@ -96,7 +96,7 @@ export const isReasonHolder: Guard<ReasonInterface> = whereOf<object, ReasonInte
  * Checks whether a value is a {@link LifecycleStatus} of the `LIFECYCLE_STATUSES` catalog.
  *
  * @param value - The value to check
- * @returns True if `value` is a lifecycle status; false otherwise
+ * @returns True if the `value` parameter is a lifecycle status; false otherwise
  *
  * @example
  * ```ts
@@ -110,7 +110,7 @@ export const isLifecycleStatus: Guard<LifecycleStatus> = literalOf(...LIFECYCLE_
  * Checks whether a value is a {@link LifecycleEvent} of the `LIFECYCLE_EVENTS` catalog.
  *
  * @param value - The value to check
- * @returns True if `value` is a lifecycle event; false otherwise
+ * @returns True if the `value` parameter is a lifecycle event; false otherwise
  *
  * @example
  * ```ts
@@ -121,11 +121,11 @@ export const isLifecycleStatus: Guard<LifecycleStatus> = literalOf(...LIFECYCLE_
 export const isLifecycleEvent: Guard<LifecycleEvent> = literalOf(...LIFECYCLE_EVENTS)
 
 /**
- * Checks whether a value is a {@link WorkflowContext}: a non-empty `id` and `name`, an optional
- * string `description`, and no other key.
+ * Checks whether a value is a {@link WorkflowContext}: a non-empty `id` and `name` fields, an
+ * optional string `description` field, and no other key.
  *
  * @param value - The value to check
- * @returns True if `value` is a workflow context; false otherwise
+ * @returns True if the `value` parameter is a workflow context; false otherwise
  *
  * @example
  * ```ts
@@ -148,7 +148,7 @@ export function isWorkflowContext(value: unknown): value is WorkflowContext {
  * `workflow` lineage.
  *
  * @param value - The value to check
- * @returns True if `value` is a phase context; false otherwise
+ * @returns True if the `value` parameter is a phase context; false otherwise
  *
  * @example
  * ```ts
@@ -172,7 +172,7 @@ export function isPhaseContext(value: unknown): value is PhaseContext {
  * lineage.
  *
  * @param value - The value to check
- * @returns True if `value` is a task context; false otherwise
+ * @returns True if the `value` parameter is a task context; false otherwise
  *
  * @example
  * ```ts
@@ -192,11 +192,11 @@ export function isTaskContext(value: unknown): value is TaskContext {
 }
 
 /**
- * Checks whether a value is a persisted {@link TaskFailure}: an `origin` of the
- * `TASK_FAILURE_ORIGINS` catalog, a non-empty `message`, and no other key.
+ * Checks whether a value is a persisted {@link TaskFailure}: an `origin` field of the
+ * `TASK_FAILURE_ORIGINS` catalog, a non-empty `message` field, and no other key.
  *
  * @param value - The value to check
- * @returns True if `value` is a task failure; false otherwise
+ * @returns True if the `value` parameter is a task failure; false otherwise
  *
  * @example
  * ```ts
@@ -224,7 +224,7 @@ export function isTaskFailure(value: unknown): value is TaskFailure {
  * any other status boxes nothing.
  *
  * @param value - The value to check
- * @returns True if `value` is a coherent task result; false otherwise
+ * @returns True if the `value` parameter is a coherent task result; false otherwise
  *
  * @example
  * ```ts
@@ -277,10 +277,11 @@ export function isTaskResult(value: unknown): value is TaskResult {
  * Checks whether a value is a list of {@link TaskSpan} entries with unique ids.
  *
  * @remarks
- * Each span holds a non-empty `id` and `name`, a finite non-negative `started`, and no other key.
+ * Each span holds a non-empty `id` and `name` fields, a finite non-negative `started` field, and no
+ * other key.
  *
  * @param value - The value to check
- * @returns True if `value` is a list of uniquely identified spans; false otherwise
+ * @returns True if the `value` parameter is a list of uniquely identified spans; false otherwise
  *
  * @example
  * ```ts
@@ -305,11 +306,12 @@ export function isTaskSpanList(value: unknown): value is readonly TaskSpan[] {
 }
 
 /**
- * Checks whether a value is a {@link TaskProgress}: a finite non-negative `progress`, an optional
- * `total` of at least that `progress`, and an optional non-empty `message`.
+ * Checks whether a value is a {@link TaskProgress}: a finite non-negative `progress` field, an
+ * optional `total` field of at least that `progress` field, and an optional non-empty `message`
+ * field.
  *
  * @param value - The value to check
- * @returns True if `value` is a task progress; false otherwise
+ * @returns True if the `value` parameter is a task progress; false otherwise
  *
  * @example
  * ```ts
@@ -330,12 +332,12 @@ export function isTaskProgress(value: unknown): value is TaskProgress {
 }
 
 /**
- * Checks whether a value is a {@link TaskActivityInput}: an optional non-empty `note`, an optional
- * {@link TaskProgress}, optional span lists whose ids are unique across both lists, and no other
- * key.
+ * Checks whether a value is a {@link TaskActivityInput}: an optional non-empty `note` field, an
+ * optional {@link TaskProgress}, optional span lists whose ids are unique across both lists, and no
+ * other key.
  *
  * @param value - The value to check
- * @returns True if `value` is an activity frame a task can report; false otherwise
+ * @returns True if the `value` parameter is an activity frame a task can report; false otherwise
  *
  * @example
  * ```ts
@@ -369,7 +371,7 @@ export function isTaskActivityInput(value: unknown): value is TaskActivityInput 
  * lists present and a finite non-negative `updated` stamp.
  *
  * @param value - The value to check
- * @returns True if `value` is a committed task activity; false otherwise
+ * @returns True if the `value` parameter is a committed task activity; false otherwise
  *
  * @example
  * ```ts
@@ -395,15 +397,17 @@ export function isTaskActivity(value: unknown): value is TaskActivity {
  *
  * @remarks
  * Beside the field types, the check holds these rules:
- * - `attempts` stays within `retries + 1`, and a `pending` task keeps one attempt left.
- * - A `running`, `completed`, or `failed` task consumed an attempt and carries `activity`; a
- *   `pending` task carries none.
+ * - The `attempts` field stays within the `retries + 1` expression, and a `pending` task keeps one
+ *   attempt left.
+ * - A `running`, `completed`, or `failed` task consumed an attempt and carries the `activity`
+ *   field; a `pending` task carries none.
  * - A `completed` or `failed` task carries a {@link TaskResult} of its own status naming this task;
  *   any other status carries none.
- * - `timeout` is a positive safe integer; the run admission refuses one past `MAX_TIMEOUT_MS`.
+ * - The `timeout` field is a positive safe integer; the run admission refuses one past the
+ *   `MAX_TIMEOUT_MS` constant.
  *
  * @param value - The value to check
- * @returns True if `value` is a coherent task snapshot; false otherwise
+ * @returns True if the `value` parameter is a coherent task snapshot; false otherwise
  *
  * @example
  * ```ts
@@ -465,12 +469,13 @@ export function isTaskSnapshot(value: unknown): value is TaskSnapshot {
  * Checks whether a value is a coherent {@link PhaseSnapshot}.
  *
  * @remarks
- * An `override` is `skipped` or `stopped` and equals `status`; `concurrency` is a positive safe
- * integer; each task is a coherent {@link TaskSnapshot} with a unique id whose result names this
- * phase. The check reads no lifecycle table, so a status the tasks do not derive passes here.
+ * An `override` field is in the `skipped` or `stopped` status and equals the `status` field; the
+ * `concurrency` field is a positive safe integer; each task is a coherent {@link TaskSnapshot} with
+ * a unique id whose result names this phase. The check reads no lifecycle table, so a status the
+ * tasks do not derive passes here.
  *
  * @param value - The value to check
- * @returns True if `value` is a coherent phase snapshot; false otherwise
+ * @returns True if the `value` parameter is a coherent phase snapshot; false otherwise
  *
  * @example
  * ```ts
@@ -521,13 +526,14 @@ export function isPhaseSnapshot(value: unknown): value is PhaseSnapshot {
  * Checks whether a value is a coherent {@link WorkflowSnapshot}.
  *
  * @remarks
- * An `override` is `completed`, `skipped`, or `stopped` and equals `status`; `sequence` is a
- * non-negative safe integer; `updated` is at least `created`; each phase is a coherent
- * {@link PhaseSnapshot} with a unique id whose task results name this workflow. The check reads
- * no lifecycle table, so a status the phases do not derive passes here.
+ * An `override` field is in the `completed`, `skipped`, or `stopped` status and equals the `status`
+ * field; the `sequence` field is a non-negative safe integer; the `updated` field is at least the
+ * `created` field; each phase is a coherent {@link PhaseSnapshot} with a unique id whose task
+ * results name this workflow. The check reads no lifecycle table, so a status the phases do not
+ * derive passes here.
  *
  * @param value - The value to check
- * @returns True if `value` is a coherent workflow snapshot; false otherwise
+ * @returns True if the `value` parameter is a coherent workflow snapshot; false otherwise
  *
  * @example
  * ```ts
@@ -593,16 +599,17 @@ export function isWorkflowSnapshot(value: unknown): value is WorkflowSnapshot {
 
 /**
  * Checks whether a value carries the members a tree reads on its shared evaluator: the
- * `definitions` list and the four decision methods `transition`, `derive`, `admit`, and `settle`.
+ * `definitions` list and the four decision `transition`, `derive`, `admit`, and `settle` methods.
  *
  * @remarks
- * Reads each member through the `Reflect.get` function, so a prototype method satisfies the
- * check. Each entry of the `definitions` list passes the `isLogicalDefinition` guard of
- * `@orkestrel/reason`. A revoked proxy or a throwing accessor yields `false` rather than a throw.
+ * Reads each member through the `Reflect.get` function, so a prototype method satisfies the check.
+ * Each entry of the `definitions` list passes the `isLogicalDefinition` guard of the
+ * `@orkestrel/reason` package. A revoked proxy or a throwing accessor yields the `false` value
+ * rather than a throw.
  *
  * @param value - The value to check
- * @returns True if `value` is a non-array object or function whose `definitions` member lists
- * logical definitions and whose four decision members are functions; false otherwise
+ * @returns True if the `value` parameter is a non-array object or function whose `definitions`
+ * member lists logical definitions and whose four decision members are functions; false otherwise
  *
  * @example
  * ```ts
@@ -637,7 +644,7 @@ export const isLifecycle: Guard<LifecycleInterface> = whereOf<object, LifecycleI
  * whatever number the clock returns.
  *
  * @param value - The value to check
- * @returns True if `value` is a function; false otherwise
+ * @returns True if the `value` parameter is a function; false otherwise
  *
  * @example
  * ```ts
@@ -655,11 +662,11 @@ export function isClock(value: unknown): value is () => number {
  *
  * @remarks
  * Reads each member through the `Reflect.get` function, so a prototype accessor satisfies the
- * check. A revoked proxy or a throwing accessor yields `false` rather than a throw.
+ * check. A revoked proxy or a throwing accessor yields the `false` value rather than a throw.
  *
  * @param value - The value to check
- * @returns True if `value` is a non-array object or function whose `context` member passes
- * {@link isPhaseContext} and whose `workflow` member is an object; false otherwise
+ * @returns True if the `value` parameter is a non-array object or function whose `context` member
+ * passes {@link isPhaseContext} and whose `workflow` member is an object; false otherwise
  *
  * @example
  * ```ts
@@ -679,12 +686,12 @@ export const isPhase: Guard<PhaseInterface> = whereOf(
  * boolean `paused` member.
  *
  * @remarks
- * Reads each member through the `Reflect.get` function, so a prototype accessor or method
- * satisfies the check. A revoked proxy or a throwing accessor yields `false` rather than a throw.
+ * Reads each member through the `Reflect.get` function, so a prototype accessor or method satisfies
+ * the check. A revoked proxy or a throwing accessor yields the `false` value rather than a throw.
  *
  * @param value - The value to check
- * @returns True if `value` is a non-array object or function whose seven members pass their
- * checks; false otherwise
+ * @returns True if the `value` parameter is a non-array object or function whose seven members pass
+ * their checks; false otherwise
  *
  * @example
  * ```ts
@@ -712,12 +719,12 @@ export const isTask: Guard<TaskInterface> = whereOf(
  *
  * @remarks
  * Reads each member through the `Reflect.get` function, so a prototype accessor satisfies the
- * check. A revoked proxy or a throwing accessor yields `false` rather than a throw.
+ * check. A revoked proxy or a throwing accessor yields the `false` value rather than a throw.
  *
  * @param value - The value to check
- * @returns True if `value` is a non-array object or function whose `context` member passes
- * {@link isWorkflowContext}, whose `status` member passes {@link isLifecycleStatus}, and whose
- * `phases` member carries a function-valued `phases` member; false otherwise
+ * @returns True if the `value` parameter is a non-array object or function whose `context` member
+ * passes {@link isWorkflowContext}, whose `status` member passes {@link isLifecycleStatus}, and
+ * whose `phases` member carries a function-valued `phases` member; false otherwise
  *
  * @example
  * ```ts
@@ -735,16 +742,16 @@ export const isWorkflow: Guard<WorkflowInterface> = whereOf(
 )
 
 /**
- * Checks whether a value carries the three function-valued members of a snapshot store: `get`,
- * `set`, and `delete`.
+ * Checks whether a value carries the three function-valued members of a snapshot store: the `get`,
+ * `set`, and `delete` methods.
  *
  * @remarks
- * Reads each member through the `Reflect.get` function, so a prototype method satisfies the
- * check. A revoked proxy or a throwing accessor yields `false` rather than a throw.
+ * Reads each member through the `Reflect.get` function, so a prototype method satisfies the check.
+ * A revoked proxy or a throwing accessor yields the `false` value rather than a throw.
  *
  * @param value - The value to check
- * @returns True if `value` is a non-array object or function whose `get`, `set`, and `delete`
- * members are functions; false otherwise
+ * @returns True if the `value` parameter is a non-array object or function whose `get`, `set`, and
+ * `delete` members are functions; false otherwise
  *
  * @example
  * ```ts
@@ -763,16 +770,16 @@ export const isSnapshotStore: Guard<WorkflowSnapshotStoreInterface> = whereOf<
 // === Generic substrate
 
 /**
- * Checks whether a value carries the two members a `FlowController` reads from a unit's abort
+ * Checks whether a value carries the two members a `FlowController` class reads from a unit's abort
  * handle: a boolean `aborted` member and a function-valued `abort` member.
  *
  * @remarks
- * Reads each member through the `Reflect.get` function, so a prototype accessor or method
- * satisfies the check. A revoked proxy or a throwing accessor yields `false` rather than a throw.
+ * Reads each member through the `Reflect.get` function, so a prototype accessor or method satisfies
+ * the check. A revoked proxy or a throwing accessor yields the `false` value rather than a throw.
  *
  * @param value - The value to check
- * @returns True if `value` is a non-array object or function whose `aborted` member is a boolean
- * and whose `abort` member is a function; false otherwise
+ * @returns True if the `value` parameter is a non-array object or function whose `aborted` member
+ * is a boolean and whose `abort` member is a function; false otherwise
  *
  * @example
  * ```ts
@@ -789,7 +796,7 @@ export const isAbortHandle: Guard<AbortInterface> = whereOf(
  * Checks whether a value is a one-based attempt number: a safe integer of at least 1.
  *
  * @param value - The value to check
- * @returns True if `value` is a safe integer of at least 1; false otherwise
+ * @returns True if the `value` parameter is a safe integer of at least 1; false otherwise
  *
  * @example
  * ```ts
@@ -806,12 +813,12 @@ export function isAttempt(value: unknown): value is number {
  * function-valued `yield` member and a function-valued `delay` member.
  *
  * @remarks
- * Reads each member through the `Reflect.get` function, so a prototype method satisfies the
- * check. A revoked proxy or a throwing accessor yields `false` rather than a throw.
+ * Reads each member through the `Reflect.get` function, so a prototype method satisfies the check.
+ * A revoked proxy or a throwing accessor yields the `false` value rather than a throw.
  *
  * @param value - The value to check
- * @returns True if `value` is a non-array object or function whose `yield` and `delay` members
- * are functions; false otherwise
+ * @returns True if the `value` parameter is a non-array object or function whose `yield` and
+ * `delay` members are functions; false otherwise
  *
  * @example
  * ```ts
@@ -830,7 +837,7 @@ export const isFlowPacer: Guard<FlowPacerInterface> = whereOf<object, FlowPacerI
  * Checks whether a value is a journal sequence: a non-negative safe integer.
  *
  * @param value - The value to check
- * @returns True if `value` is a safe integer of at least 0; false otherwise
+ * @returns True if the `value` parameter is a safe integer of at least 0; false otherwise
  *
  * @example
  * ```ts
@@ -849,12 +856,13 @@ export function isSequence(value: unknown): value is number {
  * @remarks
  * A hand guard for the per-entry read of a journal store, kept in directional parity with the
  * contract over the JSON values a store reads. An optional member is either absent or of its
- * declared type, never a present `undefined`. The `timeout` setting is a positive safe integer;
- * the contract also refuses one past the `MAX_TIMEOUT_MS` constant of `@orkestrel/timeout`, which
- * this module does not import, and a workflow admits a definition through the contract.
+ * declared type, never a present `undefined` value. The `timeout` setting is a positive safe
+ * integer; the contract also refuses one past the `MAX_TIMEOUT_MS` constant of the
+ * `@orkestrel/timeout` package, which this module does not import, and a workflow admits a
+ * definition through the contract.
  *
  * @param value - The value to check
- * @returns True if `value` is a task definition; false otherwise
+ * @returns True if the `value` parameter is a task definition; false otherwise
  *
  * @example
  * ```ts
@@ -884,11 +892,11 @@ export function isTaskDefinition(value: unknown): value is TaskDefinition {
  *
  * @remarks
  * A hand guard kept in directional parity with the contract, as {@link isTaskDefinition} is: the
- * `tasks` member is a dense array of task definitions, and `concurrency` is a positive safe
- * integer.
+ * `tasks` member is a dense array of task definitions, and the `concurrency` field is a positive
+ * safe integer.
  *
  * @param value - The value to check
- * @returns True if `value` is a phase definition; false otherwise
+ * @returns True if the `value` parameter is a phase definition; false otherwise
  *
  * @example
  * ```ts
@@ -921,7 +929,7 @@ export function isPhaseDefinition(value: unknown): value is PhaseDefinition {
  * member is optional, so an empty record passes.
  *
  * @param value - The value to check
- * @returns True if `value` is a task update; false otherwise
+ * @returns True if the `value` parameter is a task update; false otherwise
  *
  * @example
  * ```ts
@@ -942,7 +950,7 @@ export function isTaskUpdate(value: unknown): value is TaskUpdate {
  * member is optional, so an empty record passes.
  *
  * @param value - The value to check
- * @returns True if `value` is a phase update; false otherwise
+ * @returns True if the `value` parameter is a phase update; false otherwise
  *
  * @example
  * ```ts
@@ -968,20 +976,22 @@ export function isPhaseUpdate(value: unknown): value is PhaseUpdate {
  * Checks whether a value is a well-formed {@link WorkflowEntry} with no undeclared member.
  *
  * @remarks
- * The check holds these facts: each declared member has its declared type; `id` equals the
- * `buildEntryId` value of `run` and `sequence`; `path` holds at most two non-empty ids; `execute`,
- * `restore`, `pause`, and `resume` take `path: []`; `rule` is absent from a structural edit;
- * `attempt` comes only with a task `start`, and `result`, a {@link TaskResult}, only with a task
- * `complete` or `fail`; `snapshot` comes with `execute` alone, as a coherent
- * {@link WorkflowSnapshot} whose `id` is the run; `definition` and `index`, a non-negative safe
- * integer, come with `add` alone, and `index` alone with `move`; `patch`, a non-empty record, comes
- * with `update` alone. The `path` length chooses the contract of `definition` and `patch`: one id
+ * The check holds these facts: each declared member has its declared type; the `id` field equals
+ * the `buildEntryId` value of the `run` and `sequence` fields; the `path` field holds at most two
+ * non-empty ids; the `execute`, `restore`, `pause`, and `resume` events take the `path: []` value;
+ * the `rule` field is absent from a structural edit; the `attempt` field comes only with a task
+ * `start` event, and the `result` field, a {@link TaskResult}, only with a task `complete` or
+ * `fail` event; the `snapshot` field comes with the `execute` entry alone, as a coherent
+ * {@link WorkflowSnapshot} whose `id` field is the run; the `definition` and `index` fields, a
+ * non-negative safe integer, come with the `add` entry alone, and the `index` field alone with the
+ * `move` entry; the `patch` field, a non-empty record, comes with the `update` entry alone. The
+ * `path` length chooses the contract of the `definition` field and the `patch` field: one id
  * targets a phase ({@link isPhaseDefinition} and {@link isPhaseUpdate}), two ids target a task
- * ({@link isTaskDefinition} and {@link isTaskUpdate}), and an `add` or `update` entry at
- * `path: []` fails.
+ * ({@link isTaskDefinition} and {@link isTaskUpdate}), and an `add` or `update` entry at the
+ * `path: []` value fails.
  *
  * @param value - The value to check
- * @returns True if `value` is a well-formed entry; false otherwise
+ * @returns True if the `value` parameter is a well-formed entry; false otherwise
  *
  * @example
  * ```ts
@@ -1068,17 +1078,17 @@ export function isWorkflowEntry(value: unknown): value is WorkflowEntry {
 }
 
 /**
- * Checks whether a value carries the one member `createWorkflowStorage` reads on a database: a
- * function-valued `table` member.
+ * Checks whether a value carries the one member the `createWorkflowStorage` function reads on a
+ * database: a function-valued `table` member.
  *
  * @remarks
- * Reads the member through the `Reflect.get` function, so a prototype method satisfies the check.
- * A revoked proxy or a throwing accessor yields `false` rather than a throw. The tables the
+ * Reads the member through the `Reflect.get` function, so a prototype method satisfies the check. A
+ * revoked proxy or a throwing accessor yields the `false` value rather than a throw. The tables the
  * database declares are read when the factory takes each handle.
  *
  * @param value - The value to check
- * @returns True if `value` is a non-array object or function whose `table` member is a function;
- * false otherwise
+ * @returns True if the `value` parameter is a non-array object or function whose `table` member is
+ * a function; false otherwise
  *
  * @example
  * ```ts
@@ -1101,13 +1111,13 @@ export const isWorkflowDatabase: Guard<DatabaseInterface<WorkflowTableMap>> = wh
  * string-keyed value is a function.
  *
  * @remarks
- * Reads each value through the `Object.values` function, so a symbol-keyed or non-enumerable
- * member is not read. A revoked proxy or a throwing accessor yields `false` rather than a throw.
+ * Reads each value through the `Object.values` function, so a symbol-keyed or non-enumerable member
+ * is not read. A revoked proxy or a throwing accessor yields the `false` value rather than a throw.
  * An empty record passes.
  *
  * @param value - The value to check
- * @returns True if `value` is a plain record whose every own enumerable string-keyed value is a
- * function; false otherwise
+ * @returns True if the `value` parameter is a plain record whose every own enumerable string-keyed
+ * value is a function; false otherwise
  *
  * @example
  * ```ts
@@ -1120,16 +1130,17 @@ export function isWorkflowRegistry(value: unknown): value is WorkflowRegistry {
 }
 
 /**
- * Checks whether a value carries the four function-valued members of a bulk-restore store: `save`,
- * `load`, `remove`, and `clear`, the members a journal store and a run queue job store share.
+ * Checks whether a value carries the four function-valued members of a bulk-restore store: the
+ * `save`, `load`, `remove`, and `clear` methods, the members a journal store and a run queue job
+ * store share.
  *
  * @remarks
- * Reads each member through the `Reflect.get` function, so a prototype method satisfies the
- * check. A revoked proxy or a throwing accessor yields `false` rather than a throw.
+ * Reads each member through the `Reflect.get` function, so a prototype method satisfies the check.
+ * A revoked proxy or a throwing accessor yields the `false` value rather than a throw.
  *
  * @param value - The value to check
- * @returns True if `value` is a non-array object or function whose `save`, `load`, `remove`, and
- * `clear` members are functions; false otherwise
+ * @returns True if the `value` parameter is a non-array object or function whose `save`, `load`,
+ * `remove`, and `clear` members are functions; false otherwise
  *
  * @example
  * ```ts
@@ -1149,12 +1160,12 @@ export const isBulkStore: Guard<WorkflowJournalStoreInterface | QueueStoreInterf
  * {@link isSnapshotStore} guard admits.
  *
  * @remarks
- * Reads each member through the `Reflect.get` function, so a prototype method satisfies the
- * check. A revoked proxy or a throwing accessor yields `false` rather than a throw.
+ * Reads each member through the `Reflect.get` function, so a prototype method satisfies the check.
+ * A revoked proxy or a throwing accessor yields the `false` value rather than a throw.
  *
  * @param value - The value to check
- * @returns True if `value` is a non-array object or function carrying the three stores; false
- * otherwise
+ * @returns True if the `value` parameter is a non-array object or function carrying the three
+ * stores; false otherwise
  *
  * @example
  * ```ts
@@ -1172,13 +1183,13 @@ export const isWorkflowStorage: Guard<WorkflowStorage> = whereOf<object, Workflo
  *
  * @remarks
  * A hook carries no checkable signature beyond callability, and the emitter checks each hook it
- * binds, so the check stops at the `isObject` guard of `@orkestrel/contract` (a non-null object,
- * an array included and a function excluded); the type argument names the event map the caller
- * binds the hooks to.
+ * binds, so the check stops at the `isObject` guard of the `@orkestrel/contract` package (a
+ * non-null object, an array included and a function excluded); the type argument names the event
+ * map the caller binds the hooks to.
  *
  * @typeParam TMap - The event map the hooks serve
  * @param value - The value to check
- * @returns True if `value` is a non-null object; false otherwise
+ * @returns True if the `value` parameter is a non-null object; false otherwise
  *
  * @example
  * ```ts
@@ -1197,7 +1208,7 @@ export function isEmitterHooks<TMap extends EventMap>(value: unknown): value is 
  * A handler carries no checkable signature beyond callability, so the check stops at a function.
  *
  * @param value - The value to check
- * @returns True if `value` is a function; false otherwise
+ * @returns True if the `value` parameter is a function; false otherwise
  *
  * @example
  * ```ts

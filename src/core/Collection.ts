@@ -5,8 +5,8 @@ import { WorkflowError } from './errors.js'
 import { admitPatch, moveEntry } from './helpers.js'
 
 /**
- * Represents the insertion-ordered store of entities keyed by `id` that the task and phase
- * managers delegate their gated mutations to.
+ * Represents the insertion-ordered store of entities keyed by the `id` field that the task and
+ * phase managers delegate their gated mutations to.
  *
  * @remarks
  * The constructor takes the compiled contract the `update` method admits a patch through. The

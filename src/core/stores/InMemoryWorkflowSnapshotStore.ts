@@ -27,14 +27,14 @@ export class InMemoryWorkflowSnapshotStore implements WorkflowSnapshotStoreInter
 	readonly #snapshots = new Map<string, WorkflowSnapshot>()
 
 	/**
-	 * Resolves an admitted copy of the snapshot stored under an id, or `undefined` when none is
-	 * stored.
+	 * Resolves an admitted copy of the snapshot stored under an id, or the `undefined` value when
+	 * none is stored.
 	 *
 	 * @remarks
 	 * Reads 1 snapshot.
 	 *
 	 * @param id - The workflow id to resolve
-	 * @returns The admitted snapshot, deeply frozen, or `undefined` when absent
+	 * @returns The admitted snapshot, deeply frozen, or the `undefined` value when absent
 	 * @throws Thrown when the id is malformed, as an `INVARIANT` {@link import('../errors.js').WorkflowError}, or when the
 	 * stored snapshot fails admission, as a `RESTORE` {@link import('../errors.js').WorkflowError}
 	 */

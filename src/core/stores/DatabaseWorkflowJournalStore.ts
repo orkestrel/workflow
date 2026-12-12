@@ -22,9 +22,10 @@ import { isSequence, isWorkflowEntry } from '../validators.js'
  * @remarks
  * - **Claim.** The `save` method inserts through the table's `add` method, so the database's
  *   duplicate-key refusal is the ownership claim: a `CONFLICT` refusal whose `context.duplicate`
- *   field is `true` rejects with a `CLAIM` {@link import('../errors.js').WorkflowError} that keeps
- *   the refusal as `cause`. Any other `CONFLICT` refusal, such as a root-table write during an
- *   active `database.transaction` call, is a fault. The store never retries or waits.
+ *   field is the `true` value rejects with a `CLAIM` {@link import('../errors.js').WorkflowError}
+ *   that keeps the refusal as the `cause` option. Any other `CONFLICT` refusal, such as a
+ *   root-table write during an active `database.transaction` call, is a fault. The store never
+ *   retries or waits.
  * - **Reads.** The `load` method makes one ranged read of the run's rows past the `after` bound,
  *   in ascending id order, and admits every row before it returns any. The in-memory and JSON
  *   drivers answer that read by scanning every row of the table (on database 0.0.35, a read
@@ -34,8 +35,9 @@ import { isSequence, isWorkflowEntry } from '../validators.js'
  * - **Corruption.** A row that fails admission, or whose key columns disagree with its entry,
  *   rejects a `load` call with a `RESTORE` {@link import('../errors.js').WorkflowError}; no row is skipped. The `remove` method
  *   reads keys alone, so it drops a run holding a corrupt row.
- * - **Faults.** Every other database refusal rejects with a `STORAGE` {@link import('../errors.js').WorkflowError}
- *   that keeps the refusal, and its `context.retryable` field, as `cause`.
+ * - **Faults.** Every other database refusal rejects with a `STORAGE`
+ *   {@link import('../errors.js').WorkflowError} that keeps the refusal, and its
+ *   `context.retryable` field, as the `cause` option.
  * - **Arguments.** A malformed entry, run id, or `after` bound rejects with an `INVARIANT`
  *   {@link import('../errors.js').WorkflowError} before any row is read or written.
  *
@@ -62,10 +64,11 @@ export class DatabaseWorkflowJournalStore implements WorkflowJournalStoreInterfa
 	 * Reads no row: the database's duplicate-key refusal decides the claim.
 	 *
 	 * @param entry - The entry to append, admitted into an owned copy
-	 * @throws Thrown when the entry is malformed, as an `INVARIANT` {@link import('../errors.js').WorkflowError}; when its
-	 * id is already stored, as a `CLAIM` {@link import('../errors.js').WorkflowError} that keeps the duplicate-key `CONFLICT`
-	 * refusal as `cause`; or when the database refuses the write for another reason, as a `STORAGE`
-	 * {@link import('../errors.js').WorkflowError} that keeps the refusal as `cause`
+	 * @throws Thrown when the entry is malformed, as an `INVARIANT`
+	 * {@link import('../errors.js').WorkflowError}; when its id is already stored, as a `CLAIM`
+	 * {@link import('../errors.js').WorkflowError} that keeps the duplicate-key `CONFLICT` refusal as
+	 * the `cause` option; or when the database refuses the write for another reason, as a `STORAGE`
+	 * {@link import('../errors.js').WorkflowError} that keeps the refusal as the `cause` option
 	 */
 	async save(entry: WorkflowEntry): Promise<void> {
 		const admitted = requireJSONValue(entry, isWorkflowEntry, 'INVARIANT', 'Journal entry')

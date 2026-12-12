@@ -135,12 +135,12 @@ import { WorkflowPersistence } from './WorkflowPersistence.js'
  * - **Durability.** With the `storage` option, one {@link WorkflowPersistence} writer per run
  *   journals the opening claim before the run queue saves its job, each attempt `start` entry
  *   before its lease, each settlement before the attempt's queue entry settles, and each status the
- *   runner or the caller forces, each workflow gate, and the final snapshot in order. A failed
- *   write before the final snapshot aborts the run, and a run not yet terminal settles with the
- *   `stopped` status; every failed write, the run queue's job removal included, settles the run
- *   with a `durable` field of the `false` value and the `fault` field it names. A lost opening
- *   claim rejects. The `restore` method reads the job store once and rebuilds each outstanding run
- *   from its snapshot cache and journal.
+ *   runner or the caller forces, each `pause` or `resume` event of the workflow dispatch gate,
+ *   and the final snapshot in order. A failed write before the final snapshot aborts the run, and a
+ *   run not yet terminal settles with the `stopped` status; every failed write, the run queue's job
+ *   removal included, settles the run with a `durable` field of the `false` value and the `fault`
+ *   field it names. A lost opening claim rejects. The `restore` method reads the job store once and
+ *   rebuilds each outstanding run from its snapshot cache and journal.
  *
  * @typeParam TResource - The pooled resource each attempt leases
  * @param options - The {@link WorkflowRunnerMountOptions} bag, with every default applied
@@ -1276,7 +1276,7 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		return this.#race(call, signal)
 	}
 
-	// Under a `min` floor, queued acquires never create before `start()`, so the first lease starts the
+	// Under a `min` floor, queued acquires never create before the `start()` call, so the first lease starts the
 	// pool; the wait ends at the attempt abort, which leaves the pending start to the pool.
 	#warm(signal: AbortSignal): Promise<void> {
 		if (this.#starting === undefined) {

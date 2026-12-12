@@ -74,8 +74,8 @@ export const BOOLEAN_VALUES: readonly boolean[] = Object.freeze([true, false])
 // === Definition defaults
 
 /**
- * Names the failure policy a workflow definition that declares no `bail` runs under: `false`
- * records a failed task and completes the workflow.
+ * Names the failure policy a workflow definition that declares no `bail` field runs under: the
+ * `false` value records a failed task and completes the workflow.
  */
 export const DEFAULT_BAIL: boolean = false
 
@@ -158,10 +158,11 @@ export const SETTLEMENT_SUBJECTS: readonly SettlementSubject[] = Object.freeze(
  * @remarks
  * Reads a {@link TransitionSubject}. Each rule's `id` field joins the table's `id` field and the
  * row number, as in the `taskLifecycle-7` id. Each conclusion asserts the `to` status and one of
- * two complementary flags: the `accepted` flag `true` on an accepted event, or the `refused`
- * flag `true` on a refused one; a refused rule concludes the subject's own `from` status. Two
- * flags stand in for one boolean because the reason engine refuses a conclusion that asserts a
- * `false` value, and a read of a derived key stays positive (`equals true` or `not true`).
+ * two complementary flags: the `accepted` flag set to the `true` value on an accepted event, or the
+ * `refused` flag set to the `true` value on a refused one; a refused rule concludes the subject's
+ * own `from` status. Two flags stand in for one boolean because the reason engine refuses a
+ * conclusion that asserts a `false` value, and a read of a derived key stays positive
+ * (`equals true` or `not true` form).
  */
 export const TASK_TRANSITIONS: LogicalDefinition = Object.freeze({
 	reasoning: 'logical',
@@ -1402,10 +1403,10 @@ export const STATUS_DERIVATIONS: LogicalDefinition = Object.freeze({
  *
  * @remarks
  * Reads an {@link AdmissionSubject}. Each rule's `id` field joins the table's `id` field and the
- * row number, as in the `runAdmission-8` id. A refusal asserts the `refused` flag `true` and the
- * `code` field. An admission asserts the `admitted` flag `true` and one of the complementary
- * `stopped` and `dispatched` flags `true`. Flags stand in for booleans because the reason engine
- * refuses a conclusion that asserts a `false` value.
+ * row number, as in the `runAdmission-8` id. A refusal asserts the `refused` flag set to the `true`
+ * value and the `code` field. An admission asserts the `admitted` flag set to the `true` value and
+ * one of the complementary `stopped` and `dispatched` flags set to the `true` value. Flags stand in
+ * for booleans because the reason engine refuses a conclusion that asserts a `false` value.
  */
 export const RUN_ADMISSIONS: LogicalDefinition = Object.freeze({
 	reasoning: 'logical',
@@ -1894,13 +1895,14 @@ export const WORKFLOW_ENTRY_EVENTS: readonly WorkflowEntryEvent[] = Object.freez
 ])
 
 /**
- * Holds the table schema a workflow database is created over: the journal `entries`, the snapshot
- * cache `snapshots`, and the run queue's pending-work index `jobs`.
+ * Holds the table schema a workflow database is created over: the journal `entries` field, the
+ * snapshot cache `snapshots` field, and the run queue's pending-work index `jobs` field.
  *
  * @remarks
- * Pass it as the `tables` option of `createDatabase` from `@orkestrel/database`. The `entry` and
- * `snapshot` columns are opaque JSON, so a store admits each value it reads. The `jobs` columns
- * match the `StoredEntry` rows of `@orkestrel/queue`, whose `input` is the run id.
+ * Pass it as the `tables` option of the `createDatabase` function from the `@orkestrel/database`
+ * package. The `entry` and `snapshot` columns are opaque JSON, so a store admits each value it
+ * reads. The `jobs` columns match the `StoredEntry` rows of the `@orkestrel/queue` package, whose
+ * `input` field is the run id.
  *
  * @example
  * ```ts
@@ -1930,7 +1932,7 @@ export const WORKFLOW_TABLES: WorkflowTableMap = Object.freeze({
 
 /**
  * Names the queue concurrency an unbounded phase or run queue takes: the largest safe integer,
- * which `@orkestrel/queue` admits and which spawns only one loop per accepted entry.
+ * which `@orkestrel/queue` package admits and which spawns only one loop per accepted entry.
  */
 export const UNBOUNDED_CONCURRENCY: number = Number.MAX_SAFE_INTEGER
 
@@ -1943,5 +1945,10 @@ export const GATE_EVENTS = Object.freeze(['resume', 'skip', 'stop'] as const)
 /**
  * Holds how many times a journal write that a retryable driver refusal left unstored is written
  * again, each after a read of the run's own claim.
+ *
+ * @remarks
+ * The bound is a same-process backstop. When a second process opens one SQLite file, that consumer
+ * sets the driver `timeout` option of the `createSQLiteDriver` function; the retries do not replace
+ * it.
  */
 export const JOURNAL_RETRIES: number = 3

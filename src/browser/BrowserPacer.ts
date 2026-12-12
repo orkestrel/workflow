@@ -44,7 +44,7 @@ export class BrowserPacer implements FlowPacerInterface {
 		return createHostDelay(ms, pickDefined({ signal: options?.signal }))
 	}
 
-	// Narrows the `scheduler` global (any object, so the real class instance passes) to its callable `postTask` method, or `undefined` for the fallback.
+	// Narrows the `scheduler` global (any object, so the real class instance passes) to its callable `postTask` method, or the `undefined` value for the fallback.
 	#detect(): ((callback: () => void, options: Record<string, unknown>) => unknown) | undefined {
 		const candidate: unknown = Reflect.get(globalThis, 'scheduler')
 		if (!isObject(candidate)) return undefined

@@ -44,8 +44,8 @@ import { isClock, isSequence, isWorkflow, isWorkflowStorage } from './validators
  *   other rejection, the coordinator reads the run past the last stored sequence after each failed
  *   write: an entry at the written sequence under this owner token reads as stored, an entry under
  *   another token rejects with the `CLAIM` code, and an absent entry is written again while the
- *   refusal is retryable and fewer than `JOURNAL_RETRIES` writes were repeated. The coordinator
- *   arms no timer.
+ *   refusal is retryable and fewer than the `JOURNAL_RETRIES` constant writes were repeated. The
+ *   coordinator arms no timer.
  * - **Fault.** The `fault` property keeps the first write that fails; every later `record` call
  *   and the `finalize` call then resolve the `false` value without writing, so this writer stores
  *   no entry after a failed one.

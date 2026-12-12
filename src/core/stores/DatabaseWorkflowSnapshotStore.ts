@@ -26,8 +26,8 @@ import { isWorkflowSnapshot } from '../validators.js'
  *   names another workflow than its key, rejects with a `RESTORE`
  *   {@link import('../errors.js').WorkflowError}, so a corrupt row stays distinct from an absent one.
  *   The database binds the `id` column to the key, so the store checks the snapshot alone.
- * - **Faults.** Every other database refusal rejects with a `STORAGE` {@link import('../errors.js').WorkflowError}
- *   that keeps the refusal as `cause`.
+ * - **Faults.** Every other database refusal rejects with a `STORAGE`
+ *   {@link import('../errors.js').WorkflowError} that keeps the refusal as the `cause` option.
  * - **Arguments.** A malformed snapshot or id rejects with an `INVARIANT` {@link import('../errors.js').WorkflowError}
  *   before any row is read or written.
  *
@@ -47,13 +47,14 @@ export class DatabaseWorkflowSnapshotStore implements WorkflowSnapshotStoreInter
 	}
 
 	/**
-	 * Resolves the admitted snapshot stored under an id, or `undefined` when none is stored.
+	 * Resolves the admitted snapshot stored under an id, or the `undefined` value when none is
+	 * stored.
 	 *
 	 * @remarks
 	 * Reads 1 row by primary key.
 	 *
 	 * @param id - The workflow id to resolve
-	 * @returns The admitted snapshot, deeply frozen, or `undefined` when absent
+	 * @returns The admitted snapshot, deeply frozen, or the `undefined` value when absent
 	 * @throws Thrown when the id is malformed, as an `INVARIANT` {@link import('../errors.js').WorkflowError}; when the
 	 * row fails the table contract or admission, or its snapshot names another workflow, as a
 	 * `RESTORE` {@link import('../errors.js').WorkflowError}; or when the database refuses the read for
