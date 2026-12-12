@@ -2114,7 +2114,10 @@ export interface WorkflowRunnerInterface {
 	/**
 	 * Aborts every run in flight, awaits each run's settlement and its final writes, awaits each
 	 * queue's cleanup and the run queue's, destroys the runner's one pool when it has one, then
-	 * destroys the emitter last; idempotent. Destroying the run queue empties its job store.
+	 * destroys the emitter last; idempotent. Destroying the run queue empties its job store. A failed
+	 * teardown still destroys the emitter and rejects with a `WorkflowError` instance: the `STORAGE`
+	 * code for a failed job-store removal in the run queue, and the `SCHEDULE` code for a failed pool
+	 * cleanup or a failure in both.
 	 *
 	 * @returns The stable teardown barrier
 	 * @throws Thrown when a queue or the pool fails to tear down, as a {@link WorkflowError}: a queue

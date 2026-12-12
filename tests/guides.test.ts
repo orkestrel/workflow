@@ -854,5 +854,86 @@ await new GuideCommand({
 				'Give one JSON file to one driver instance in one process. The JSON driver is a decorator over the in-memory driver',
 			)
 		})
+
+		it('rejects `destroy` with `STORAGE` for a failed job-store removal and with `SCHEDULE` for a failed pool cleanup or both, and still destroys the emitter, as the runner-methods prose claims', async () => {
+			const kept = createInMemoryWorkflowStorage()
+			const store = createWorkflowRunner({
+				storage: {
+					...kept,
+					jobs: {
+						save: (job) => kept.jobs.save(job),
+						load: () => kept.jobs.load(),
+						remove: () => Promise.reject(new Error('disk full')),
+						clear: () => kept.jobs.clear(),
+					},
+				},
+				functions: { use: () => 'built' },
+			})
+			const pool = createWorkflowRunner<string>({
+				pool: {
+					create: () => 'socket',
+					destroy: () => {
+						throw new Error('close failed')
+					},
+				},
+				functions: { use: (controller) => controller.resource },
+			})
+			const held = createInMemoryWorkflowStorage()
+			const both = createWorkflowRunner<string>({
+				storage: {
+					...held,
+					jobs: {
+						save: (job) => held.jobs.save(job),
+						load: () => held.jobs.load(),
+						remove: () => Promise.reject(new Error('disk full')),
+						clear: () => held.jobs.clear(),
+					},
+				},
+				pool: {
+					create: () => 'socket',
+					destroy: () => {
+						throw new Error('close failed')
+					},
+				},
+				functions: { use: (controller) => controller.resource },
+			})
+			const definition = {
+				id: 'release',
+				name: 'Release',
+				phases: [
+					{
+						id: 'build',
+						name: 'Build',
+						tasks: [{ id: 'compile', name: 'Compile', behavior: 'use' }],
+					},
+				],
+			}
+			await store.execute(definition)
+			await pool.execute(definition)
+			await both.execute(definition)
+			await expect(store.destroy()).rejects.toMatchObject({
+				name: 'WorkflowError',
+				code: 'STORAGE',
+				context: { queue: 'cleanup' },
+			})
+			await expect(pool.destroy()).rejects.toMatchObject({
+				name: 'WorkflowError',
+				code: 'SCHEDULE',
+				context: { pool: 'cleanup' },
+			})
+			await expect(both.destroy()).rejects.toMatchObject({
+				name: 'WorkflowError',
+				code: 'SCHEDULE',
+				context: { queue: 'cleanup', pool: 'cleanup' },
+			})
+			expect([store.emitter.destroyed, pool.emitter.destroyed, both.emitter.destroyed]).toEqual([
+				true,
+				true,
+				true,
+			])
+			expect(prose).toContain(
+				'A failed teardown still destroys the emitter and rejects with a `WorkflowError` instance: the `STORAGE` code for a failed job-store removal in the run queue, and the `SCHEDULE` code for a failed pool cleanup or a failure in both.',
+			)
+		})
 	})
 })
