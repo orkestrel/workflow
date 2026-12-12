@@ -12,6 +12,7 @@ import type {
 	WorkflowDefinition,
 	WorkflowEntry,
 	WorkflowEntryInput,
+	WorkflowEventMap,
 	WorkflowFault,
 	WorkflowInterface,
 	WorkflowOptions,
@@ -705,8 +706,13 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		return settlement
 	}
 
-	// Continues a claimed recovered run: fails each `running` task with no attempt left, then opens the run.
+	// Continues a claimed recovered run: settles each task under a forced phase as the live sweep
+	// does, fails each `running` task with no attempt left, then opens the run.
 	#reopen(workflow: WorkflowInterface, stopped: boolean): void {
+		const forced = workflow.phases
+			.phases()
+			.filter((phase) => phase.snapshot().override !== undefined)
+		this.#sweep(workflow, forced)
 		this.#reap(workflow)
 		this.#open(workflow, stopped)
 	}
@@ -799,24 +805,19 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 	}
 
 	#watch(workflow: WorkflowInterface, folded: AbortSignal): void {
-		const stopped = this.#force.bind(this, workflow, 'stop')
-		const skipped = this.#force.bind(this, workflow, 'skip')
 		const pause = this.#pace.bind(this, workflow, 'pause')
 		const resume = this.#pace.bind(this, workflow, 'resume')
 		const stop = this.#stop.bind(this, workflow)
 		const observe = this.#observe.bind(this)
 		const forget = this.#forget.bind(this)
-		workflow.emitter.on('stop', stopped)
-		workflow.emitter.on('skip', skipped)
 		workflow.emitter.on('pause', pause)
 		workflow.emitter.on('resume', resume)
 		workflow.emitter.on('add', observe)
 		workflow.emitter.on('remove', forget)
 		folded.addEventListener('abort', stop, { once: true })
 		this.#subscriptions.set(workflow, [
+			this.#listen(workflow),
 			() => {
-				workflow.emitter.off('stop', stopped)
-				workflow.emitter.off('skip', skipped)
 				workflow.emitter.off('pause', pause)
 				workflow.emitter.off('resume', resume)
 				workflow.emitter.off('add', observe)
@@ -827,12 +828,14 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		for (const phase of workflow.phases.phases()) this.#observe(phase)
 	}
 
-	// Follows a phase's task edits from run start, so a task the caller forces before its phase starts journals its status.
+	// Follows a phase's forced statuses and task edits from run start, so a phase or task the caller
+	// forces before the phase starts journals its status.
 	#observe(phase: PhaseInterface): void {
 		const follow = this.#follow.bind(this)
 		const forget = this.#forget.bind(this)
 		phase.emitter.on('add', follow)
 		phase.emitter.on('remove', forget)
+		this.#subscribe(phase, this.#listen(phase))
 		this.#subscribe(phase, () => {
 			phase.emitter.off('add', follow)
 			phase.emitter.off('remove', forget)
@@ -843,16 +846,21 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 	// Journals a task status the caller forces, until the runner's own move or the run's end detaches it.
 	#follow(task: TaskInterface): void {
 		if (matchesTerminal(task.status) || this.#subscriptions.has(task)) return
-		const stopped = this.#force.bind(this, task, 'stop')
-		const skipped = this.#force.bind(this, task, 'skip')
-		task.emitter.on('stop', stopped)
-		task.emitter.on('skip', skipped)
-		this.#subscriptions.set(task, [
-			() => {
-				task.emitter.off('stop', stopped)
-				task.emitter.off('skip', skipped)
-			},
-		])
+		this.#subscriptions.set(task, [this.#listen(task)])
+	}
+
+	// Attaches the `stop` and `skip` listeners that journal a status forced on the entity, and returns their release.
+	#listen(entity: WorkflowInterface | PhaseInterface | TaskInterface): () => void {
+		// The three event maps declare one `stop` and `skip` signature, so one emitter view serves each level.
+		const emitter: EmitterInterface<Pick<WorkflowEventMap, 'stop' | 'skip'>> = entity.emitter
+		const stop = this.#force.bind(this, entity, 'stop')
+		const skip = this.#force.bind(this, entity, 'skip')
+		emitter.on('stop', stop)
+		emitter.on('skip', skip)
+		return () => {
+			emitter.off('stop', stop)
+			emitter.off('skip', skip)
+		}
 	}
 
 	// Detaches a removed phase or task, and each task a removed phase holds.
@@ -1061,6 +1069,8 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 				retryable: false,
 			})
 			if (!transition.accepted) return Promise.resolve()
+			// The phase listeners detach first, so the runner's own skip writes no second entry.
+			this.#detach(phase)
 			phase.skip()
 			return this.#record(workflow, { event: 'skip', path: [phase.id], rule: transition.rule })
 		}
@@ -1080,19 +1090,13 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 		this.#queues.set(phase, queue)
 		this.#aborts.set(phase, createAbort({ id: `${workflow.id}/${phase.id}`, signal }))
 		const hold = this.#hold.bind(this, phase)
-		const stopped = this.#force.bind(this, phase, 'stop')
-		const skipped = this.#force.bind(this, phase, 'skip')
 		const append = this.#append.bind(this, phase)
 		phase.emitter.on('pause', hold)
 		phase.emitter.on('resume', hold)
-		phase.emitter.on('stop', stopped)
-		phase.emitter.on('skip', skipped)
 		phase.emitter.on('add', append)
 		this.#subscribe(phase, () => {
 			phase.emitter.off('pause', hold)
 			phase.emitter.off('resume', hold)
-			phase.emitter.off('stop', stopped)
-			phase.emitter.off('skip', skipped)
 			phase.emitter.off('add', append)
 		})
 		// A recovered `running` task holds no attempt yet, so it launches beside the pending ones.

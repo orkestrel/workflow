@@ -1990,10 +1990,11 @@ export interface WorkflowRunnerInterface {
 	 * @remarks
 	 * Each outstanding job is re-admitted on the run queue. Its run reads the snapshot cache,
 	 * replays the journal past the snapshot's `sequence` through `TASK_TRANSITIONS`, appends a
-	 * `restore` entry as its claim, settles each `running` task with no attempt left as `failed`
-	 * with origin `recovery`, and continues at the first phase that is not terminal. Attempts
-	 * never replenish. A replayed entry the table refuses settles that run with a `RESTORE`
-	 * fault and keeps its rows. Without storage it resolves an empty list.
+	 * `restore` entry as its claim, settles each `running` task under a forced `skipped` or
+	 * `stopped` phase or workflow as `stopped` and each other `running` task with no attempt left
+	 * as `failed` with origin `recovery`, and continues at the first phase that is not terminal.
+	 * Attempts never replenish. A replayed entry the table refuses settles that run with a
+	 * `RESTORE` fault and keeps its rows. Without storage it resolves an empty list.
 	 *
 	 * @returns The results of every recovered run, in job order, after each settles
 	 */

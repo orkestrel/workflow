@@ -930,11 +930,13 @@ export function computeBoundary(statuses: readonly LifecycleStatus[]): number {
  *
  * @remarks
  * Phases run in order, so a started phase (one in the `running`, `completed`, or `failed`
- * status) never follows a phase that still blocks the run: one with tasks in the `pending` or
- * `running` status, or in the `failed` status under a `bail` policy of `true`. A forced phase, one
- * whose `override` field is in force, neither blocks nor counts as started, and a phase with no
- * tasks never blocks, because a run moves past it while it stays in the `pending` status. At most
- * one phase holds the `running` status.
+ * status with a task whose `attempts` count is above 0) never follows a phase that still blocks
+ * the run: one with tasks in the `pending` or `running` status, or in the `failed` status under a
+ * `bail` policy of `true`. A forced phase, one whose `override` field is in force, neither blocks
+ * nor counts as started, and a phase with no tasks never blocks, because a run moves past it while
+ * it stays in the `pending` status. At most one started phase holds the `running` status. A phase
+ * whose task a caller forced before the phase started derives the `running` status with no
+ * attempt, so it counts as started for neither rule and still blocks a later phase.
  *
  * @param phases - The phase snapshots, in positional order
  * @returns True if the order is reachable; false otherwise
@@ -953,11 +955,14 @@ export function matchesFrontier(phases: readonly PhaseSnapshot[]): boolean {
 				phase.status === 'running' ||
 				(phase.status === 'failed' && phase.bail)),
 	)
+	const launched = phases.map((phase) => phase.tasks.some((task) => task.attempts > 0))
 	return (
-		phases.filter((phase) => phase.status === 'running').length <= 1 &&
+		phases.filter((phase, index) => launched[index] === true && phase.status === 'running')
+			.length <= 1 &&
 		phases.every(
 			(phase, index) =>
 				phase.override !== undefined ||
+				launched[index] !== true ||
 				phase.status === 'pending' ||
 				phase.status === 'skipped' ||
 				phase.status === 'stopped' ||

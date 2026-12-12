@@ -1373,8 +1373,40 @@ describe('matchesFrontier', () => {
 		bail: false,
 		tasks: TASKS,
 	}
-	const COMPLETED: PhaseSnapshot = { ...PENDING, id: 'completed', status: 'completed' }
-	const RUNNING: PhaseSnapshot = { ...PENDING, id: 'running', status: 'running' }
+	const COMPLETED: PhaseSnapshot = {
+		...PENDING,
+		id: 'completed',
+		status: 'completed',
+		tasks: [
+			{
+				...taskDefinitionToSnapshot({ id: 'compile', name: 'Compile' }),
+				status: 'completed',
+				attempts: 1,
+			},
+		],
+	}
+	const RUNNING: PhaseSnapshot = {
+		...PENDING,
+		id: 'running',
+		status: 'running',
+		tasks: [
+			{
+				...taskDefinitionToSnapshot({ id: 'compile', name: 'Compile' }),
+				status: 'running',
+				attempts: 1,
+			},
+		],
+	}
+	// A caller stopped one task before the phase started, so the phase derives `running` with no attempt.
+	const FORCED: PhaseSnapshot = {
+		...PENDING,
+		id: 'forced',
+		status: 'running',
+		tasks: [
+			{ ...taskDefinitionToSnapshot({ id: 'lint', name: 'Lint' }), status: 'stopped' },
+			...TASKS,
+		],
+	}
 
 	it('accepts phases that started in order', () => {
 		expect(matchesFrontier([COMPLETED, RUNNING, PENDING])).toBe(true)
@@ -1397,14 +1429,25 @@ describe('matchesFrontier', () => {
 	})
 
 	it('blocks after a failed phase only under a `bail` policy of `true`', () => {
-		const failed: PhaseSnapshot = { ...PENDING, status: 'failed' }
+		const failed: PhaseSnapshot = { ...COMPLETED, id: 'failed', status: 'failed' }
 		expect(matchesFrontier([failed, RUNNING])).toBe(true)
 		expect(matchesFrontier([{ ...failed, bail: true }, RUNNING])).toBe(false)
 	})
 
-	it('refuses a second running phase', () => {
-		expect(matchesFrontier([RUNNING, { ...RUNNING, id: 'second', tasks: [] }])).toBe(false)
-		expect(matchesFrontier([{ ...RUNNING, id: 'first', tasks: [] }, RUNNING])).toBe(false)
+	it('refuses a second running phase whose task holds an attempt', () => {
+		expect(matchesFrontier([RUNNING, { ...RUNNING, id: 'second' }])).toBe(false)
+		expect(matchesFrontier([COMPLETED, { ...RUNNING, id: 'first' }, RUNNING])).toBe(false)
+	})
+
+	it('counts a running phase toward the bound only when one of its tasks holds an attempt', () => {
+		expect(matchesFrontier([RUNNING, FORCED])).toBe(true)
+		expect(matchesFrontier([COMPLETED, RUNNING, FORCED, PENDING])).toBe(true)
+		expect(matchesFrontier([FORCED, { ...FORCED, id: 'later' }])).toBe(true)
+	})
+
+	it('still blocks a later launched phase after a running phase whose tasks hold no attempt', () => {
+		expect(matchesFrontier([FORCED, RUNNING])).toBe(false)
+		expect(matchesFrontier([FORCED, COMPLETED])).toBe(false)
 	})
 })
 
