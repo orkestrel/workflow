@@ -91,10 +91,15 @@ All versions were confirmed served by the registry on 2026-12-12 after the uploa
 | 2 | `database` 0.0.36, `reason` 0.0.30, `pool` 0.0.28, `tool` 0.0.31, `console` 0.0.28, `csv` 0.0.22, `form` 0.0.26, `image` 0.0.4, `markdown` 0.0.30, `msg` 0.0.29, `process` 0.0.27, `router` 0.0.30, `sse` 0.0.22, `table` 0.0.24, `websocket` 0.0.26 |
 | 3 | `queue` 0.0.32, `test` 0.0.59, `qualifier` 0.0.34, `rater` 0.0.34, `relation` 0.0.35, `guide` 0.0.40, `lsp` 0.0.22, `sea` 0.0.31, `server` 0.0.36, `template` 0.0.24, `terminal` 0.0.36, `workspace` 0.0.28 |
 | 4 | `worker` 0.0.34, `memory` 0.0.5, `mcp` 0.0.51, `program` 0.0.33, `capture` 0.0.23, `middleware` 0.0.44, `workflow` 0.0.38, `interpret` 0.0.42 |
-| 5 | `brief` 0.0.33, `pdf` 0.0.8, `agent` 0.0.59, `ollama` 0.0.54, `probe` 0.0.38, `browser` 0.0.43 |
-| 6 and 7 | `study` 0.0.40; `infer` and `train` follow `study` in the order `ollama`, `study`, `infer`, `train` (the plan's layer table differs from the real edges) |
+| 5 | `brief` 0.0.33 (re-released as 0.0.34), `pdf` 0.0.8, `agent` 0.0.59, `ollama` 0.0.54, `probe` 0.0.38, `browser` 0.0.43 |
+| 6 | `study` 0.0.40 |
+| 7 | `infer` 0.0.13, `train` 0.0.10 |
 
-The release commit of each package names its served version in its subject. `@orkestrel/workflow` 0.0.38 released at `357b5a8`; `@orkestrel/interpret` 0.0.42 at `cc2248b`; `@orkestrel/agent` 0.0.59 at `b2153be`.
+The plan's layer table differs from the real edges at the tail: the dependency order is `ollama`, `study`, `infer`, `train`.
+
+The release commit of each package names its served version in its subject. `@orkestrel/workflow` 0.0.38 released at `357b5a8`; `@orkestrel/interpret` 0.0.42 at `cc2248b`; `@orkestrel/agent` 0.0.59 at `b2153be`; `@orkestrel/study` 0.0.40 at `5167464`; `@orkestrel/infer` 0.0.13 at `91ec3e7`; `@orkestrel/train` 0.0.10 at `ff37339`; `@orkestrel/brief` 0.0.34 at `b9a6fef`.
+
+`@orkestrel/brief` 0.0.33 declared `@orkestrel/interpret` `^0.0.41` because it was prepared before the registry served interpret 0.0.42. Brief 0.0.34 declares `^0.0.42` and omits no release step.
 
 ### Omitted release steps
 
@@ -108,6 +113,13 @@ A release step that fails on the release host and fails identically at the previ
 | `probe` 0.0.38 | `test` | seven cases (TypeStage, ProbeServer, Probe, bin) fail identically at Release 0.0.37 on a host that runs as root | owner reads the seven cases |
 | `browser` 0.0.43 | `test`, `test-service-chromium` | one `src:server` case and four `browser.test.ts` service cases fail or time out identically at Release 0.0.42 | owner reads both classes |
 | `infer` 0.0.13 | `test` | 161 `src:browser` cases, 1 `setup` case, and 10 `setup:browser` cases fail identically at Release 0.0.12 because the host has no WebGPU adapter | run one time on a host with a GPU adapter |
+| `infer` 0.0.13 | `test-service-llamacpp`, `test-service-ollama` | the host has no executable at `STUDY_OLLAMA` and no Ollama daemon; 2 and 24 test files fail identically at Release 0.0.12 | run on a host with the llama.cpp binary and the daemon |
+| `train` 0.0.10 | `test` | 8 cases fail identically at the parent commit `2eef5c5`: six WebGPU browser cases, the `src:core` case of UP50, and the `src:server` thread-parity case, which reads different head digests; the ruling reads `dist moved` | run on a host with a GPU adapter; owner reads UP50 and the thread-parity case |
+| `train` 0.0.10 | `test-service-ollama` | 2 test files need an Ollama executable at `STUDY_OLLAMA`; identical at the parent commit | run on a host with the daemon |
+
+### Closing registry sweep
+
+The sweep over the 58 released packages on 2026-12-12, after `brief` 0.0.34 and before `scaffold` 0.0.164 was served, found 147 trailing `@orkestrel` development ranges and no trailing runtime, peer, or optional range. The development ranges trail the versions this wave served for `probe` (`^0.0.37`), `test` (`^0.0.58`), `guide` (`^0.0.39`), `browser` (`^0.0.42`), `interpret` (`^0.0.41`), and single ranges for `markdown`, `template`, `study`, `process`, `ollama`, `html`, `emitter`, `contract`, and `console`. A development range reaches no consumer of the published package; a later re-pin commit on each branch moves it, and a release is owed only where that package's ruling row names a bump. The user had not ruled on that re-pin round on 2026-12-12.
 
 ### Speed readings for workflow 0.0.38
 
@@ -148,7 +160,7 @@ A release step that fails on the release host and fails identically at the previ
 | UP29 | `queue` | released | queue 0.0.32 (`99ad3ff`) |
 | UP30 | `timeout` | released | timeout 0.0.24 (`9cda523`) |
 | UP35, UP41 | `contract` | released | contract 0.0.31 (`f6ae755`, `68d0199`) |
-| UP38 | dependents | in progress | `ollama` 0.0.54 and `study` 0.0.40 released; `infer` and `train` follow |
+| UP38 | dependents | released | `ollama` 0.0.54, `study` 0.0.40, `infer` 0.0.13, `train` 0.0.10 |
 | UP39 | `toolbox` | deferred by the user | the migration table in `upstream.md` § UP39 |
 | UP42 | `agent` | info | none |
 | UP43 | `contract` | deferred | contract `ROADMAP.md` item 4 |
@@ -157,7 +169,7 @@ A release step that fails on the release host and fails identically at the previ
 | UP47 | `guide` | info | scaffold `ROADMAP.md` item 229 |
 | UP48 | `database` | ruled out (no branch fix) | scaffold `ROADMAP.md` item 230 |
 | UP49 | `scaffold` | fixed in 0.0.163 (`6dc39ad`); leftovers open | scaffold `ROADMAP.md` items 225 and 226 |
-| UP50 | `train` | open | none; the owner reads `upstream.md` § UP50 |
+| UP50 | `train` | open; shipped in train 0.0.10 with the case red | none; the owner reads `upstream.md` § UP50 and the `src:server` thread-parity case |
 | UP51 | `scaffold` | open | scaffold `ROADMAP.md` item 227 |
 
 ## Apply by owner
