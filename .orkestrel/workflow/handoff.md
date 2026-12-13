@@ -189,7 +189,7 @@ Round two followed `browser` 0.0.44 (UP52). A sweep on 2026-12-13 listed 15 deve
 
 | Owner | Apply |
 | --- | --- |
-| `@orkestrel/scaffold` | `ROADMAP.md` items 219 to 232 (branch `claude/workflow-upstream`, head `bd2a4d4`, which is also `main`); item 131 names `FlowPacer.yield`; a `window.md` line on `--wait 1800`; the `orchestration.md` line 103 wording. |
+| `@orkestrel/scaffold` | `ROADMAP.md` items 219 to 233 (branch `claude/workflow-upstream`, head `3c86820`, which is also `main`; `bd2a4d4` is the 0.0.164 release commit); item 131 names `FlowPacer.yield`; a `window.md` line on `--wait 1800`; the `orchestration.md` line 103 wording. |
 | `@orkestrel/contract` | `ROADMAP.md` items 4 (UP43) and 5 (UP44); UP1 and UP3 stay open. |
 | `@orkestrel/database` | UP48 (two `JSONDriver` instances over one file) and UP45 readings. |
 | `@orkestrel/toolbox` | UP39: five of its 12 imported names are absent (`createWorkflowContract`, `MAX_TIMER_MS`, `WorkflowStoreInterface`, `createInMemoryWorkflowStore`, the per-run `store` option). |

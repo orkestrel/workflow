@@ -109,9 +109,68 @@ Files that live only on the machine that ran the wave, never on `main`:
 
 ## Repository heads
 
-The repository heads table follows; it lists each package's served version and the `main` commit it released from.
+The following table lists each package's registry version and its remote `main` head on 2026-12-13, read from the registry and `git ls-remote` after the second re-pin round. A `main` head is the last re-pin, overwrite, rename, or release commit of that repository; the `Release X` commit sits earlier in each history unless the head is the release. The `workflow` and `scaffold` heads move when this file and `handoff.md` land, so read `git log -1` on their `main`.
 
-<!-- heads -->
+| Package | Served | `main` head |
+| --- | --- | --- |
+| `abort` | 0.0.24 | `838635b` |
+| `agent` | 0.0.59 | `62a6a66` |
+| `brief` | 0.0.34 | `a7777c3` |
+| `browser` | 0.0.44 | `e5d90e2` |
+| `budget` | 0.0.25 | `0516955` |
+| `capture` | 0.0.23 | `d06749c` |
+| `codec` | 0.0.19 | `f4c2e80` |
+| `console` | 0.0.28 | `e2642f6` |
+| `contract` | 0.0.31 | `3bb490e` |
+| `csv` | 0.0.22 | `06cdd7e` |
+| `database` | 0.0.36 | `93573f4` |
+| `emitter` | 0.0.23 | `a3ec1d2` |
+| `form` | 0.0.26 | `0b1d3a9` |
+| `guide` | 0.0.40 | `fc07ee1` |
+| `html` | 0.0.27 | `6591596` |
+| `image` | 0.0.4 | `f91d267` |
+| `indexeddb` | 0.0.25 | `d62f832` |
+| `infer` | 0.0.13 | `36090bc` |
+| `intake` | 0.0.3 | `57c1fae` |
+| `interpret` | 0.0.42 | `f3a3c73` |
+| `jsonrpc` | 0.0.10 | `6ae2c43` |
+| `lsp` | 0.0.22 | `428845f` |
+| `markdown` | 0.0.30 | `977e1a5` |
+| `mcp` | 0.0.51 | `95c652a` |
+| `memory` | 0.0.5 | `711dd72` |
+| `middleware` | 0.0.44 | `ff74f49` |
+| `msg` | 0.0.29 | `7df4729` |
+| `ndjson` | 0.0.25 | `16cf1ee` |
+| `ollama` | 0.0.54 | `0b78a1a` |
+| `pdf` | 0.0.8 | `e1a1b50` |
+| `pool` | 0.0.28 | `d9165b2` |
+| `probe` | 0.0.38 | `45deefa` |
+| `process` | 0.0.27 | `61f59ba` |
+| `program` | 0.0.33 | `17cb19a` |
+| `qualifier` | 0.0.34 | `11c7b72` |
+| `queue` | 0.0.32 | `a065675` |
+| `rater` | 0.0.34 | `baeef91` |
+| `reason` | 0.0.30 | `93a3c46` |
+| `relation` | 0.0.35 | `e7dbf83` |
+| `router` | 0.0.30 | `71ddaf4` |
+| `scaffold` | 0.0.164 | `3c86820` |
+| `sea` | 0.0.31 | `5a8c1b6` |
+| `server` | 0.0.36 | `8a60e91` |
+| `sqlite` | 0.0.25 | `6ab6a57` |
+| `sse` | 0.0.22 | `bce96e5` |
+| `study` | 0.0.40 | `db5676c` |
+| `table` | 0.0.24 | `7c0479d` |
+| `template` | 0.0.24 | `c120206` |
+| `terminal` | 0.0.36 | `6dd8019` |
+| `test` | 0.0.59 | `088cf1e` |
+| `timeout` | 0.0.24 | `2cbab33` |
+| `tool` | 0.0.31 | `14c500b` |
+| `train` | 0.0.10 | `110452f` |
+| `websocket` | 0.0.26 | `f8490a5` |
+| `wgsl` | 0.0.10 | `a82c9ee` |
+| `worker` | 0.0.34 | `51e852d` |
+| `workflow` | 0.0.38 | `cf67a10` |
+| `workspace` | 0.0.28 | `5be6a2e` |
 
 ## Conventions the next session must keep
 
