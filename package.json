@@ -96,7 +96,7 @@
 	},
 	"devDependencies": {
 		"@microsoft/api-extractor": "^7.61.0",
-		"@orkestrel/browser": "^0.0.43",
+		"@orkestrel/browser": "^0.0.44",
 		"@orkestrel/guide": "^0.0.40",
 		"@orkestrel/interpret": "^0.0.42",
 		"@orkestrel/probe": "^0.0.38",
