@@ -91,7 +91,7 @@ All versions were confirmed served by the registry on 2026-12-12 after the uploa
 | 2 | `database` 0.0.36, `reason` 0.0.30, `pool` 0.0.28, `tool` 0.0.31, `console` 0.0.28, `csv` 0.0.22, `form` 0.0.26, `image` 0.0.4, `markdown` 0.0.30, `msg` 0.0.29, `process` 0.0.27, `router` 0.0.30, `sse` 0.0.22, `table` 0.0.24, `websocket` 0.0.26 |
 | 3 | `queue` 0.0.32, `test` 0.0.59, `qualifier` 0.0.34, `rater` 0.0.34, `relation` 0.0.35, `guide` 0.0.40, `lsp` 0.0.22, `sea` 0.0.31, `server` 0.0.36, `template` 0.0.24, `terminal` 0.0.36, `workspace` 0.0.28 |
 | 4 | `worker` 0.0.34, `memory` 0.0.5, `mcp` 0.0.51, `program` 0.0.33, `capture` 0.0.23, `middleware` 0.0.44, `workflow` 0.0.38, `interpret` 0.0.42 |
-| 5 | `brief` 0.0.33 (re-released as 0.0.34), `pdf` 0.0.8, `agent` 0.0.59, `ollama` 0.0.54, `probe` 0.0.38, `browser` 0.0.43 |
+| 5 | `brief` 0.0.33 (re-released as 0.0.34), `pdf` 0.0.8, `agent` 0.0.59, `ollama` 0.0.54, `probe` 0.0.38, `browser` 0.0.43 (re-released as 0.0.44 at `e5d90e2`, UP52) |
 | 6 | `study` 0.0.40 |
 | 7 | `infer` 0.0.13, `train` 0.0.10 |
 
@@ -112,6 +112,7 @@ A release step that fails on the release host and fails identically at the previ
 | `ollama` 0.0.54 | `test-service-ollama` | needs a live Ollama daemon and the model `qwen3.5:4b-q4_K_M` at 127.0.0.1:11434; dist unchanged | run on a host with the daemon |
 | `probe` 0.0.38 | `test` | seven cases (TypeStage, ProbeServer, Probe, bin) fail identically at Release 0.0.37 on a host that runs as root | owner reads the seven cases |
 | `browser` 0.0.43 | `test`, `test-service-chromium` | one `src:server` case and four `browser.test.ts` service cases fail or time out identically at Release 0.0.42 | owner reads both classes |
+| `browser` 0.0.44 | `test`, `test-service-chromium` | the same `src:server` case and the same four service cases fail or time out identically at Release 0.0.43 (258 of 263 service cases passed there) | owner reads both classes |
 | `infer` 0.0.13 | `test` | 161 `src:browser` cases, 1 `setup` case, and 10 `setup:browser` cases fail identically at Release 0.0.12 because the host has no WebGPU adapter | run one time on a host with a GPU adapter |
 | `infer` 0.0.13 | `test-service-llamacpp`, `test-service-ollama` | the host has no executable at `STUDY_OLLAMA` and no Ollama daemon; 2 and 24 test files fail identically at Release 0.0.12 | run on a host with the llama.cpp binary and the daemon |
 | `train` 0.0.10 | `test` | 8 cases fail identically at the parent commit `2eef5c5`: six WebGPU browser cases, the `src:core` case of UP50, and the `src:server` thread-parity case, which reads different head digests; the ruling reads `dist moved` | run on a host with a GPU adapter; owner reads UP50 and the thread-parity case |
@@ -129,6 +130,8 @@ The round visited the 57 packages other than `scaffold` in layer order, with `wo
 - `browser` read red on two cases. One is the `src:server` case already omitted at 0.0.43. The other is real and shipped: `BROWSER_HAR_CREATOR.version` in `src/core/constants.ts` reads `0.0.42` in published `@orkestrel/browser` 0.0.43, so HAR archives stamp the previous release. The release commit for 0.0.43 was made by hand after an omitted gate and skipped the self-pin ruling that the standard visit makes (UP52). The sweep of the six other hand-made releases (`wgsl`, `server`, `ollama`, `probe`, `infer`, `train`) found no own hit.
 
 After the round, a registry sweep listed 0 trailing ranges.
+
+Round two followed `browser` 0.0.44 (UP52). A sweep on 2026-12-13 listed 15 development ranges on `@orkestrel/browser` `^0.0.43`. The round re-pinned the 14 packages other than `scaffold` (`console`, `database`, `form`, `image`, `indexeddb`, `infer`, `memory`, `ollama`, `pdf`, `table`, `test`, `train`, `worker`, `workflow`) with the same visit stages. Every ruling row read `no bump | dist same, ranges same`; `infer` and `train` read red on the host-bound cases already listed under § Omitted release steps, with the same counts, and their remaining suites passed as separate lanes. The `scaffold` range on `@orkestrel/browser` (`^0.0.43`) is the one trailing range that remains: `wave.md` § Close the wave item 5 holds a `scaffold` re-pin that rules a bump, so the scaffold owner prices and releases it (0.0.165).
 
 ### Speed readings for workflow 0.0.38
 
@@ -180,7 +183,7 @@ After the round, a registry sweep listed 0 trailing ranges.
 | UP49 | `scaffold` | fixed in 0.0.163 (`6dc39ad`); leftovers open | scaffold `ROADMAP.md` items 225 and 226 |
 | UP50 | `train` | open; shipped in train 0.0.10 with the case red | none; the owner reads `upstream.md` § UP50 and the `src:server` thread-parity case |
 | UP51 | `scaffold` | open | scaffold `ROADMAP.md` item 227 |
-| UP52 | `browser` | defect in 0.0.43 (HAR creator version reads `0.0.42`); fix prepared as 0.0.44 at `e5d90e2`, unpublished | `ed7608b` moves the constant and its guide row; a hand-made release commit must run the self-pin sweep against the prior version before the bump |
+| UP52 | `browser` | defect in 0.0.43 (HAR creator version reads `0.0.42`); fixed in 0.0.44 (`e5d90e2`), served 2026-12-13 | `ed7608b` moves the constant and its guide row; a hand-made release commit must run the self-pin sweep against the prior version before the bump |
 
 ## Apply by owner
 
