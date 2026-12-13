@@ -95,7 +95,7 @@ All versions were confirmed served by the registry on 2026-12-12 after the uploa
 | 6 | `study` 0.0.40 |
 | 7 | `infer` 0.0.13, `train` 0.0.10 |
 
-The plan's layer table differs from the real edges at the tail: the dependency order is `ollama`, `study`, `infer`, `train`.
+The plan's layer table differs from the real edges at the tail: the dependency order is `ollama`, `study`, `infer`, `train`. `@orkestrel/scaffold` 0.0.164 released last, at `bd2a4d4`, after the user asked for it at the end of acceptance; its chain ran all 9 steps with no omission, and the registry served it on 2026-12-12.
 
 The release commit of each package names its served version in its subject. `@orkestrel/workflow` 0.0.38 released at `357b5a8`; `@orkestrel/interpret` 0.0.42 at `cc2248b`; `@orkestrel/agent` 0.0.59 at `b2153be`; `@orkestrel/study` 0.0.40 at `5167464`; `@orkestrel/infer` 0.0.13 at `91ec3e7`; `@orkestrel/train` 0.0.10 at `ff37339`; `@orkestrel/brief` 0.0.34 at `b9a6fef`.
 
@@ -117,9 +117,18 @@ A release step that fails on the release host and fails identically at the previ
 | `train` 0.0.10 | `test` | 8 cases fail identically at the parent commit `2eef5c5`: six WebGPU browser cases, the `src:core` case of UP50, and the `src:server` thread-parity case, which reads different head digests; the ruling reads `dist moved` | run on a host with a GPU adapter; owner reads UP50 and the thread-parity case |
 | `train` 0.0.10 | `test-service-ollama` | 2 test files need an Ollama executable at `STUDY_OLLAMA`; identical at the parent commit | run on a host with the daemon |
 
-### Closing registry sweep
+### Closing registry sweep and re-pin round
 
-The sweep over the 58 released packages on 2026-12-12, after `brief` 0.0.34 and before `scaffold` 0.0.164 was served, found 147 trailing `@orkestrel` development ranges and no trailing runtime, peer, or optional range. The development ranges trail the versions this wave served for `probe` (`^0.0.37`), `test` (`^0.0.58`), `guide` (`^0.0.39`), `browser` (`^0.0.42`), `interpret` (`^0.0.41`), and single ranges for `markdown`, `template`, `study`, `process`, `ollama`, `html`, `emitter`, `contract`, and `console`. A development range reaches no consumer of the published package; a later re-pin commit on each branch moves it, and a release is owed only where that package's ruling row names a bump. The user had not ruled on that re-pin round on 2026-12-12.
+The sweep over the 58 released packages on 2026-12-12, after `brief` 0.0.34 and before `scaffold` 0.0.164 was served, found 147 trailing `@orkestrel` development ranges and no trailing runtime, peer, or optional range. The development ranges trailed the versions this wave served for `probe` (`^0.0.37`), `test` (`^0.0.58`), `guide` (`^0.0.39`), `browser` (`^0.0.42`), `interpret` (`^0.0.41`), and single ranges for `markdown`, `template`, `study`, `process`, `ollama`, `html`, `emitter`, `contract`, and `console`. The user ruled to run the re-pin round after `scaffold` 0.0.164 was served.
+
+The round visited the 57 packages other than `scaffold` in layer order, with `workflow` last. Each visit re-pinned the development ranges and the `@orkestrel/scaffold` range, installed, ran `scaffold overwrite`, swept the self-pins, ran the five gates, and read the ruling row.
+
+- Every ruling row read `no bump | dist same, ranges same`. The 56 packages other than `browser` pushed their branch and fast-forwarded `main` with the re-pin commit, the overwrite commit, and no registry release. The `workflow` fast-forward carried the handoff commits to `main`, because the branch held them.
+- `interpret` read red on the `surface` rule: scaffold 0.0.164 vendors the `workflow` guide, which assigns the bare name `LIFECYCLE_EVENTS` to `workflow`. The `interpret` test setup declared a different `LIFECYCLE_EVENTS` (the `Interpret` method events), so the owner kept the name and `interpret` renamed its constant to `INTERPRET_LIFECYCLE_EVENTS` in commit `f3a3c73`. The rename touches tests only.
+- `server`, `probe`, `infer`, and `train` read red on the host-bound cases already listed under § Omitted release steps (`probe` six of the seven; the other counts match the release readings); each package's remaining suites of the aggregate gate passed as separate lanes.
+- `browser` read red on two cases. One is the `src:server` case already omitted at 0.0.43. The other is real and shipped: `BROWSER_HAR_CREATOR.version` in `src/core/constants.ts` reads `0.0.42` in published `@orkestrel/browser` 0.0.43, so HAR archives stamp the previous release. The release commit for 0.0.43 was made by hand after an omitted gate and skipped the self-pin ruling that the standard visit makes (UP52). The sweep of the six other hand-made releases (`wgsl`, `server`, `ollama`, `probe`, `infer`, `train`) found no own hit.
+
+After the round, a registry sweep listed 0 trailing ranges.
 
 ### Speed readings for workflow 0.0.38
 
@@ -171,12 +180,13 @@ The sweep over the 58 released packages on 2026-12-12, after `brief` 0.0.34 and 
 | UP49 | `scaffold` | fixed in 0.0.163 (`6dc39ad`); leftovers open | scaffold `ROADMAP.md` items 225 and 226 |
 | UP50 | `train` | open; shipped in train 0.0.10 with the case red | none; the owner reads `upstream.md` § UP50 and the `src:server` thread-parity case |
 | UP51 | `scaffold` | open | scaffold `ROADMAP.md` item 227 |
+| UP52 | `browser` | defect in 0.0.43 (HAR creator version reads `0.0.42`); fix prepared as 0.0.44 at `e5d90e2`, unpublished | `ed7608b` moves the constant and its guide row; a hand-made release commit must run the self-pin sweep against the prior version before the bump |
 
 ## Apply by owner
 
 | Owner | Apply |
 | --- | --- |
-| `@orkestrel/scaffold` | `ROADMAP.md` items 219 to 232 (branch `claude/workflow-upstream`, head `c3cf89c`); item 131 names `FlowPacer.yield`; a `window.md` line on `--wait 1800`; the `orchestration.md` line 103 wording. |
+| `@orkestrel/scaffold` | `ROADMAP.md` items 219 to 232 (branch `claude/workflow-upstream`, head `bd2a4d4`, which is also `main`); item 131 names `FlowPacer.yield`; a `window.md` line on `--wait 1800`; the `orchestration.md` line 103 wording. |
 | `@orkestrel/contract` | `ROADMAP.md` items 4 (UP43) and 5 (UP44); UP1 and UP3 stay open. |
 | `@orkestrel/database` | UP48 (two `JSONDriver` instances over one file) and UP45 readings. |
 | `@orkestrel/toolbox` | UP39: five of its 12 imported names are absent (`createWorkflowContract`, `MAX_TIMER_MS`, `WorkflowStoreInterface`, `createInMemoryWorkflowStore`, the per-run `store` option). |
