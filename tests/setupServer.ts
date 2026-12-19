@@ -1,6 +1,9 @@
 import type { DriverInterface } from '@orkestrel/database'
+import type { TLACase } from '@orkestrel/test'
 import { createInMemoryDriver } from '@orkestrel/database'
 import { createJSONDriver, createSQLiteDriver } from '@orkestrel/database/server'
+import { resolveRoot } from '@orkestrel/test'
+import { fileURLToPath } from 'node:url'
 
 /** Describes one module specifier a module imports or re-exports. */
 export interface ImportFinding {
@@ -130,3 +133,69 @@ export const SCAN_DRIVERS: readonly StoreDriver[] = Object.freeze([MEMORY_DRIVER
  * case planting a column fault runs on these drivers only.
  */
 export const UNTYPED_DRIVERS: readonly StoreDriver[] = Object.freeze([MEMORY_DRIVER, JSON_DRIVER])
+
+/** Names the workflow workspace root path for TLA-ts citation checks. */
+export const WORKSPACE_ROOT: string = fileURLToPath(resolveRoot(import.meta))
+
+/** Points to the directory containing tracked TLA-ts concurrency specifications. */
+export const TLA_FIXTURES_DIRECTORY: URL = new URL('tests/fixtures/tla/', resolveRoot(import.meta))
+
+/** Lists the frozen TLA-ts concurrency models and negative controls for workflow. */
+export const TLA_CASES: readonly TLACase[] = Object.freeze([
+	Object.freeze({
+		name: 'runnerLeaseAbort',
+		subjects: Object.freeze(['src/core/WorkflowRunner.ts']),
+		deadlock: false,
+		invariants: Object.freeze([
+			'noHandlerInvokeWhenAborted',
+			'noLeakedLeaseWhenIdle',
+			'attemptSettlesAtMostOnce',
+		]),
+		states: 512,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'noHandlerInvokeWhenAborted',
+				from: "if (state.signalAborted) {\n\t\tstate.leaseHeld = false\n\t\tstate.phase = 'settled'\n\t\tstate.settledCount = state.settledCount + 1\n\t\treturn\n\t}\n\tstate.phase = 'checked'",
+				to: "state.phase = 'checked'",
+			}),
+			Object.freeze({
+				target: 'noLeakedLeaseWhenIdle',
+				from: "if (state.signalAborted) {\n\t\tstate.leaseHeld = false\n\t\tstate.phase = 'settled'",
+				to: "if (state.signalAborted) {\n\t\tstate.phase = 'settled'",
+			}),
+			Object.freeze({
+				target: 'attemptSettlesAtMostOnce',
+				from: "if (state.phase === 'invoking') {\n\t\tstate.phase = 'settled'\n\t\tstate.settledCount = state.settledCount + 1\n\t}",
+				to: "state.phase = 'settled'\n\tstate.settledCount = state.settledCount + 1",
+			}),
+		]),
+	}),
+	Object.freeze({
+		name: 'persistenceChainFault',
+		subjects: Object.freeze(['src/core/WorkflowPersistence.ts']),
+		deadlock: false,
+		invariants: Object.freeze([
+			'noWriteStoredAfterFault',
+			'noSnapshotCachedAfterFault',
+			'snapshotRequiresStoredSequence',
+		]),
+		states: 512,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'noWriteStoredAfterFault',
+				from: "if (state.chainState !== 'idle' || state.sequence >= 2) return\n\tif (state.faulted) return",
+				to: "if (state.chainState !== 'idle' || state.sequence >= 2) return",
+			}),
+			Object.freeze({
+				target: 'noSnapshotCachedAfterFault',
+				from: "if (state.faulted || state.sequence < 0) {\n\t\tstate.chainState = 'done'\n\t\treturn\n\t}",
+				to: "if (state.sequence < 0) {\n\t\tstate.chainState = 'done'\n\t\treturn\n\t}",
+			}),
+			Object.freeze({
+				target: 'snapshotRequiresStoredSequence',
+				from: "if (state.faulted || state.sequence < 0) {\n\t\tstate.chainState = 'done'\n\t\treturn\n\t}",
+				to: "if (state.faulted) {\n\t\tstate.chainState = 'done'\n\t\treturn\n\t}",
+			}),
+		]),
+	}),
+])

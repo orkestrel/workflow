@@ -1,6 +1,7 @@
 import { integerShape, stringShape } from '@orkestrel/contract'
 import { createDatabase, StorageRecorder, tallyCalls } from '@orkestrel/database'
 import { createScratch } from '@orkestrel/test/server'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it, onTestFinished } from 'vitest'
 import {
@@ -9,7 +10,10 @@ import {
 	scanImports,
 	SCAN_DRIVERS,
 	STORE_DRIVERS,
+	TLA_CASES,
+	TLA_FIXTURES_DIRECTORY,
 	UNTYPED_DRIVERS,
+	WORKSPACE_ROOT,
 } from './setupServer.js'
 
 const ITEM_TABLES = {
@@ -247,4 +251,14 @@ describe('UNTYPED_DRIVERS', () => {
 			expect(stored).toBe(UNTYPED_DRIVERS.includes(driver))
 		},
 	)
+})
+
+describe('TLA_CASES', () => {
+	it('exposes the workflow root, fixtures directory, and frozen TLA-ts case list', () => {
+		expect(existsSync(WORKSPACE_ROOT)).toBe(true)
+		expect(existsSync(TLA_FIXTURES_DIRECTORY)).toBe(true)
+		expect(Object.isFrozen(TLA_CASES)).toBe(true)
+		expect(TLA_CASES).toHaveLength(2)
+		expect(TLA_CASES.every((entry) => entry.controls.length > 0)).toBe(true)
+	})
 })

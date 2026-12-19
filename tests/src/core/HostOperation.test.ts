@@ -148,7 +148,7 @@ describe('HostOperation', () => {
 
 	it('rejects a signal that passes the guard but cannot be linked with a `SCHEDULE` error carrying the link failure', async () => {
 		const controller = new AbortController()
-		Object.setPrototypeOf(controller.signal, null)
+		Object.freeze(controller.signal)
 		const starts = createRecorder<readonly []>()
 		const operation = new HostOperation(
 			() => {

@@ -147,7 +147,7 @@ describe(
 			crasher.stdout.setEncoding('utf8')
 			const crashOutput = createRecorder<[string]>()
 			crasher.stdout.on('data', crashOutput.handler)
-			const [, signal] = await waitForEvent(
+			const [crashCode, signal] = await waitForEvent(
 				(listener: (code: number | null, signal: NodeJS.Signals | null) => void) => {
 					crasher.once('close', listener)
 					return () => crasher.off('close', listener)
@@ -161,8 +161,14 @@ describe(
 			})
 			onTestFinished(() => reader.close())
 			const rows = await reader.table('entries').records()
-			expect({ signal, text: crashOutput.calls.map(([chunk]) => chunk).join('') }).toStrictEqual({
-				signal: 'SIGKILL',
+			const expectedExit =
+				process.platform === 'win32' ? { code: 1, signal: null } : { code: null, signal: 'SIGKILL' }
+			expect({
+				code: crashCode,
+				signal,
+				text: crashOutput.calls.map(([chunk]) => chunk).join(''),
+			}).toStrictEqual({
+				...expectedExit,
 				text: 'writing\n',
 			})
 			expect(rows.map((row) => (isWorkflowEntry(row.entry) ? row.entry.owner : ''))).toStrictEqual([
