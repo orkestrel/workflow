@@ -255,7 +255,10 @@ Every helper carries a worked `@example` in source and is composed by `Qualifier
 rather than reimplemented by it.
 
 The projection and derivation core turns one reason result into a working projection,
-a `Derivation`, and — for logical passes — findings and eligibility:
+a `Derivation`, and — for logical passes — findings and eligibility (unfired logical
+rules project `false` per concluded key first, relying on `@orkestrel/reason` refusing
+literal `false` conclusions so any met rule keeps its concluded value, and failed passes
+project `false`):
 
 ```ts
 import {
