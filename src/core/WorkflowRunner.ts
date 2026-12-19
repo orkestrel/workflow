@@ -1270,6 +1270,10 @@ export class WorkflowRunner<TResource> implements WorkflowRunnerInterface {
 			if (signal.aborted) return undefined
 			throw lease.error
 		}
+		if (signal.aborted) {
+			lease.value.release()
+			return undefined
+		}
 		const release = lease.value.release.bind(lease.value)
 		const controller = new TaskController<TResource>({ ...options, resource: lease.value.value })
 		const call = this.#invoke(task.behavior, controller)

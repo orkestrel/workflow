@@ -4710,4 +4710,43 @@ describe('WorkflowRunner', () => {
 		])
 		await runner.destroy()
 	})
+
+	it('releases the lease without invoking the handler when the signal aborts as pool acquire settles', async () => {
+		const controller = new AbortController()
+		const invoked = createRecorder<readonly [string]>()
+		const released = createRecorder<readonly []>()
+		const runner = createWorkflowRunner({
+			pool: {
+				create: () => 'res-1',
+				on: {
+					acquire: () => {
+						controller.abort('abort-at-acquire')
+					},
+					release: released.handler,
+				},
+			},
+			functions: {
+				work: (taskController) => {
+					invoked.handler(String(taskController.resource))
+					return 'done'
+				},
+			},
+		})
+		try {
+			const result = await runner.execute(
+				{
+					id: 'acquire-abort',
+					name: 'Acquire Abort',
+					phases: [{ id: 'one', name: 'One', tasks: [{ id: 'a', name: 'A', behavior: 'work' }] }],
+				},
+				{ signal: controller.signal },
+			)
+			expect(result.status).toBe('stopped')
+			expect(result.workflow.phase('one')?.task('a')?.status).toBe('stopped')
+			expect(invoked.count).toBe(0)
+			expect(released.count).toBe(1)
+		} finally {
+			await runner.destroy()
+		}
+	})
 })
