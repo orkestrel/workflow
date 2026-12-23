@@ -37,6 +37,18 @@ export const CHROMIUM_REVISION_PATTERN = /chromium-(\d+)/
 export const BUNDLED_BROWSERS_ROOT = '/opt/pw-browsers'
 
 /**
+ * Lists the Chromium launch arguments that select the SwiftShader software WebGPU adapter.
+ *
+ * @remarks
+ * The `--use-webgpu-adapter=swiftshader` argument names the adapter instead of leaving the choice
+ * to Chromium.
+ */
+export const SOFTWARE_ADAPTER_FLAGS: readonly string[] = Object.freeze([
+	'--enable-unsafe-webgpu',
+	'--use-webgpu-adapter=swiftshader',
+])
+
+/**
  * Lists the bundled Chromium layouts under the managed-container browsers root, as glob patterns.
  *
  * @remarks
@@ -282,6 +294,16 @@ export function resolveSystemBrowser(
  * with `PLAYWRIGHT_WS_ENDPOINT` throws an `Error`, even with an executable override, because the
  * server owns the launch.
  *
+ * Set `PLAYWRIGHT_ADAPTER=software` only for a run on a host with no WebGPU adapter, never for a
+ * standing gate that must read a hardware adapter. Every Chromium launch in that run adds the
+ * `--enable-unsafe-webgpu` and `--use-webgpu-adapter=swiftshader` arguments. The arguments
+ * select a software adapter, so the run proves nothing about a hardware adapter. An empty or
+ * unset value preserves the launch defaults; any other value throws an `Error`. Pairing
+ * `software` with `PLAYWRIGHT_WS_ENDPOINT` throws an `Error`, even with an executable
+ * override, because the server owns the launch. On a Linux x64 host with no GPU, Chromium
+ * 159.0.8154.6 returned no adapter without the arguments and a SwiftShader fallback adapter with
+ * them (read on 2026-12-22).
+ *
  * The resolver and the gate cover Chromium alone. Reopen engine selection when another
  * Playwright engine is installed and launches on the host with a `captureFrame` reading
  * back at its declared size, or when a journey or style divergence is recorded.
@@ -305,8 +327,17 @@ export function resolveBrowser(
 	if (scrollbars === 'classic' && endpoint !== undefined && endpoint.length > 0) {
 		throw new Error('PLAYWRIGHT_SCROLLBARS=classic cannot be used with PLAYWRIGHT_WS_ENDPOINT')
 	}
-	const launch: PlaywrightProviderOptions['launchOptions'] =
-		scrollbars === 'classic' ? { ignoreDefaultArgs: ['--hide-scrollbars'] } : {}
+	const adapter = environment.PLAYWRIGHT_ADAPTER
+	if (adapter !== undefined && adapter.length > 0 && adapter !== 'software') {
+		throw new Error('PLAYWRIGHT_ADAPTER must be software or empty')
+	}
+	if (adapter === 'software' && endpoint !== undefined && endpoint.length > 0) {
+		throw new Error('PLAYWRIGHT_ADAPTER=software cannot be used with PLAYWRIGHT_WS_ENDPOINT')
+	}
+	const launch: PlaywrightProviderOptions['launchOptions'] = {
+		...(scrollbars === 'classic' ? { ignoreDefaultArgs: ['--hide-scrollbars'] } : {}),
+		...(adapter === 'software' ? { args: [...SOFTWARE_ADAPTER_FLAGS] } : {}),
+	}
 	const executable = environment.PLAYWRIGHT_EXECUTABLE_PATH
 	if (executable !== undefined && executable.length > 0) {
 		return { launchOptions: { executablePath: executable, ...launch } }
