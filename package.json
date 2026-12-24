@@ -84,15 +84,15 @@
 		"prepublishOnly": "npm run format:check && npm run lint:check && npm run check && npm run build && npm test && npm run test:distribution -- --mode release"
 	},
 	"dependencies": {
-		"@orkestrel/abort": "^0.0.25",
-		"@orkestrel/budget": "^0.0.26",
-		"@orkestrel/contract": "^0.0.32",
-		"@orkestrel/database": "^0.0.38",
-		"@orkestrel/emitter": "^0.0.24",
-		"@orkestrel/pool": "^0.0.29",
-		"@orkestrel/queue": "^0.0.34",
-		"@orkestrel/reason": "^0.0.32",
-		"@orkestrel/timeout": "^0.0.25"
+		"@orkestrel/abort": "^0.0.26",
+		"@orkestrel/budget": "^0.0.27",
+		"@orkestrel/contract": "^0.0.33",
+		"@orkestrel/database": "^0.0.39",
+		"@orkestrel/emitter": "^0.0.25",
+		"@orkestrel/pool": "^0.0.30",
+		"@orkestrel/queue": "^0.0.35",
+		"@orkestrel/reason": "^0.0.33",
+		"@orkestrel/timeout": "^0.0.26"
 	},
 	"devDependencies": {
 		"@microsoft/api-extractor": "^7.61.2",
@@ -100,8 +100,8 @@
 		"@orkestrel/guide": "^0.0.43",
 		"@orkestrel/interpret": "^0.0.55",
 		"@orkestrel/probe": "^0.0.40",
-		"@orkestrel/qualifier": "^0.0.36",
-		"@orkestrel/scaffold": "^0.0.175",
+		"@orkestrel/qualifier": "^0.0.37",
+		"@orkestrel/scaffold": "^0.0.176",
 		"@orkestrel/test": "^0.0.67",
 		"@types/node": "^24.19.5",
 		"@vitest/browser-playwright": "^5.1.2",
@@ -110,7 +110,7 @@
 		"playwright": "^1.66.1",
 		"tla": "0.0.22",
 		"typescript": "^7.1.2",
-		"vite": "^8.4.5",
+		"vite": "^8.4.6",
 		"vitest": "^5.1.2"
 	},
 	"devEngines": {
