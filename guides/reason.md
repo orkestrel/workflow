@@ -288,6 +288,7 @@ The definitions & subjects capability layer (§ Classes) adds a pure, copy-on-wr
 | `computeIsotonicLevels`       | function | `(points: readonly CalibrationPoint[]) => readonly number[]`                                                                              | Fits tie-grouped Pool-Adjacent-Violators (PAVA) isotonic levels over `points` sorted by ascending `score`. Returns one calibrated level per sorted element.                                                                                                                                                                     |
 | `computeAugmentedLevel`       | function | `(points: readonly CalibrationPoint[], score: number, outcome: 0 \| 1) => number`                                                         | Computes the Venn-Abers probability value at `score` by fitting tie-grouped PAVA on `points` augmented with `(score, outcome)`.                                                                                                                                                                                                 |
 | `computeConformalThreshold`   | function | `(points: readonly CalibrationPoint[], alpha: number) => number`                                                                          | Computes the finite-sample split-conformal admission score threshold for target miscoverage `alpha` over positive (`outcome === 1`) calibration examples.                                                                                                                                                                       |
+| `computeConformalCeiling`     | function | `(points: readonly CalibrationPoint[], alpha: number) => number`                                                                          | Computes the finite-sample split-conformal admission ceiling controlling negative false-admit rate `P(score > ceiling \| outcome === 0) <= alpha` under exchangeability (including ties).                                                                                                                                       |
 | `computeBigIntGcd`            | function | `(left: bigint, right: bigint) => bigint`                                                                                                 | Computes the non-negative greatest common divisor of two `bigint` integers.                                                                                                                                                                                                                                                     |
 | `resolveExactInteger`         | function | `(value: bigint \| number, label: string) => bigint`                                                                                      | Converts a `bigint` or safe integer `number` into a `bigint`, throwing `ReasonError('INVALID')` on non-integers or non-finite inputs.                                                                                                                                                                                           |
 | `buildQuantityValue`          | function | `(numerator: bigint, denominator: bigint, dimensions: DimensionVector, tag?: string) => QuantityInterface`                                | Normalizes a rational pair and 7-exponent SI dimension vector into a frozen canonical `QuantityInterface`.                                                                                                                                                                                                                      |
@@ -305,6 +306,9 @@ The definitions & subjects capability layer (§ Classes) adds a pure, copy-on-wr
 | `parseTemporalInterval`       | function | `(text: string, options?: TemporalIntervalOptions) => TemporalInterval \| undefined`                                                      | Parses an ISO-8601 date, ISO date range (`YYYY-MM-DD/YYYY-MM-DD`), calendar year (`YYYY`), fiscal year (`FY2025`), fiscal quarter (`Q1 2026`, `Q4 FY2025`), or month-day-year string (`Jan 15, 2026`) into a half-open UTC epoch-day `TemporalInterval`, returning `undefined` on vague, unanchored, or invalid calendar dates. |
 | `parseFormula`                | function | `(text: string) => SymbolicExpression \| undefined`                                                                                       | Parses an infix arithmetic formula into a validated `SymbolicExpression` tree using an iterative Pratt precedence-climbing parser. Returns `undefined` on ambiguous `-x^y`, postfix `%`, implicit multiplication, unknown functions, wrong arity, or malformed syntax.                                                          |
 | `parseEquation`               | function | `(text: string, id: string, target: string, name?: string) => Equation \| undefined`                                                      | Parses a single-`=` equation string (`left = right`) into a validated `Equation`, returning `undefined` when either side fails `parseFormula` or the separator is ambiguous.                                                                                                                                                    |
+| `verifyTotal`                 | function | `(lines: readonly PrintedDecimal[], total: PrintedDecimal) => TotalResult`                                                                | Verifies printed line items against a printed total using exact `bigint` half-unit interval arithmetic at `scale = max(total.scale, ...lines.map((line) => line.scale)) + 1`.                                                                                                                                                   |
+| `computeRobustTrend`          | function | `(points: readonly TrendPoint[], options?: TrendOptions) => TrendEstimate \| undefined`                                                   | Estimates a median-slope linear trend using the Theil-Sen median pairwise slope and standard Theil-Sen intercept `median(y_i - slope * x_i)`.                                                                                                                                                                                   |
+| `scanOutliers`                | function | `(values: readonly number[], options?: OutlierOptions) => OutlierScan \| undefined`                                                       | Scans finite numeric values for outliers using modified-z MAD scoring without any silent fallback to mean absolute deviation.                                                                                                                                                                                                   |
 
 ### Validators
 
@@ -389,6 +393,10 @@ Total guards return `false`, never throw, for adversarial input such as junk, cy
 | `isCompactCodebook`            | function | `(value: unknown) => value is string`                                                  | Checks whether a value is a non-empty string of printable ASCII characters (`32..126`).                                                                                            |
 | `isCompactHeadLabels`          | function | `(value: unknown) => value is readonly string[]`                                       | Checks whether a value is a non-empty array of unique non-empty class labels.                                                                                                      |
 | `isTemporalInterval`           | function | `(value: unknown) => value is TemporalInterval`                                        | Determines whether a value is a valid half-open UTC epoch-day `TemporalInterval`.                                                                                                  |
+| `isTotalStatus`                | function | `(value: unknown) => value is TotalStatus`                                             | Determines whether a value is a `TotalStatus` literal (`'exact'`, `'rounded'`, or `'mismatch'`).                                                                                   |
+| `isPrintedDecimal`             | function | `(value: unknown) => value is PrintedDecimal`                                          | Determines whether a value is a valid `PrintedDecimal`.                                                                                                                            |
+| `isTotalResult`                | function | `(value: unknown) => value is TotalResult`                                             | Determines whether a value is a consistent `TotalResult`.                                                                                                                          |
+| `isTrendPoint`                 | function | `(value: unknown) => value is TrendPoint`                                              | Determines whether a value is a valid `TrendPoint` with finite numeric `x` and `y`.                                                                                                |
 
 ### Shapes
 
@@ -500,6 +508,10 @@ The compiled contracts of what is flat enough to compile at import, each carryin
 | `EVIDENCE_DEFAULT_ALPHA`    | const | `0.05`                                                                                                                                                                              | Holds the default Type-I error bound `alpha` for `EvidenceMonitor`.                                                                                                                                                                     |
 | `EVIDENCE_MAX_FRACTION`     | const | `0.95`                                                                                                                                                                              | Holds the default predictable-bet fraction ceiling relative to `1 / baseline`.                                                                                                                                                          |
 | `CONSTRAINT_NODE_LIMIT`     | const | `10000`                                                                                                                                                                             | Holds the default search node budget for `ConstraintSolver`.                                                                                                                                                                            |
+| `PRINTED_DECIMAL_MAX_SCALE` | const | `18`                                                                                                                                                                                | Holds the maximum permitted fractional digit count for `PrintedDecimal`.                                                                                                                                                                |
+| `OUTLIER_DEFAULT_CUTOFF`    | const | `3.5`                                                                                                                                                                               | Holds the default modified-z alarm cutoff for `scanOutliers`.                                                                                                                                                                           |
+| `OUTLIER_MAD_SCALE`         | const | `1.482602218505602`                                                                                                                                                                 | Holds the Gaussian consistency constant scaling MAD to an asymptotic standard deviation.                                                                                                                                                |
+| `TREND_POINT_LIMIT`         | const | `2048`                                                                                                                                                                              | Holds the default maximum point count accepted by `computeRobustTrend`.                                                                                                                                                                 |
 
 ### Types
 
@@ -648,6 +660,14 @@ The compiled contracts of what is flat enough to compile at import, each carryin
 | `ConstraintOptions`           | interface | `{ limit? }`                                                                                                                                                                                                                                                                                      | Configures the search node budget for `ConstraintSolverInterface`.                                                                                                                                                                                    |
 | `ConstraintResult`            | interface | `{ outcome, assignment?, nodes }`                                                                                                                                                                                                                                                                 | Reports the solver outcome, optional satisfying assignment, and explored search node count.                                                                                                                                                           |
 | `ConstraintSolverInterface`   | interface | `{ limit, solve() }`                                                                                                                                                                                                                                                                              | Solves bounded finite-domain CSPs using AC-3 arc consistency, linear-sum bounds propagation, and MRV backtracking search.                                                                                                                             |
+| `TotalStatus`                 | type      | `'exact' \| 'rounded' \| 'mismatch'`                                                                                                                                                                                                                                                              | Classifies exact printed-decimal total verification into `'exact'`, `'rounded'` (within half-unit bounds across lines and printed total), or `'mismatch'` (outside the half-unit bound).                                                              |
+| `PrintedDecimal`              | interface | `{ mantissa, scale, negative? }`                                                                                                                                                                                                                                                                  | Represents one printed base-10 decimal value as an exact `bigint` mantissa paired with its fractional digit count (`scale` in `[0, PRINTED_DECIMAL_MAX_SCALE]`).                                                                                      |
+| `TotalResult`                 | interface | `{ status, sum, total, difference, bound, scale }`                                                                                                                                                                                                                                                | Reports exact `bigint` half-unit interval verification of printed line items against a printed total at `scale = max(total.scale, ...lines.map((line) => line.scale)) + 1`.                                                                           |
+| `TrendPoint`                  | interface | `{ x, y }`                                                                                                                                                                                                                                                                                        | Pairs one finite independent coordinate `x` with its finite observed value `y` for `computeRobustTrend`.                                                                                                                                              |
+| `TrendOptions`                | interface | `{ limit? }`                                                                                                                                                                                                                                                                                      | Configures `computeRobustTrend` input limits.                                                                                                                                                                                                         |
+| `TrendEstimate`               | interface | `{ slope, intercept, count, pairs }`                                                                                                                                                                                                                                                              | Summarizes a Theil-Sen median-slope line fit across non-vertical point pairs.                                                                                                                                                                         |
+| `OutlierOptions`              | interface | `{ cutoff?, floor? }`                                                                                                                                                                                                                                                                             | Configures modified-z MAD outlier scanning in `scanOutliers`.                                                                                                                                                                                         |
+| `OutlierScan`                 | interface | `{ center, spread, scores, indices }`                                                                                                                                                                                                                                                             | Summarizes the median center, scaled MAD spread, per-index scores, and flagged indices from `scanOutliers`.                                                                                                                                           |
 
 ## Methods
 
@@ -939,6 +959,8 @@ Held by composition, never inherited: each list manager keeps one and exposes on
 | `fit`      | `void`                | Fits calibration points and recomputes the split-conformal admission threshold.                |
 | `estimate` | `CalibrationEstimate` | Computes Venn-Abers probability bounds and the split-conformal admission decision for `score`. |
 | `decide`   | `CalibrationDecision` | Returns `'admit'` when `score` meets the split-conformal threshold, else `'escalate'`.         |
+
+`ScoreCalibrator` bounds positive coverage (`outcome === 1`) alone and leaves negative false-admit rates unguarded (for example, `14/15` and `30/30` negative false admits appeared in probe logs under `alpha = 0.1`). Call `computeConformalCeiling(points, alpha)` and admit strictly when `score > ceiling` to bound the class-conditional rate `P(admit | negative) <= alpha` under exchangeability (ties included). Note that `computeConformalCeiling` bounds `P(admit | negative)`, not selective accuracy `P(error | admit)`; empirical holdout probes reported `0/473` errors across admitted turn-routing rows (`11%–50%` coverage) and `0/110` false admits across prose sets (only `60` rows were generator-independent, bounding rate near `5%`), while `rawStatic` vector OOV holdouts showed `2/15` against `0.0625` and `6/15` against `0.1875`, warning that tune and holdout splits can break exchangeability. For routing tasks, combine a centroid-cosine gate and a `CompactHead` margin gate in application code, each calibrated with `computeConformalCeiling`.
 
 #### `DriftMonitorInterface`
 
@@ -1745,6 +1767,7 @@ import {
 	compareQuantities,
 	computeAugmentedLevel,
 	computeBigIntGcd,
+	computeConformalCeiling,
 	computeConformalThreshold,
 	computeIsotonicLevels,
 	convertQuantity,
@@ -1771,6 +1794,7 @@ isCalibrationPoint(points[0]) // true
 computeIsotonicLevels(points) // [0, 1]
 computeAugmentedLevel(points, 0.7, 1) // 1
 computeConformalThreshold(points, 0.1) // -Infinity (small positive count)
+computeConformalCeiling(points, 0.1) // +Infinity (small negative count; admit strictly with score > ceiling)
 const calibrator = createScoreCalibrator()
 calibrator.fit(points)
 calibrator.estimate(0.7).probability // strictly between 0 and 1
@@ -1805,7 +1829,11 @@ Score linear heads, compare UTC epoch-day intervals, monitor sequential rates, p
 
 ```ts
 import {
+	OUTLIER_DEFAULT_CUTOFF,
+	OUTLIER_MAD_SCALE,
+	TREND_POINT_LIMIT,
 	compareTemporalIntervals,
+	computeRobustTrend,
 	createCompactHead,
 	createConstraintSolver,
 	createEvidenceMonitor,
@@ -1815,12 +1843,18 @@ import {
 	isCompactHeadLabels,
 	isCompactHeadPolarity,
 	isCompactPositiveInteger,
+	isPrintedDecimal,
 	isTemporalInterval,
+	isTotalResult,
+	isTotalStatus,
+	isTrendPoint,
 	parseEquation,
 	parseFormula,
 	parseTemporalInterval,
+	scanOutliers,
 	scoreCompactMatrix,
 	selectCompactLabel,
+	verifyTotal,
 } from '@orkestrel/reason'
 
 isCompactPositiveInteger(2) // true
@@ -1860,6 +1894,28 @@ solver.solve({
 	],
 	constraints: [{ form: 'pair', left: 'a', right: 'b', relation: 'below' }],
 })
+
+const totalCheck = verifyTotal(
+	[
+		{ mantissa: 3333n, scale: 2 },
+		{ mantissa: 3333n, scale: 2 },
+		{ mantissa: 3333n, scale: 2 },
+	],
+	{ mantissa: 10000n, scale: 2 },
+)
+isTotalStatus(totalCheck.status) // true
+isPrintedDecimal({ mantissa: 0n, scale: 2, negative: true }) // true
+isTotalResult(totalCheck) // true
+
+const trend = computeRobustTrend([
+	{ x: 0, y: 1 },
+	{ x: 1, y: 3 },
+	{ x: 2, y: 50 },
+	{ x: 3, y: 7 },
+])
+isTrendPoint({ x: 0, y: 1 }) // true
+const scan = scanOutliers([1, 1.1, 0.9, 1, 50], { cutoff: OUTLIER_DEFAULT_CUTOFF })
+void [trend, scan, OUTLIER_MAD_SCALE, TREND_POINT_LIMIT]
 ```
 
 ## Migration: the deductive names
